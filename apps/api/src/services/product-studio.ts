@@ -203,11 +203,12 @@ export const rulesSchema = z.object({ rules: z.string().max(20000).nullable() })
 export async function getRules(ctx: RecordCtx, projectId: string) {
   const { level } = await projectAccess(ctx, projectId, 'view');
   const r = await ctx.tx.one<{ ai_rules: string | null }>(`select ai_rules from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId]);
-  return { rules: r?.ai_rules ?? null, canEdit: level === 'manage' };
+  // team members (not just managers) can shape how the AI works on their project; viewers are read-only
+  return { rules: r?.ai_rules ?? null, canEdit: level !== 'view' };
 }
 
 export async function saveRules(ctx: RecordCtx, projectId: string, rules: string | null) {
-  await projectAccess(ctx, projectId, 'manage');
+  await projectAccess(ctx, projectId, 'member');
   await ctx.tx.query(`update projects set ai_rules = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, rules?.trim() || null]);
   return getRules(ctx, projectId);
 }
