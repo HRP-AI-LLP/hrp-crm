@@ -22,6 +22,8 @@ export interface Env {
   SIGNUP_ENABLED?: string;
   CORS_ORIGINS?: string;
   AI_DAILY_LIMIT_PER_TENANT?: string;
+  /** default per-person daily AI token cap (0/unset = no default; a user's attributes.aiDailyTokens overrides) */
+  AI_DAILY_TOKENS_PER_USER?: string;
   /** comma list of providers allowed to receive PII; default "workers-ai,groq" */
   AI_PII_PROVIDERS?: string;
   AI_MODEL_WORKERS?: string;

@@ -1023,6 +1023,87 @@ const AI_PROVIDERS: { key: string; label: string; model: string; note: string }[
   { key: 'openai_compatible', label: 'Other OpenAI-compatible endpoint', model: '', note: 'Together, Mistral, Azure OpenAI, a self-hosted vLLM…' },
 ];
 
+function AiLimitInput({ u, value, onSave }: { u: Json; value: number | null; onSave: (u: Json, v: number | null) => void }) {
+  const [v, setV] = useState(value != null ? String(value) : '');
+  useEffect(() => setV(value != null ? String(value) : ''), [value]);
+  const commit = () => onSave(u, v.trim() === '' ? null : Math.max(0, Math.floor(Number(v) || 0)));
+  return (
+    <input type="number" min={0} step={1000} value={v} placeholder="No limit" onChange={(e) => setV(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} style={{ width: 120 }} aria-label={`Daily token limit for ${u.full_name}`} />
+  );
+}
+
+/** Admin: tokens each person spent on AI, with a per-person daily cap to curb runaway cost. */
+function AiUsageByPerson() {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const today = new Date().toISOString().slice(0, 10);
+  const [from, setFrom] = useState(new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10));
+  const [to, setTo] = useState(today);
+  const usage = useQuery({ queryKey: ['admin-ai-usage', from, to], queryFn: () => get<{ items: Json[]; defaultLimit: number }>(`/api/admin/ai/usage?from=${from}&to=${to}`) });
+  const users = useQuery({ queryKey: ['admin-users-lite'], queryFn: () => get<{ items: Json[] }>('/api/admin/users') });
+  const byId = new Map((usage.data?.items ?? []).map((r) => [r.actor_id, r]));
+  const rows = (users.data?.items ?? []).map((u) => {
+    const hit = byId.get(u.id);
+    return { u, calls: hit?.calls ?? 0, input: Number(hit?.input_tokens ?? 0), output: Number(hit?.output_tokens ?? 0), limit: (hit?.daily_limit ?? u.attributes?.aiDailyTokens ?? null) as number | null };
+  });
+  rows.sort((a, b) => b.input + b.output - (a.input + a.output));
+  const setLimit = async (u: Json, val: number | null) => {
+    try {
+      await patch(`/api/admin/users/${u.id}`, { attributes: { ...(u.attributes ?? {}), aiDailyTokens: val && val > 0 ? val : undefined } });
+      toast('Daily AI limit saved');
+      qc.invalidateQueries({ queryKey: ['admin-ai-usage'] });
+      qc.invalidateQueries({ queryKey: ['admin-users-lite'] });
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  return (
+    <section className="stack" style={{ marginTop: 8 }}>
+      <h3 style={{ margin: 0, fontSize: 15 }}>Per-person AI usage & limits</h3>
+      <p className="muted small" style={{ margin: 0, maxWidth: '75ch' }}>
+        Tokens each person spent on SanchalanOS AI in this window. Set a daily token cap to curb runaway cost — the person is told when they hit it, and it resets every 24 hours.
+        {usage.data?.defaultLimit ? ` Org default: ${usage.data.defaultLimit.toLocaleString()} tokens/day.` : ''}
+      </p>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} style={{ width: 'auto' }} aria-label="From" />
+        <input type="date" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} style={{ width: 'auto' }} aria-label="To" />
+      </div>
+      {usage.isLoading || users.isLoading ? (
+        <Spinner />
+      ) : (
+        <div className="table-wrap" style={{ maxHeight: '50vh' }}>
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Person</th>
+                <th>Calls</th>
+                <th>Input</th>
+                <th>Output</th>
+                <th>Total</th>
+                <th>Daily limit (tokens)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.u.id}>
+                  <td>{r.u.full_name}</td>
+                  <td>{r.calls}</td>
+                  <td className="muted">{r.input.toLocaleString()}</td>
+                  <td className="muted">{r.output.toLocaleString()}</td>
+                  <td>
+                    <b>{(r.input + r.output).toLocaleString()}</b>
+                  </td>
+                  <td>{r.u.is_owner ? <span className="muted small">Owner — no cap</span> : <AiLimitInput u={r.u} value={r.limit} onSave={setLimit} />}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function AiModelsTab() {
   const run = useRun();
   const toast = useToast();
@@ -1049,6 +1130,7 @@ function AiModelsTab() {
   return (
     <div className="stack">
       <Guide id="ai_models" />
+      <AiUsageByPerson />
       <p className="muted" style={{ margin: 0, maxWidth: '75ch' }}>
         Use your own model accounts for SanchalanOS AI. Your keys are tried first, in the order below; the built-in models are used as a backup unless you turn that off.
         Keys are encrypted before they are stored and are never shown again, only their last four characters.

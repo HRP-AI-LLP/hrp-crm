@@ -622,6 +622,28 @@ export const adminRoutes = new Hono<AppEnv>()
     );
     return c.json({ ok: true, ...b });
   })
+  // AI tokens used per person (for spotting wastage and setting per-person caps). Admin only.
+  .get('/ai/usage', requireAdmin('ai'), async (c) => {
+    const q = z
+      .object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
+      .parse(c.req.query());
+    const rows = await c.var.db.tx(scope(c, true), (tx) =>
+      tx.query<{ actor_id: string | null; full_name: string | null; calls: number; input_tokens: string; output_tokens: string; daily_limit: number | null }>(
+        `select a.actor_id, u.full_name,
+            count(*)::int as calls,
+            coalesce(sum(a.input_tokens), 0)::bigint as input_tokens,
+            coalesce(sum(a.output_tokens), 0)::bigint as output_tokens,
+            max((u.attributes->>'aiDailyTokens')::int) as daily_limit
+          from ai_usage a left join users u on u.tenant_id = a.tenant_id and u.id = a.actor_id
+          where a.tenant_id = $1 and a.ok
+            and ($2::date is null or a.created_at >= $2::date) and ($3::date is null or a.created_at < $3::date + 1)
+          group by a.actor_id, u.full_name
+          order by (coalesce(sum(a.input_tokens), 0) + coalesce(sum(a.output_tokens), 0)) desc`,
+        [c.var.tenant.id, q.from ?? null, q.to ?? null],
+      ),
+    );
+    return c.json({ items: rows, defaultLimit: Number(c.env.AI_DAILY_TOKENS_PER_USER ?? 0) });
+  })
 
   // ------------------------------------------------------------------ audit
   // Everyone's activity, across every module, in one place (admin only). Filter by person, module,

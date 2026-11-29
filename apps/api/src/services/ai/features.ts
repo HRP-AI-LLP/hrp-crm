@@ -37,14 +37,27 @@ const SYSTEM_BASE = `You are SanchalanOS AI, the assistant inside SanchalanOS. Y
  */
 export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
   const limit = Number(ctx.env.AI_DAILY_LIMIT_PER_TENANT ?? 300);
-  const { used, own, settings } = await ctx.db.tx(scope(ctx, true), async (tx) => ({
+  const { used, own, settings, userCap } = await ctx.db.tx(scope(ctx, true), async (tx) => ({
     used: await tx.one<{ n: string }>(
       `select count(*) n from ai_usage where tenant_id = $1 and created_at > now() - interval '1 day' and ok and provider not like 'tenant:%'`,
       [ctx.tenantId],
     ),
     own: await loadTenantProviders(ctx.env, tx, ctx.tenantId),
     settings: await tenantAiSettings(tx, ctx.tenantId),
+    // today's token use and the per-person daily cap for the person making this call (admin-set, else the org default)
+    userCap: ctx.userId
+      ? await tx.one<{ usedtok: string; lim: number | null; owner: boolean }>(
+          `select coalesce((select sum(input_tokens + output_tokens) from ai_usage where tenant_id = $1 and actor_id = $2 and ok and created_at > now() - interval '1 day'), 0)::bigint as usedtok,
+                  (select (attributes->>'aiDailyTokens')::int from users where tenant_id = $1 and id = $2) as lim,
+                  coalesce((select is_owner from users where tenant_id = $1 and id = $2), false) as owner`,
+          [ctx.tenantId, ctx.userId],
+        )
+      : null,
   }));
+  // owners are never capped; otherwise a person's own cap, or the org default
+  const cap = userCap?.owner ? 0 : Number(userCap?.lim ?? ctx.env.AI_DAILY_TOKENS_PER_USER ?? 0);
+  if (cap > 0 && Number(userCap?.usedtok ?? 0) >= cap)
+    throw tooMany(`You have reached your daily AI limit of ${cap.toLocaleString()} tokens. It resets in 24 hours; an admin can change it in Settings → AI models.`);
   const platformQuotaLeft = Number(used?.n ?? 0) < limit;
   const list: Provider[] = own.map(tenantProvider);
   if (settings.platformFallback && platformQuotaLeft) list.push(...platformProviders(ctx.env));
@@ -65,8 +78,8 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
             if (a.inputTokens) meter(svc, 'input_tokens', { calls: 0, units: a.inputTokens });
             if (a.outputTokens) meter(svc, 'output_tokens', { calls: 0, units: a.outputTokens });
             await tx.query(
-              `insert into ai_usage (tenant_id, task, provider, model, input_tokens, output_tokens, latency_ms, ok) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-              [ctx.tenantId, req.task, a.tenantOwned ? `tenant:${a.kind}` : a.provider, a.model, a.inputTokens ?? null, a.outputTokens ?? null, a.latencyMs, a.ok],
+              `insert into ai_usage (tenant_id, actor_id, task, provider, model, input_tokens, output_tokens, latency_ms, ok) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+              [ctx.tenantId, ctx.userId, req.task, a.tenantOwned ? `tenant:${a.kind}` : a.provider, a.model, a.inputTokens ?? null, a.outputTokens ?? null, a.latencyMs, a.ok],
             );
             if (a.tenantOwned) {
               await tx.query(
