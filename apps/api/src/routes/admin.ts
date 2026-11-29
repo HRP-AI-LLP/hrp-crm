@@ -228,8 +228,9 @@ export const adminRoutes = new Hono<AppEnv>()
   .post('/roles', requireAdmin('roles'), async (c) => {
     const b = z.object({ key: z.string().regex(KEY_PATTERN), name: z.string().min(1).max(80), description: z.string().max(300).optional(), permissions: rolePermissionsSchema }).parse(await c.req.json());
     const row = await c.var.db.tx(scope(c), (tx) =>
-      // areas not given: every area (record rights still apply); the role editor always sends them
-      tx.one(`insert into roles (tenant_id, key, name, description, permissions) values ($1,$2,$3,$4,$5) returning *`, [c.var.tenant.id, b.key, b.name, b.description ?? null, JSON.stringify({ apps: ['*'], ...b.permissions })]),
+      // Least privilege: a custom role that names no work areas gets none (only the always-on areas and
+      // whatever record types it names) — not every area. The role editor always sends an explicit list.
+      tx.one(`insert into roles (tenant_id, key, name, description, permissions) values ($1,$2,$3,$4,$5) returning *`, [c.var.tenant.id, b.key, b.name, b.description ?? null, JSON.stringify({ apps: [], ...b.permissions })]),
     );
     return c.json(row, 201);
   })
@@ -242,8 +243,9 @@ export const adminRoutes = new Hono<AppEnv>()
       if (r.key === 'admin' && b.permissions) throw badRequest('The Administrator role permissions are fixed');
       const out = await tx.one(
         `update roles set name = coalesce($3,name), description = coalesce($4,description), permissions = case when $5::jsonb is null then permissions
-               -- an edit that does not mention areas keeps the role's areas
-               when not ($5::jsonb ? 'apps') and permissions ? 'apps' then $5::jsonb || jsonb_build_object('apps', permissions -> 'apps') else $5::jsonb end
+               -- an edit that does not mention areas keeps the role's areas; if it never had any, none (not every area)
+               when not ($5::jsonb ? 'apps') and permissions ? 'apps' then $5::jsonb || jsonb_build_object('apps', permissions -> 'apps')
+               when not ($5::jsonb ? 'apps') then $5::jsonb || jsonb_build_object('apps', '[]'::jsonb) else $5::jsonb end
          where tenant_id = $1 and id = $2 returning *`,
         [c.var.tenant.id, id, b.name ?? null, b.description ?? null, b.permissions ? JSON.stringify(b.permissions) : null],
       );

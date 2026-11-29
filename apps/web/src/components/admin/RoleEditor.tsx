@@ -94,6 +94,11 @@ export function RoleEditor({ value, onChange }: { value: RolePermissions; onChan
         <p className="muted small" style={{ margin: '0 0 8px' }}>
           What this role can open. Outside these areas people see no menus, no screens and no records, whatever the record rights below say. Home, tasks, calendar, approvals, their own expenses and the assistant are always there.
         </p>
+        {everyArea && !fullAdmin && (
+          <div className="notice small" style={{ borderColor: 'var(--bad)', margin: '0 0 8px' }}>
+            This role can open <b>every area</b> of the app. Unless it is meant for an administrator, untick “Every area” and pick only the areas this role needs.
+          </div>
+        )}
         <div className="perm-work-areas">
           {WORK_AREAS.map((a) => (
             <label key={a.key} className="check-row" title={a.help}>

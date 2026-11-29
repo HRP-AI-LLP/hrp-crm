@@ -30,6 +30,7 @@ export function opsFor(f: FieldDef): [string, string][] {
     case 'datetime':
       return OPS_BY_TYPE.date!;
     case 'picklist':
+      return [...OPS_BY_TYPE.choice!.slice(0, 2), ['in', 'is any of'] as [string, string], ...OPS_BY_TYPE.choice!.slice(2)];
     case 'lookup':
     case 'user':
       return OPS_BY_TYPE.choice!;
@@ -46,8 +47,10 @@ export function describeFilter(obj: ObjectMeta, f: Filter): string {
   const def = obj.fields.find((x) => x.key === f.field);
   const op = def ? opsFor(def).find(([k]) => k === f.op)?.[1] ?? f.op : f.op;
   if (f.op === 'is_null' || f.op === 'not_null') return `${def?.label ?? f.field} ${op}`;
-  let v = f.value === '$me' ? 'me' : f.value;
-  if (def?.type === 'picklist') v = def.options?.choices?.find((c) => c.value === v)?.label ?? v;
+  const label = (x: unknown) => (def?.type === 'picklist' ? (def.options?.choices?.find((c) => c.value === x)?.label ?? x) : x);
+  let v: unknown = f.value === '$me' ? 'me' : f.value;
+  if (Array.isArray(v)) v = v.map(label).join(', ');
+  else v = label(v);
   if (typeof v === 'boolean') v = v ? 'Yes' : 'No';
   return `${def?.label ?? f.field} ${op} ${String(v ?? '')}`;
 }
@@ -67,7 +70,7 @@ export function FilterBuilder({ obj, value, onChange, onClose }: { obj: ObjectMe
           <button className="btn" onClick={() => onChange([])}>
             Clear all
           </button>
-          <button className="btn primary" onClick={() => onChange(rows.filter((r) => r.field && (r.op === 'is_null' || r.op === 'not_null' || (r.value !== '' && r.value !== null && r.value !== undefined))))}>
+          <button className="btn primary" onClick={() => onChange(rows.filter((r) => r.field && (r.op === 'is_null' || r.op === 'not_null' || (r.value !== '' && r.value !== null && r.value !== undefined && !(Array.isArray(r.value) && r.value.length === 0)))))}>
             Apply filters
           </button>
         </>
@@ -97,7 +100,17 @@ export function FilterBuilder({ obj, value, onChange, onClose }: { obj: ObjectMe
                     </option>
                   ))}
                 </select>
-                <select aria-label="Condition" value={r.op} onChange={(e) => set(i, { op: e.target.value })}>
+                <select
+                  aria-label="Condition"
+                  value={r.op}
+                  onChange={(e) => {
+                    const op = e.target.value;
+                    let v = r.value;
+                    if (op === 'in' && !Array.isArray(v)) v = v === '' || v === null || v === undefined ? [] : [v];
+                    if (op !== 'in' && Array.isArray(v)) v = v[0] ?? '';
+                    set(i, { op, value: v });
+                  }}
+                >
                   {(def ? opsFor(def) : OPS_BY_TYPE.text!).map(([k, l]) => (
                     <option key={k} value={k}>
                       {l}
@@ -106,7 +119,9 @@ export function FilterBuilder({ obj, value, onChange, onClose }: { obj: ObjectMe
                 </select>
                 <div>
                   {needsValue && def ? (
-                    def.type === 'user' ? (
+                    r.op === 'in' && def.type === 'picklist' ? (
+                      <FieldInput field={{ ...def, type: 'multipicklist', options: { ...def.options, addable: false } }} objectKey={obj.key} value={Array.isArray(r.value) ? r.value : r.value ? [r.value] : []} onChange={(v) => set(i, { value: v })} />
+                    ) : def.type === 'user' ? (
                       <div className="row">
                         <FieldInput field={def} objectKey={obj.key} value={r.value === '$me' ? '' : r.value} onChange={(v) => set(i, { value: v })} />
                         <button className={`btn sm${r.value === '$me' ? ' primary' : ''}`} onClick={() => set(i, { value: '$me' })}>
