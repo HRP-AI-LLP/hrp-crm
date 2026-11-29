@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Env } from '../src/env';
-import { cronPlan, DB_AWAKE_KEY, istHour, markDbAwake, POLL_KEY, resetAwakeMark } from '../src/services/cron-plan';
+import { cronPlan, DB_AWAKE_KEY, istHour, markDbAwake, MODE_KEY, POLL_KEY, resetAwakeMark } from '../src/services/cron-plan';
 
 function kv(init: Record<string, string> = {}) {
   const m = new Map(Object.entries(init));
@@ -49,6 +49,26 @@ describe('cron plan (keeps Neon asleep)', () => {
     expect((await cronPlan(envWith(kv({ ...quiet(at), 'p:reminders:next': new Date(at.getTime() - 1000).toISOString() })), at)).reminders).toBe(true);
     expect((await cronPlan(envWith(kv({ ...quiet(at), 'campaigns:active': '1' })), at)).wake).toBe(true);
     expect((await cronPlan(envWith(kv({ ...quiet(at), 'pmmail:any': '1' })), at)).workMail).toBe(true);
+  });
+
+  it('daily mode: no background poll, and a due reminder does not wake the database', async () => {
+    const day = new Date('2026-11-22T06:30:00Z'); // 12:00 IST — a poll minute in active mode
+    const due = { ...quiet(day), 'p:reminders:next': new Date(day.getTime() - 1000).toISOString(), 'campaigns:active': '1' };
+    expect((await cronPlan(envWith(kv({ ...due, [MODE_KEY]: 'daily' })), day)).wake).toBe(false);
+  });
+
+  it('daily mode: still syncs while the app is in use', async () => {
+    const at = new Date('2026-11-22T06:10:00Z');
+    const inUse = { ...quiet(at), [MODE_KEY]: 'daily', [DB_AWAKE_KEY]: String(at.getTime() - 1000) };
+    const p = await cronPlan(envWith(kv(inUse)), at);
+    expect(p.awake).toBe(true);
+    expect(p.poll).toBe(true);
+  });
+
+  it('daily mode can come from the CRON_MODE env var', async () => {
+    const day = new Date('2026-11-22T06:30:00Z');
+    const env = { CACHE_KV: kv(quiet(day)), CRON_MODE: 'daily' } as unknown as Env;
+    expect((await cronPlan(env, day)).wake).toBe(false);
   });
 
   it('marks the database awake at most once every 3 minutes', async () => {

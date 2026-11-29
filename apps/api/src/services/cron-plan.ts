@@ -9,6 +9,12 @@
  *   - a reminder, digest, campaign batch or work alert is due (each module keeps its own KV mark),
  *   - or it is time for the periodic poll of mailboxes, meetings, GeM bids and statements:
  *     every CRON_POLL_MINUTES (default 30) between 07:00 and 21:00 IST, every 2 hours at night.
+ *
+ * In "daily" mode (platform option CRON_MODE=daily, or the CRON_MODE env var) the periodic poll is
+ * switched off entirely: the 5-minute tick wakes the database ONLY while someone is actually using the
+ * app (it is awake anyway, so the sync is free). Everything else — mail, meetings, intake, reminders,
+ * digests, campaigns, work alerts, chats — is done once a day by the 03:17 UTC housekeeping run, so the
+ * database can stay asleep the rest of the day. Use it to keep Neon compute near zero on a quiet tenant.
  */
 import type { Env } from '../env';
 
@@ -16,6 +22,8 @@ import type { Env } from '../env';
 export const DB_AWAKE_KEY = 'db:awake';
 /** KV mirror of the platform option CRON_POLL_MINUTES (the cron reads it without the database). */
 export const POLL_KEY = 'opt:cron-poll-minutes';
+/** KV mirror of the platform option CRON_MODE ('daily' | 'active'); falls back to the CRON_MODE env var. */
+export const MODE_KEY = 'opt:cron-mode';
 const AWAKE_MS = 4.5 * 60_000;
 const MARK_EVERY_MS = 3 * 60_000;
 let lastMark = 0;
@@ -61,9 +69,10 @@ export async function cronPlan(env: Env, nowDate = new Date()): Promise<CronPlan
   const kv = env.CACHE_KV;
   if (!kv) return { wake: true, awake: true, poll: true, reminders: true, digests: true, intel: true, campaigns: true, workMail: true, rules: nowDate.getUTCMinutes() < 5, chats: true };
   const get = (k: string) => kv.get(k).catch(() => null);
-  const [awakeAt, pollOpt, reminders, digests, intel, campaigns, workMail, chats] = await Promise.all([
+  const [awakeAt, pollOpt, modeOpt, reminders, digests, intel, campaigns, workMail, chats] = await Promise.all([
     get(DB_AWAKE_KEY),
     get(POLL_KEY),
+    get(MODE_KEY),
     get('p:reminders:next'),
     get('digests:next'),
     get('intel:next'),
@@ -72,6 +81,9 @@ export async function cronPlan(env: Env, nowDate = new Date()): Promise<CronPlan
     get('chats:pending'),
   ]);
   const awake = !!awakeAt && now - Number(awakeAt) < AWAKE_MS;
+  // daily mode: the background poll is off; the 5-minute tick only syncs while the app is in use.
+  const daily = (modeOpt ?? env.CRON_MODE) === 'daily';
+  if (daily && !awake) return { wake: false, awake, poll: false, reminders: false, digests: false, intel: false, campaigns: false, workMail: false, rules: false, chats: false };
   const day = istHour(nowDate) >= 7 && istHour(nowDate) < 21;
   const every = Math.min(240, Math.max(5, Number(pollOpt) || 30));
   const minuteOfDay = nowDate.getUTCHours() * 60 + nowDate.getUTCMinutes();

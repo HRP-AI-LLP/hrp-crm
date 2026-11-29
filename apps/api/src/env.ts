@@ -102,6 +102,8 @@ export interface Env {
   MAIL_SYNC_ALWAYS?: string;
   /** minutes between background polls of mailboxes, meetings, GeM and statements (default 30, nights ≥ 120) */
   CRON_POLL_MINUTES?: string;
+  /** "daily" = no background poll; wake the database only while the app is in use + once a day for all sweeps. Default "active". */
+  CRON_MODE?: string;
   /** "true" = workspaces that ask for it get a nightly backup (default off) */
   AUTO_BACKUPS?: string;
   /** Android app (Trusted Web Activity) for /.well-known/assetlinks.json */

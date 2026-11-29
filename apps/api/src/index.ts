@@ -107,6 +107,20 @@ export default {
         return;
       }
       await reminderSweep(env, db, true);
+      // Once-a-day catch-up of everything the 5-minute poll would otherwise do through the day. This is
+      // what lets "daily" mode (CRON_MODE=daily) keep the database asleep the rest of the day: the whole
+      // day's mail, meetings, intake, digests, revenue intel, work rules/alerts and chats run right here.
+      await mailSweep(env, db).catch(log('mail-sweep'));
+      await meetingSweep(env, db, (t, e, o) => analyseAsOwner(env, db, t, e, o)).catch(log('meeting-sweep'));
+      await intakeSweep(env, db).catch(log('intake-sweep'));
+      await gemDetailsSweep(env, db).catch(log('gem-details'));
+      await statementSweep(env, db).catch(log('statement-mail'));
+      await digestSweep(env, db).catch(log('digest-sweep'));
+      await intelSweep(env, db).catch(log('intel-sweep'));
+      await scheduledRulesSweep(env, db).catch(log('work-rules'));
+      await workMailSweep(env, db).catch(log('work-mail'));
+      await campaignSweep(env, db).catch(log('campaign-sweep'));
+      await chatSweep(env, db).catch(log('project-chats'));
       const tenants = await db.platform<{ tenant_id: string }>(`select t as tenant_id from app.list_active_tenant_ids() t`);
       for (const t of tenants) {
         // the workspace's own keys (e.g. its own GSP account) for its jobs

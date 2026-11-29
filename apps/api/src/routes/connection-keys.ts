@@ -9,7 +9,7 @@ import type { AppEnv } from '../env';
 import { badRequest } from '../lib/errors';
 import { requireAdmin } from '../middleware';
 import * as ck from '../services/connection-keys';
-import { POLL_KEY } from '../services/cron-plan';
+import { MODE_KEY, POLL_KEY } from '../services/cron-plan';
 
 const scopeOf = (v: string | undefined) => z.enum(['platform', 'workspace']).parse(v ?? 'platform');
 
@@ -44,6 +44,11 @@ export const connectionKeyRoutes = new Hono<AppEnv>()
     if (b.scope === 'platform' && 'CRON_POLL_MINUTES' in b.values) {
       const v = b.values.CRON_POLL_MINUTES;
       await (v ? c.env.CACHE_KV?.put(POLL_KEY, v) : c.env.CACHE_KV?.delete(POLL_KEY))?.catch(() => undefined);
+    }
+    // daily vs active background mode — the 5-minute cron reads this one from KV too
+    if (b.scope === 'platform' && 'CRON_MODE' in b.values) {
+      const v = b.values.CRON_MODE;
+      await (v ? c.env.CACHE_KV?.put(MODE_KEY, v) : c.env.CACHE_KV?.delete(MODE_KEY))?.catch(() => undefined);
     }
     // never the values themselves
     await audit(c, b.scope, { keys: Object.fromEntries(Object.entries(b.values).map(([k, v]) => [k, v ? 'set' : 'removed'])) });
