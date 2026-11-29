@@ -6,7 +6,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { del, get, post, put, upload } from '../../lib/api';
+import { del, get, patch, post, put, upload } from '../../lib/api';
 import { date } from '../../lib/format';
 import { Empty, Kpi, Modal, Spinner, useToast } from '../ui';
 
@@ -206,6 +206,7 @@ function StorePanel({ id, manage }: { id: string; manage: boolean }) {
             </button>
           </div>
           {store.data.kind === 'google_play' && <VitalsPanel id={id} />}
+          {store.data.kind === 'google_play' && <ReportsPanel id={id} manage={manage} connection={(conns.data?.items ?? []).find((c) => c.id === store.data!.connectionId) ?? null} />}
         </>
       )}
       {connecting && (
@@ -302,16 +303,94 @@ function VitalsPanel({ id }: { id: string }) {
   );
 }
 
+/** Installs, ratings and estimated revenue from the Play reports Cloud Storage bucket. */
+function ReportsPanel({ id, manage, connection }: { id: string; manage: boolean; connection: Json | null }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const hasBucket = !!connection?.reportsBucket;
+  const r = useQuery({ queryKey: ['store-reports', id], queryFn: () => get<Json>(`/api/v1/projects/${id}/store/reports`), retry: false, staleTime: 3_600_000, enabled: hasBucket });
+  const [bucket, setBucket] = useState('');
+  const num = (x: number | null) => (x == null ? '—' : Math.round(x).toLocaleString('en-IN'));
+  const sum = (s: Json | undefined) => ((s?.series as Json[] | undefined) ?? []).reduce((t, p) => t + Number(p.value || 0), 0);
+  const saveBucket = async () => {
+    if (!connection) return;
+    try {
+      await patch(`/api/v1/stores/${connection.id}`, { reportsBucket: bucket.trim() });
+      toast('Reports bucket saved');
+      qc.invalidateQueries({ queryKey: ['stores'] });
+      qc.invalidateQueries({ queryKey: ['store-reports', id] });
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  if (!hasBucket)
+    return (
+      <div style={{ marginTop: 16 }}>
+        <b>Installs, ratings &amp; revenue</b>
+        {manage && connection ? (
+          <div className="stack" style={{ gap: 6, marginTop: 6 }}>
+            <p className="muted small" style={{ margin: 0 }}>Add the Play reports bucket to show installs, ratings and revenue. Play Console → Download reports shows it (like pubsite_prod_1234567890); grant the service account “Storage Object Viewer” on it.</p>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <input value={bucket} placeholder="pubsite_prod_1234567890" onChange={(e) => setBucket(e.target.value)} />
+              <button className="btn sm primary" disabled={bucket.trim().length < 5} onClick={saveBucket}>Save bucket</button>
+            </div>
+          </div>
+        ) : (
+          <p className="muted small" style={{ marginTop: 6 }}>Set the reports bucket on the Google Play connection to show installs, ratings and revenue.</p>
+        )}
+      </div>
+    );
+  return (
+    <div style={{ marginTop: 16 }}>
+      <div className="spread" style={{ alignItems: 'baseline' }}>
+        <b>Installs, ratings &amp; revenue</b>
+        <span className="muted small">Last {(r.data?.months as string[] | undefined)?.length ?? 6} months · from the Play reports bucket</span>
+      </div>
+      {r.isLoading ? (
+        <Spinner />
+      ) : r.error ? (
+        <p className="notice small" style={{ marginTop: 8 }}>{(r.error as Error).message}</p>
+      ) : r.data ? (
+        <>
+          <div className="kpis" style={{ margin: '8px 0 0' }}>
+            <Kpi l="Installs (period)" v={num(sum(r.data.installs))} sub={<Sparkline points={(r.data.installs?.series as { date: string; value: number }[]) ?? []} />} />
+            <Kpi l="Uninstalls (period)" v={num(sum(r.data.uninstalls))} sub={<Sparkline points={(r.data.uninstalls?.series as { date: string; value: number }[]) ?? []} color="var(--bad)" />} />
+            <Kpi l="Active devices" v={num(r.data.activeDevices?.latest ?? null)} sub={<Sparkline points={(r.data.activeDevices?.series as { date: string; value: number }[]) ?? []} />} />
+            <Kpi l="Average rating" v={r.data.rating?.latest == null ? '—' : `${Number(r.data.rating.latest).toFixed(2)} / 5`} sub={<Sparkline points={(r.data.rating?.series as { date: string; value: number }[]) ?? []} color="var(--warn, #d97706)" />} />
+          </div>
+          {((r.data.revenue as Json[]) ?? []).length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <div className="small muted" style={{ marginBottom: 4 }}>Estimated revenue (from the earnings reports)</div>
+              <table className="data">
+                <tbody>
+                  {(r.data.revenue as Json[]).map((m) => (
+                    <tr key={m.month}>
+                      <td>{`${String(m.month).slice(0, 4)}-${String(m.month).slice(4)}`}</td>
+                      <td className="num">{m.currency} {Number(m.amount).toLocaleString('en-IN')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="muted small" style={{ marginTop: 6 }}>Installs and ratings lag a few days. Revenue is estimated from the earnings reports and may lag a month; it shows only when those files are present.</p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** Connect a Google Play service account by pasting its JSON key. */
 function ConnectStore({ onClose, onDone }: { onClose: () => void; onDone: (id: string) => void }) {
   const toast = useToast();
   const [label, setLabel] = useState('Google Play');
   const [secret, setSecret] = useState('');
+  const [bucket, setBucket] = useState('');
   const [busy, setBusy] = useState(false);
   const save = async () => {
     setBusy(true);
     try {
-      const r = await post<{ id: string }>('/api/v1/stores', { kind: 'google_play', label: label.trim() || 'Google Play', secret: secret.trim() });
+      const r = await post<{ id: string }>('/api/v1/stores', { kind: 'google_play', label: label.trim() || 'Google Play', secret: secret.trim(), reportsBucket: bucket.trim() || null });
       toast('Google Play connected');
       onDone(r.id);
     } catch (e) {
@@ -332,6 +411,11 @@ function ConnectStore({ onClose, onDone }: { onClose: () => void; onDone: (id: s
         <label className="field">
           Service-account JSON
           <textarea rows={8} value={secret} placeholder='{ "type": "service_account", "client_email": "…", "private_key": "…" }' onChange={(e) => setSecret(e.target.value)} style={{ fontFamily: 'monospace', fontSize: 12 }} />
+        </label>
+        <label className="field">
+          Reports bucket (optional, for installs / ratings / revenue)
+          <input value={bucket} placeholder="pubsite_prod_1234567890" onChange={(e) => setBucket(e.target.value)} />
+          <span className="muted small">Play Console → Download reports shows the Cloud Storage bucket. Grant the service account “Storage Object Viewer” on it. You can add this later too.</span>
         </label>
       </div>
     </Modal>

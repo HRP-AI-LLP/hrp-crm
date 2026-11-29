@@ -44,6 +44,10 @@ export const organisationRoutes = new Hono<AppEnv>()
     const b = stores.connectSchema.parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => stores.connectStore(rctx(c, tx), c.env, b)), 201);
   })
+  .patch('/stores/:id', async (c) => {
+    const b = stores.updateStoreSchema.parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => stores.updateStore(rctx(c, tx), id(c), b)));
+  })
   .delete('/stores/:id', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => stores.deleteStore(rctx(c, tx), id(c)))))
   // project ↔ store app + live status
   .get('/projects/:id/store', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => stores.storeOf(rctx(c, tx), id(c)))))
@@ -53,6 +57,7 @@ export const organisationRoutes = new Hono<AppEnv>()
   })
   .get('/projects/:id/store/status', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => stores.playStatus(rctx(c, tx), c.env, id(c)))))
   .get('/projects/:id/store/vitals', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => stores.playVitals(rctx(c, tx), c.env, id(c), Number(c.req.query('days') ?? 28)))))
+  .get('/projects/:id/store/reports', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => stores.playReports(rctx(c, tx), c.env, id(c), Number(c.req.query('months') ?? 6)))))
   // Accountants & CAs — outside finance people, each with scoped access
   .get('/organisation/professionals', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pros.listProfessionals(rctx(c, tx)))))
   .post('/organisation/professionals/sync-roles', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => pros.syncRoles(rctx(c, tx)))))
