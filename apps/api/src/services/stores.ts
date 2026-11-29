@@ -279,17 +279,22 @@ export async function playVitals(ctx: RecordCtx, env: Env, projectId: string, da
   const end = new Date(Date.now() - 86_400_000); // yesterday — today's data is still partial
   const start = new Date(end.getTime() - (Math.max(1, Math.min(90, days)) - 1) * 86_400_000);
   const timelineSpec = { aggregationPeriod: 'DAILY', startTime: ymd(start), endTime: ymd(end) };
-  const [crash, anr] = await Promise.all([
-    reportingQuery(token, appId, 'crashRateMetricSet', { timelineSpec, metrics: ['userPerceivedCrashRate', 'distinctUsers'], dimensions: [] }).catch((e) => {
-      throw e;
-    }),
-    reportingQuery(token, appId, 'anrRateMetricSet', { timelineSpec, metrics: ['userPerceivedAnrRate'], dimensions: [] }).catch(() => ({ rows: [] as any[] })),
+  const soft = (p: Promise<{ rows?: any[] }>) => p.catch(() => ({ rows: [] as any[] }));
+  // crashRate is the primary signal; if the whole Reporting API is not set up it throws the helpful
+  // 403/404 message. The rest are soft: a metric set the app has no data for just shows no timeline.
+  const [crash, anr, rendering, wakeups] = await Promise.all([
+    reportingQuery(token, appId, 'crashRateMetricSet', { timelineSpec, metrics: ['userPerceivedCrashRate', 'distinctUsers'], dimensions: [] }),
+    soft(reportingQuery(token, appId, 'anrRateMetricSet', { timelineSpec, metrics: ['userPerceivedAnrRate'], dimensions: [] })),
+    soft(reportingQuery(token, appId, 'slowRenderingRateMetricSet', { timelineSpec, metrics: ['slowRenderingRate20Fps'], dimensions: [] })),
+    soft(reportingQuery(token, appId, 'excessiveWakeupRateMetricSet', { timelineSpec, metrics: ['excessiveWakeupRate'], dimensions: [] })),
   ]);
   return {
     app: appId,
     days,
     crashRate: series(crash.rows ?? [], 'userPerceivedCrashRate'),
     anrRate: series(anr.rows ?? [], 'userPerceivedAnrRate'),
+    slowRenderingRate: series(rendering.rows ?? [], 'slowRenderingRate20Fps'),
+    excessiveWakeupRate: series(wakeups.rows ?? [], 'excessiveWakeupRate'),
     activeUsers: series(crash.rows ?? [], 'distinctUsers'),
     checkedAt: new Date().toISOString(),
   };

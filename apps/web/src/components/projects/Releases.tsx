@@ -276,11 +276,27 @@ function VitalsPanel({ id }: { id: string }) {
             tone={v.data!.anrRate.latest > 0.0047 ? 'bad' : v.data!.anrRate.latest != null ? 'good' : undefined}
             sub={<Sparkline points={v.data!.anrRate.series} color="var(--warn, #d97706)" />}
           />
+          {v.data!.slowRenderingRate?.latest != null && (
+            <Kpi
+              l="Slow rendering (20 fps)"
+              v={pct(v.data!.slowRenderingRate.latest)}
+              tone={v.data!.slowRenderingRate.latest > 0.25 ? 'bad' : 'good'}
+              sub={<Sparkline points={v.data!.slowRenderingRate.series} color="var(--warn, #d97706)" />}
+            />
+          )}
+          {v.data!.excessiveWakeupRate?.latest != null && (
+            <Kpi
+              l="Excessive wakeups"
+              v={pct(v.data!.excessiveWakeupRate.latest)}
+              tone={v.data!.excessiveWakeupRate.latest > 0.1 ? 'bad' : 'good'}
+              sub={<Sparkline points={v.data!.excessiveWakeupRate.series} color="var(--warn, #d97706)" />}
+            />
+          )}
           <Kpi l="Active users / day" v={num(v.data!.activeUsers.latest)} sub={<Sparkline points={v.data!.activeUsers.series} />} />
         </div>
       )}
       <p className="muted small" style={{ marginTop: 6 }}>
-        Google's “bad behaviour” thresholds: crash rate 1.09%, ANR rate 0.47%. Installs, ratings and revenue come next (they need the reports bucket).
+        Google's “bad behaviour” thresholds: crash rate 1.09%, ANR rate 0.47%, slow rendering 25%, excessive wakeups 10%. Installs, ratings and revenue come next (they need the reports bucket).
       </p>
     </div>
   );
