@@ -498,7 +498,7 @@ function StepDetail({ step, data }: { step: Json; data: Json }) {
             Skip this step
           </button>
         )}
-        {data.canAct && step.status === 'approved' && ['document', 'diagram', 'backlog', 'test_cases', 'code'].includes(step.kind) && <RedoButton step={step} />}
+        {data.canAct && step.status === 'approved' && ['document', 'diagram', 'backlog', 'test_cases', 'code', 'review'].includes(step.kind) && <RedoButton step={step} />}
       </div>
       {step.instructions && <div className="small muted">Focus: {step.instructions}</div>}
       {step.feedback && step.status !== 'approved' && <div className="notice small">Your note: {step.feedback}</div>}
@@ -548,10 +548,12 @@ function RedoButton({ step }: { step: Json }) {
   const [note, setNote] = useState('');
   // backlog / test cases / code already put work into the project — re-running them replaces it
   const destructive = ['backlog', 'test_cases', 'code'].includes(step.kind);
+  const isReview = step.kind === 'review';
+  const label = destructive ? 'Regenerate & replace' : isReview ? 'Re-run review' : 'Ask for changes';
   if (!open)
     return (
       <button type="button" className="btn sm" onClick={() => setOpen(true)}>
-        {destructive ? 'Regenerate & replace' : 'Ask for changes'}
+        {label}
       </button>
     );
   const warn =
@@ -561,15 +563,20 @@ function RedoButton({ step }: { step: Json }) {
         ? 'Removes the test cases this step added, then regenerates them.'
         : step.kind === 'code'
           ? 'Queues the stories to the coding agent again. Work already committed is not undone.'
-          : null;
-  const done = destructive ? 'Replacing — the agent will regenerate it' : 'The agent will redo it (and the steps after it)';
+          : isReview
+            ? 'Reviews the work again from scratch. If it still falls short, the steps it covers are sent back to their agents and redone automatically, then re-reviewed.'
+            : null;
+  const done = destructive ? 'Replacing — the agent will regenerate it' : isReview ? 'Re-running the review' : 'The agent will redo it (and the steps after it)';
+  // a review re-run needs no instruction; everything else asks what to change
+  const canSend = isReview || note.trim().length > 0;
+  const send = () => act(() => post(`/api/v1/sdlc/steps/${step.id}/review`, { verdict: 'changes', note: note.trim() || 'Re-run the review' }), done).then(() => setOpen(false));
   return (
     <div className="stack" style={{ gap: 6, maxWidth: 440 }}>
       {warn && <div className="notice small" style={{ borderColor: 'var(--bad)' }}>{warn}</div>}
       <div className="row" style={{ gap: 6 }}>
-        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={destructive ? 'What should change when it regenerates?' : 'What should change?'} style={{ minWidth: 260 }} autoFocus />
-        <button type="button" className={`btn sm ${destructive ? 'danger' : 'primary'}`} disabled={!note.trim()} onClick={() => act(() => post(`/api/v1/sdlc/steps/${step.id}/review`, { verdict: 'changes', note }), done).then(() => setOpen(false))}>
-          {destructive ? 'Regenerate' : 'Redo'}
+        {!isReview && <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={destructive ? 'What should change when it regenerates?' : 'What should change?'} style={{ minWidth: 260 }} autoFocus />}
+        <button type="button" className={`btn sm ${destructive ? 'danger' : 'primary'}`} disabled={!canSend} onClick={send}>
+          {destructive ? 'Regenerate' : isReview ? 'Re-run' : 'Redo'}
         </button>
         <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
       </div>

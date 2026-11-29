@@ -522,7 +522,9 @@ export async function reviewStep(ctx: RecordCtx, stepId: string, input: z.infer<
     if (!['awaiting_review', 'approved', 'failed'].includes(s.status)) throw conflict('This step is not ready for review');
     // an already-approved backlog/test-cases/code step has put work into the project — remove it so the re-run replaces instead of duplicating
     if (s.status === 'approved' && ['backlog', 'test_cases', 'code'].includes(s.kind)) await pruneStep(ctx, run, s);
-    await ctx.tx.query(`update sdlc_steps set status = 'pending', output = $5, feedback = $3, error = null, reviewed_by = $4, reviewed_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, stepId, input.note.trim(), ctx.principal.user.id, JSON.stringify(stripCreated(s.output))]);
+    // a review step re-run starts a fresh review cycle: reset the round count so a below-threshold score can again send the steps it covers back to their agents automatically
+    const nextOutput = s.kind === 'review' ? { ...stripCreated(s.output), rounds: 0 } : stripCreated(s.output);
+    await ctx.tx.query(`update sdlc_steps set status = 'pending', output = $5, feedback = $3, error = null, reviewed_by = $4, reviewed_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, stepId, input.note.trim(), ctx.principal.user.id, JSON.stringify(nextOutput)]);
     // later steps that were done on the old version are redone too
     await ctx.tx.query(`update sdlc_steps set status = 'pending' where tenant_id = $1 and run_id = $2 and position > $3 and status in ('approved', 'awaiting_review') and kind in ('document', 'diagram')`, [ctx.tenantId, s.run_id, s.position]);
     await ctx.tx.query(`update sdlc_runs set status = 'running', updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, s.run_id]);
@@ -865,6 +867,8 @@ Rules: ids are short (letters, digits, _); every edge joins existing node ids; $
 }
 
 const PLACEHOLDER = /\[\[\s*diagram\s*:\s*([a-z_0-9]+)\s*\|\s*([^|\]]{1,160})\|?\s*([^\]]{0,600})\]\]/gi;
+/** The writer ends a finished document with this line; its absence means the reply was truncated. */
+const DOC_END = '<!-- END-OF-DOCUMENT -->';
 
 /** A document in markdown, with its diagrams made and embedded. */
 async function aiDocument(ai: AiCtx, a: { agent: AgentKey; docType: string; title: string; goal: string; instructions?: string | null; context: string; feedback?: string | null; previous?: string | null }) {
@@ -880,12 +884,31 @@ ${a.context ? `<context>\n${a.context}\n</context>\n` : ''}${
   }
 Format: GitHub-flavoured Markdown. Start with "# ${a.title}". ${dt.outline.length ? `Sections: ${dt.outline.join('; ')}.` : 'Choose the sections the reader needs.'} Use tables for structured lists (requirements, risks, endpoints, test scenarios), numbered ids (BR-1, FR-1, NFR-1 …) where they help tracing. Code (OpenAPI YAML, SQL DDL, configs) in fenced blocks.
 
+Make the document complete and self-contained: include every section above, even if some are brief, and finish every section and table. Prefer tables and tight bullet points over long prose so the whole document fits — do not stop in the middle of a section, sentence or table.
+
 Diagrams: where a diagram helps, put a line on its own:
 [[diagram: <type> | <title> | <what it must show, in one or two sentences>]]
 with <type> one of: ${DIAGRAM_TYPES.join(', ')}. Use 1 to 4 diagrams. ${diagramHint}
-Do not draw diagrams yourself (no Mermaid in the text) — only these lines.`;
-  let md = await ask(ai, SYSTEM(AGENTS[a.agent]?.voice ?? AGENTS.writer.voice), prompt, { maxTokens: 8000, task: 'sdlc_document' });
-  md = md.replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, '$1').trim();
+Do not draw diagrams yourself (no Mermaid in the text) — only these lines.
+
+When the document is finished, end with a line containing only: ${DOC_END}`;
+  const voice = AGENTS[a.agent]?.voice ?? AGENTS.writer.voice;
+  const stripFences = (t: string) => t.replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, '$1').trim();
+  let md = stripFences(await ask(ai, SYSTEM(voice), prompt, { maxTokens: 8000, task: 'sdlc_document' }));
+  // The writer ends with DOC_END when it is done; if that marker is missing the reply was cut off, so continue it.
+  for (let i = 0; i < 3 && !md.includes(DOC_END); i++) {
+    const more = stripFences(
+      await ask(
+        ai,
+        SYSTEM(voice),
+        `You are writing the "${a.title}" for this goal: ${a.goal}\nYour reply was cut off before the end. Here is what you have written so far:\n<written>\n${md}\n</written>\nContinue from exactly where it stops — output only the missing remainder, no repetition of what is above and no preamble. Keep the same Markdown style. When the whole document is finished, end with a line containing only: ${DOC_END}`,
+        { maxTokens: 8000, task: 'sdlc_document' },
+      ),
+    );
+    if (!more) break;
+    md = `${md}\n${more}`.trim();
+  }
+  md = md.replace(new RegExp(`\\n?${DOC_END}\\s*`, 'g'), '').trim();
   const wanted = [...md.matchAll(PLACEHOLDER)].slice(0, 5);
   const diagrams: { placeholder: string; type: DiagramType; title: string; spec: DiagramSpec; mermaid: string; drawio: string | null }[] = [];
   for (const m of wanted) {
@@ -950,13 +973,21 @@ const REVIEW_ASK: Record<string, string> = {
   quality: 'Check the outputs against good engineering standards: coding standards and quality gates exist and are concrete (lint, static analysis, coverage), tests exist at unit / integration / system level, definition of done is testable.',
 };
 
-async function aiReview(ai: AiCtx, mode: string, agent: AgentKey, goal: string, context: string, steps: string[], instructions?: string | null): Promise<ReviewOut> {
+async function aiReview(ai: AiCtx, mode: string, agent: AgentKey, goal: string, context: string, steps: string[], instructions?: string | null, prev?: { score?: number; findings?: { step?: string; severity?: string; issue?: string }[] } | null): Promise<ReviewOut> {
+  // On a repeat round, show the reviewer what it said last time so it scores the revised work fairly
+  // (credit what was fixed, don't regress, don't invent new nitpicks) and the score can actually climb.
+  const prevBlock =
+    prev && (prev.findings?.length || typeof prev.score === 'number')
+      ? `\nYou reviewed an earlier version and scored it ${prev.score ?? '?'}/10. You raised these issues:\n${(prev.findings ?? [])
+          .map((f) => `- [${f.severity ?? 'medium'}] ${f.step ?? '—'}: ${f.issue ?? ''}`)
+          .join('\n')}\nThe agents have revised their work to address them. Judge the version below as it now stands. Credit everything that is now fixed: an issue you raised before must not count against the score once it is resolved, and do not raise new low-severity nitpicks that were not blocking before. If the work genuinely improved, the score must be higher than ${prev.score ?? '?'}, not lower. Only lower it if something got worse.\n`
+      : '';
   const text = await ask(
     ai,
     SYSTEM(AGENTS[agent]?.voice ?? AGENTS.evaluator.voice),
     `${REVIEW_ASK[mode] ?? REVIEW_ASK.evaluate}
 Goal: ${goal}
-${instructions ? `Focus: ${instructions}\n` : ''}Steps done so far (use these exact titles in "step"): ${steps.map((x) => `"${x}"`).join(', ')}
+${instructions ? `Focus: ${instructions}\n` : ''}${prevBlock}Steps done so far (use these exact titles in "step"): ${steps.map((x) => `"${x}"`).join(', ')}
 <context>
 ${context}
 </context>
@@ -1180,8 +1211,9 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
         rctx: await reviewContextFor(tx, tenantId, run, s.position, mode),
         titles: (await tx.query<{ title: string }>(`select title from sdlc_steps where tenant_id = $1 and run_id = $2 and position < $3 and status in ('approved', 'awaiting_review') and kind <> 'review' order by position`, [tenantId, runId, s.position])).map((x) => x.title),
       }));
-      const rv = await aiReview(ai, mode, s.agent, run.goal, rctx, titles, s.instructions);
-      const round = Number((s.output as Record<string, unknown>)?.rounds ?? 0) + 1;
+      const last = s.output as { score?: number; rounds?: number; findings?: { step?: string; severity?: string; issue?: string }[] } | null;
+      const rv = await aiReview(ai, mode, s.agent, run.goal, rctx, titles, s.instructions, last?.rounds ? last : null);
+      const round = Number(last?.rounds ?? 0) + 1;
       output = { ...rv, mode, rounds: round };
       artifact = { id: prev?.id ?? null, projectId: run.project_id, runId, stepId: s.id, kind: 'document', subtype: 'review_report', title: s.title, body: reviewMarkdown(s.title, rv, round, []), spec: null, drawio: null, note: `Round ${round}: ${rv.score}/10` };
     }
