@@ -60,7 +60,9 @@
         "AI_DAILY_LIMIT_PER_TENANT": "300",
         "AI_PII_PROVIDERS": "workers-ai,groq",
         // "daily" keeps Neon asleep: no background poll, only wake while the app is in use + once a day (03:17 UTC) for all sweeps.
-        "CRON_MODE": "daily"
+        "CRON_MODE": "daily",
+        // no automatic database backups (left off on purpose)
+        "AUTO_BACKUPS": "false"
       },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "544010787c534b9687c1f083e64459ab" }],
       "kv_namespaces": [{ "binding": "CACHE_KV", "id": "f11b241adaf041da8801bb2815415cd7" }],

@@ -121,11 +121,13 @@ export default {
       await workMailSweep(env, db).catch(log('work-mail'));
       await campaignSweep(env, db).catch(log('campaign-sweep'));
       await chatSweep(env, db).catch(log('project-chats'));
+      // database cleanup is weekly (Sundays), not daily — it only trims old rows, so once a week is enough
+      const weekly = new Date(controller.scheduledTime).getUTCDay() === 0;
       const tenants = await db.platform<{ tenant_id: string }>(`select t as tenant_id from app.list_active_tenant_ids() t`);
       for (const t of tenants) {
         // the workspace's own keys (e.g. its own GSP account) for its jobs
         const tenv = await withTenantKeys(env, db, t.tenant_id);
-        await db.tx({ tenantId: t.tenant_id }, async (tx) => {
+        if (weekly) await db.tx({ tenantId: t.tenant_id }, async (tx) => {
           await tx.query(`delete from sessions where tenant_id = $1 and (expires_at < now() - interval '7 days' or revoked_at < now() - interval '7 days')`, [t.tenant_id]);
           await tx.query(`delete from ai_usage where tenant_id = $1 and created_at < now() - interval '90 days'`, [t.tenant_id]);
           await tx.query(`delete from webhook_deliveries where tenant_id = $1 and created_at < now() - interval '30 days'`, [t.tenant_id]);
