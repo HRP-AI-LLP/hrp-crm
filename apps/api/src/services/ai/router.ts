@@ -24,6 +24,8 @@ export interface ChatMessage {
 
 export interface ChatRequest {
   task: AiTask;
+  /** a finer routing key than task (e.g. "agent:qa") so an admin can pin a specific model; falls back to task */
+  route?: string;
   messages: ChatMessage[];
   containsPii: boolean;
   json?: boolean;

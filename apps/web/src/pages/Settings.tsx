@@ -1214,11 +1214,94 @@ function AiUsageByPerson() {
   );
 }
 
+const ROUTE_FEATURES: [string, string][] = [
+  ['agent', 'Assistant / Copilot'],
+  ['rag_answer', 'Answers from your data'],
+  ['lead_score', 'Lead scoring'],
+  ['sentiment', 'Sentiment analysis'],
+  ['summary', 'Summarising'],
+  ['email_draft', 'Email drafting'],
+  ['next_best_action', 'Next best action'],
+  ['sdlc_plan', 'AI delivery — planning'],
+  ['sdlc_document', 'AI delivery — documents'],
+  ['sdlc_diagram', 'AI delivery — diagrams'],
+  ['sdlc_backlog', 'AI delivery — backlog'],
+  ['sdlc_tests', 'AI delivery — test cases'],
+  ['sdlc_review', 'AI delivery — review'],
+];
+const ROUTE_AGENTS: [string, string][] = [
+  ['agent:evaluator', 'Reviewer — Evaluator'],
+  ['agent:validator', 'Reviewer — Validation checker'],
+  ['agent:code_reviewer', 'Reviewer — Code reviewer'],
+  ['agent:code_quality', 'Reviewer — Code quality'],
+  ['agent:ba', 'Business analyst'],
+  ['agent:po', 'Product owner'],
+  ['agent:architect', 'Solution architect'],
+  ['agent:ux', 'UX designer'],
+  ['agent:security', 'Security engineer'],
+  ['agent:qa', 'QA engineer'],
+  ['agent:devops', 'DevOps engineer'],
+  ['agent:writer', 'Technical writer'],
+  ['agent:developer', 'Developer'],
+];
+
+/** Map a feature or an AI-delivery agent to one of the workspace's own models; blank = automatic. */
+function ModelRouting({ providers, routes }: { providers: Json[]; routes: Record<string, string> }) {
+  const run = useRun();
+  const enabled = providers.filter((p) => p.is_enabled);
+  const set = (key: string, id: string) => {
+    const next = { ...routes };
+    if (id) next[key] = id;
+    else delete next[key];
+    run(() => put('/api/admin/ai/settings', { routes: next }), 'Model routing saved', [['admin-ai']]);
+  };
+  const row = ([key, label]: [string, string]) => (
+    <tr key={key}>
+      <td>{label}</td>
+      <td style={{ width: 280 }}>
+        <select value={routes[key] ?? ''} onChange={(e) => set(key, e.target.value)} aria-label={`Model for ${label}`} style={{ width: '100%' }}>
+          <option value="">Automatic (your keys in order)</option>
+          {enabled.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label} · {p.model}
+            </option>
+          ))}
+        </select>
+      </td>
+    </tr>
+  );
+  return (
+    <details className="panel" style={{ padding: 12 }}>
+      <summary>
+        <b>Model routing</b> <span className="small muted">— send a feature or an AI-delivery agent to a specific model. Anything left on “Automatic” uses your keys in priority order, then the built-in models.</span>
+      </summary>
+      <div className="table-wrap" style={{ marginTop: 10 }}>
+        <table className="data">
+          <tbody>
+            <tr>
+              <td colSpan={2} className="small muted" style={{ fontWeight: 600 }}>
+                By feature
+              </td>
+            </tr>
+            {ROUTE_FEATURES.map(row)}
+            <tr>
+              <td colSpan={2} className="small muted" style={{ fontWeight: 600, paddingTop: 12 }}>
+                By AI-delivery agent (overrides the matching feature above)
+              </td>
+            </tr>
+            {ROUTE_AGENTS.map(row)}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  );
+}
+
 function AiModelsTab() {
   const run = useRun();
   const toast = useToast();
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ['admin-ai'], queryFn: () => get<{ items: Json[]; settings: { platformFallback: boolean }; encryptionConfigured: boolean }>('/api/admin/ai/providers') });
+  const { data, isLoading } = useQuery({ queryKey: ['admin-ai'], queryFn: () => get<{ items: Json[]; settings: { platformFallback: boolean; routes?: Record<string, string> }; encryptionConfigured: boolean }>('/api/admin/ai/providers') });
   const [adding, setAdding] = useState<{ provider: string; model: string; apiKey: string; baseUrl: string; allowPii: boolean; label: string } | null>(null);
   const [rotating, setRotating] = useState<Json | null>(null);
   const [newKey, setNewKey] = useState('');
@@ -1333,6 +1416,8 @@ function AiModelsTab() {
       ) : (
         <Empty title="No API keys yet">SanchalanOS AI runs on the built-in models until you add your own.</Empty>
       )}
+
+      {(data?.items.length ?? 0) > 0 && <ModelRouting providers={data!.items} routes={data!.settings.routes ?? {}} />}
 
       {adding && (
         <Modal

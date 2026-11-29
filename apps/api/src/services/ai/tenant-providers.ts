@@ -103,7 +103,7 @@ export async function loadTenantProviders(env: Env, tx: Tx, tenantId: string): P
   return out;
 }
 
-export async function tenantAiSettings(tx: Tx, tenantId: string): Promise<{ platformFallback: boolean }> {
-  const r = await tx.one<{ settings: { ai?: { platformFallback?: boolean } } }>(`select settings from tenants where id = $1`, [tenantId]);
-  return { platformFallback: r?.settings?.ai?.platformFallback !== false };
+export async function tenantAiSettings(tx: Tx, tenantId: string): Promise<{ platformFallback: boolean; routes: Record<string, string> }> {
+  const r = await tx.one<{ settings: { ai?: { platformFallback?: boolean; routes?: Record<string, string> } } }>(`select settings from tenants where id = $1`, [tenantId]);
+  return { platformFallback: r?.settings?.ai?.platformFallback !== false, routes: r?.settings?.ai?.routes ?? {} };
 }

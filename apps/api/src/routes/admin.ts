@@ -619,9 +619,20 @@ export const adminRoutes = new Hono<AppEnv>()
     }
   })
   .put('/ai/settings', requireAdmin('ai'), async (c) => {
-    const b = z.object({ platformFallback: z.boolean() }).parse(await c.req.json());
+    // routes map a feature/task or a finer key ("agent:qa") to one of the workspace's own model ids; '' clears it
+    const b = z
+      .object({ platformFallback: z.boolean().optional(), routes: z.record(z.string().min(1).max(64), z.string().max(64)).optional() })
+      .parse(await c.req.json());
+    const patch: Record<string, unknown> = {};
+    if (b.platformFallback !== undefined) patch.platformFallback = b.platformFallback;
+    if (b.routes !== undefined) {
+      // keep only non-empty mappings to a real, enabled provider of this workspace
+      const own = await c.var.db.tx(scope(c, true), (tx) => loadTenantProviders(c.env, tx, c.var.tenant.id));
+      const valid = new Set(own.map((p) => p.id));
+      patch.routes = Object.fromEntries(Object.entries(b.routes).filter(([, v]) => v && valid.has(v)));
+    }
     await c.var.db.tx(scope(c), (tx) =>
-      tx.query(`update tenants set settings = jsonb_set(settings, '{ai}', coalesce(settings->'ai', '{}'::jsonb) || $2::jsonb) where id = $1`, [c.var.tenant.id, JSON.stringify({ platformFallback: b.platformFallback })]),
+      tx.query(`update tenants set settings = jsonb_set(settings, '{ai}', coalesce(settings->'ai', '{}'::jsonb) || $2::jsonb) where id = $1`, [c.var.tenant.id, JSON.stringify(patch)]),
     );
     return c.json({ ok: true, ...b });
   })

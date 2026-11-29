@@ -59,7 +59,16 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
   if (cap > 0 && Number(userCap?.usedtok ?? 0) >= cap)
     throw tooMany(`You have reached your daily AI limit of ${cap.toLocaleString()} tokens. It resets in 24 hours; an admin can change it in Settings → AI models.`);
   const platformQuotaLeft = Number(used?.n ?? 0) < limit;
-  const list: Provider[] = own.map(tenantProvider);
+  // Model routing: an admin can pin a task (or a finer route like "agent:qa") to one of their own
+  // models. The pinned model is tried first; the rest stay as fallback so a down provider still works.
+  const routes = settings.routes ?? {};
+  const pinnedId = (req.route && routes[req.route]) || (req.task && routes[req.task]) || null;
+  let ownOrdered = own;
+  if (pinnedId) {
+    const i = own.findIndex((p) => p.id === pinnedId);
+    if (i > 0) ownOrdered = [own[i]!, ...own.slice(0, i), ...own.slice(i + 1)];
+  }
+  const list: Provider[] = ownOrdered.map(tenantProvider);
   if (settings.platformFallback && platformQuotaLeft) list.push(...platformProviders(ctx.env));
   if (!list.length) {
     if (!platformQuotaLeft) throw tooMany('Daily AI limit reached for this workspace. Add your own model API key in Settings → AI models to keep going.');
