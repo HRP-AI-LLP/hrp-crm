@@ -439,6 +439,7 @@ export function Shell() {
   return (
     <div className={`shell${rail ? ' rail' : ''}`}>
       <nav className={`nav${navOpen ? ' open' : ''}`} aria-label="Main">
+        <div className="nav-scroll">
         <div className="brand">
           <span className="brand-mark"><img src="/logo-mark.png" alt="HRP AI" /></span>
           <div>
@@ -466,8 +467,11 @@ export function Shell() {
             ))}
           </div>
         ))}
+        </div>
         <div className="nav-foot">
-          <span className="avatar">{initials(me?.user.fullName ?? '')}</span>
+          <span className="avatar" style={me?.user.avatarUrl ? { backgroundImage: `url(${me.user.avatarUrl})`, backgroundSize: 'cover', color: 'transparent' } : undefined}>
+            {initials(me?.user.fullName ?? '')}
+          </span>
           <div className="grow" style={{ minWidth: 0 }}>
             <Link to="/account" style={{ color: '#fff', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', display: 'block', whiteSpace: 'nowrap' }} title="My account and security">
               {me?.user.fullName}

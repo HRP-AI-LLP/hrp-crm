@@ -10,6 +10,7 @@ import { ApiError, badRequest, forbidden, unauthorized } from '../lib/errors';
 import { ACCESS_TTL_SECONDS, REFRESH_TTL_SECONDS, signAccessToken } from '../lib/jwt';
 import { authenticate, scope } from '../middleware';
 import { invalidatePrincipal } from '../services/tenancy';
+import { signedFileUrl } from '../services/files';
 
 /** One refresh cookie per workspace, so several workspaces can be signed in on the shared app host. */
 const refreshCookie = (slug: string) => `__Host-synapse_rt_${slug}`;
@@ -386,10 +387,11 @@ export const authRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
 
-  .get('/me', authenticate, (c) => {
+  .get('/me', authenticate, async (c) => {
     const p = c.var.principal;
+    const avatarUrl = p.user.avatarKey ? await signedFileUrl(c.env, c.var.tenant.id, p.user.avatarKey, true).catch(() => null) : null;
     return c.json({
-      user: { ...p.user },
+      user: { ...p.user, avatarUrl },
       tenant: { id: c.var.tenant.id, slug: c.var.tenant.slug, name: c.var.tenant.name },
       permissions: p.permissions,
       security: { mfaEnabled: !!p.user.mfaEnabled, mfaRequired: !!c.var.meta.tenant.security?.requireMfa },

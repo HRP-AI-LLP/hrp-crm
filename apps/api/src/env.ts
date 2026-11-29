@@ -143,6 +143,8 @@ export interface Principal {
     attributes: Record<string, unknown>;
     roles: string[];
     mfaEnabled?: boolean;
+    /** file id of the uploaded profile photo, if any */
+    avatarKey?: string | null;
   };
   permissions: EffectivePermissions;
   sessionId: string;

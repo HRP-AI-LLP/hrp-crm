@@ -214,8 +214,8 @@ export async function loadPrincipal(env: Env, tx: Tx, tenant: TenantInfo, meta: 
   const cached = await cache.get<Omit<Principal, 'sessionId'>>(key);
   if (cached) return { ...cached, sessionId };
 
-  const user = await tx.one<{ id: string; email: string; full_name: string; is_owner: boolean; status: string; attributes: Record<string, unknown>; mfa: boolean }>(
-    `select id, email, full_name, is_owner, status, attributes, (mfa_enabled_at is not null) as mfa from users where tenant_id = $1 and id = $2`,
+  const user = await tx.one<{ id: string; email: string; full_name: string; is_owner: boolean; status: string; attributes: Record<string, unknown>; mfa: boolean; avatar_file_id: string | null }>(
+    `select id, email, full_name, is_owner, status, attributes, avatar_file_id, (mfa_enabled_at is not null) as mfa from users where tenant_id = $1 and id = $2`,
     [tenant.id, userId],
   );
   if (!user) return null;
@@ -249,7 +249,7 @@ export async function loadPrincipal(env: Env, tx: Tx, tenant: TenantInfo, meta: 
     if (onTeam) permissions.apps = [...permissions.apps, 'projects'].sort();
   }
   const value: Omit<Principal, 'sessionId'> = {
-    user: { id: user.id, email: user.email, fullName: user.full_name, isOwner: user.is_owner, status: user.status, attributes: user.attributes ?? {}, roles: roleKeys, mfaEnabled: user.mfa },
+    user: { id: user.id, email: user.email, fullName: user.full_name, isOwner: user.is_owner, status: user.status, attributes: user.attributes ?? {}, roles: roleKeys, mfaEnabled: user.mfa, avatarKey: user.avatar_file_id },
     permissions,
     teams: [...new Set(teams.map((t) => t.team_id))],
     leads: [...new Set(teams.filter((t) => t.is_lead).map((t) => t.team_id))],

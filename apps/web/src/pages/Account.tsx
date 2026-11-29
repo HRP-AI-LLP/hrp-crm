@@ -6,10 +6,10 @@ import { MeetingAppsPanel } from '../components/MeetingApps';
 import { PushDevices } from '../components/PushDevices';
 import { WorkAlertPrefs } from '../components/projects/WorkPlus';
 import { Modal, Spinner, useToast } from '../components/ui';
-import { ApiError, get, post } from '../lib/api';
+import { ApiError, del, get, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { downloadText } from '../lib/csv';
-import { relative } from '../lib/format';
+import { initials, relative } from '../lib/format';
 import { GuidesDirectory } from '../components/admin/ConnectionKeys';
 
 function Qr({ text }: { text: string }) {
@@ -181,6 +181,81 @@ export function TwoFactorSetup({ onEnabled }: { onEnabled?: () => void }) {
   );
 }
 
+// shrink an image to a small square data URL, so avatars stay tiny
+async function downscale(file: File, size: number): Promise<string> {
+  const img = await new Promise<HTMLImageElement>((res, rej) => {
+    const i = new Image();
+    i.onload = () => res(i);
+    i.onerror = () => rej(new Error('That image could not be read'));
+    i.src = URL.createObjectURL(file);
+  });
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const s = Math.min(img.width, img.height);
+  ctx?.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+  URL.revokeObjectURL(img.src);
+  return canvas.toDataURL('image/jpeg', 0.85);
+}
+
+function AvatarSection() {
+  const { me, reload } = useAuth();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      toast('Please choose an image file', true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await post('/api/v1/account/avatar', { dataUrl: await downscale(file, 256) });
+      await reload();
+      toast('Profile photo updated');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not upload the photo', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    setBusy(true);
+    try {
+      await del('/api/v1/account/avatar');
+      await reload();
+      toast('Photo removed');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not remove the photo', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel">
+      <h2>Profile photo</h2>
+      <div className="row" style={{ gap: 16, alignItems: 'center', marginTop: 8 }}>
+        <span className="avatar avatar-lg" style={me?.user.avatarUrl ? { backgroundImage: `url(${me.user.avatarUrl})`, backgroundSize: 'cover', color: 'transparent' } : undefined}>
+          {initials(me?.user.fullName ?? '')}
+        </span>
+        <div className="row" style={{ gap: 8 }}>
+          <label className={`btn sm${busy ? ' disabled' : ''}`} style={{ cursor: busy ? 'default' : 'pointer' }}>
+            {busy ? 'Uploading…' : me?.user.avatarUrl ? 'Change photo' : 'Upload photo'}
+            <input type="file" accept="image/*" hidden disabled={busy} onChange={(e) => pick(e.target.files?.[0])} />
+          </label>
+          {me?.user.avatarUrl && (
+            <button className="btn sm ghost" disabled={busy} onClick={remove}>
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+      <p className="muted small" style={{ margin: '8px 0 0' }}>Shown in the sidebar and across the workspace. JPG or PNG — it's cropped to a small square automatically.</p>
+    </section>
+  );
+}
+
 export function AccountPage() {
   const { me, reload } = useAuth();
   const toast = useToast();
@@ -209,6 +284,7 @@ export function AccountPage() {
         </div>
       </div>
       <div className="account-grid">
+        <AvatarSection />
         <MailboxPanel />
         <MeetingAppsPanel />
         <section className="panel">

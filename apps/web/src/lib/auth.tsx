@@ -7,7 +7,7 @@ import { forgetNativeToken } from './native';
 import { api, onExpired, onMfaRequired, post, refreshSession, setAccessToken, setWorkspace } from './api';
 
 export interface Me {
-  user: { id: string; email: string; fullName: string; isOwner: boolean; roles: string[]; attributes: Record<string, unknown> };
+  user: { id: string; email: string; fullName: string; isOwner: boolean; roles: string[]; attributes: Record<string, unknown>; avatarUrl?: string | null };
   tenant: { id: string; slug: string; name: string };
   permissions: EffectivePermissions;
   security?: { mfaEnabled: boolean; mfaRequired: boolean };

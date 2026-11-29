@@ -11,7 +11,8 @@ import type { AppEnv } from '../env';
 import { badRequest, notFound } from '../lib/errors';
 import { requireAdmin, scope } from '../middleware';
 import { APPROVABLE, approvalHistory, decide, listApprovals, recallRequest, submitForApproval } from '../services/approvals';
-import { deleteFile, FILE_KINDS, fileHeaders, listFiles, MAX_FILE_BYTES, openFile, saveFile, storageUsage, withLinks } from '../services/files';
+import { deleteFile, FILE_KINDS, fileHeaders, listFiles, MAX_FILE_BYTES, openFile, saveFile, signedFileUrl, storageUsage, withLinks } from '../services/files';
+import { invalidatePrincipal } from '../services/tenancy';
 import { enqueue, eventJobs } from '../services/jobs';
 import { quoteRevisions, reviseQuote } from '../services/quotes';
 import { getObject, Params, type RecordCtx, visibilityWhere } from '../services/records';
@@ -41,6 +42,25 @@ export const flowRoutes = new Hono<AppEnv>()
     return c.json(linked, 201);
   })
   .get('/files/usage', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => storageUsage(rctx(c, tx)))))
+  // profile photo — anyone can set their own
+  .post('/account/avatar', async (c) => {
+    const b = z.object({ dataUrl: z.string().max(3_500_000) }).parse(await c.req.json());
+    const bytes = Uint8Array.from(atob(b.dataUrl.replace(/^data:[^,]*,/, '')), (ch) => ch.charCodeAt(0));
+    const uid = c.var.principal.user.id;
+    const url = await c.var.db.tx(scope(c), async (tx) => {
+      const f = await saveFile(rctx(c, tx), c.env, { objectKey: 'avatar', recordId: uid, name: 'avatar.png', bytes, kind: 'photo' }, { system: true, maxBytes: 2_000_000 });
+      await tx.query(`update users set avatar_file_id = $3 where tenant_id = $1 and id = $2`, [c.var.tenant.id, uid, f.id]);
+      return signedFileUrl(c.env, c.var.tenant.id, f.id, true);
+    });
+    await invalidatePrincipal(c.env, c.var.tenant, uid);
+    return c.json({ avatarUrl: url });
+  })
+  .delete('/account/avatar', async (c) => {
+    const uid = c.var.principal.user.id;
+    await c.var.db.tx(scope(c), (tx) => tx.query(`update users set avatar_file_id = null where tenant_id = $1 and id = $2`, [c.var.tenant.id, uid]));
+    await invalidatePrincipal(c.env, c.var.tenant, uid);
+    return c.json({ ok: true });
+  })
   .get('/files/:id/content', async (c) => {
     const r = await c.var.db.tx(scope(c, true), (tx) => openFile(rctx(c, tx), c.env, c.req.param('id')));
     return new Response(r.body, { headers: fileHeaders(r.file, c.req.query('inline') === '1') });
