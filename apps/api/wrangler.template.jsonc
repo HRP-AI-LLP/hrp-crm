@@ -67,6 +67,9 @@
       },
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "__PROD_HYPERDRIVE_ID__" }],
       "kv_namespaces": [{ "binding": "CACHE_KV", "id": "__PROD_KV_ID__" }],
+      // file storage (attachments, signatures, bid packs) — environments do NOT inherit the top-level
+      // binding, so production must declare its own bucket or env.FILES is undefined and all files break.
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-prod" }],
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "synapse-jobs-prod" }],
         "consumers": [{ "queue": "synapse-jobs-prod", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5, "dead_letter_queue": "synapse-jobs-dlq-prod" }]
