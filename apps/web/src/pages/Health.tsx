@@ -5,12 +5,41 @@
 import { KPI_AREAS, KPI_BY_KEY, type KpiArea, type KpiFormat } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Modal, Spinner, useToast } from '../components/ui';
 import { get, put } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { money, moneyShort, number } from '../lib/format';
 
 type Json = Record<string, any>;
+
+/** Where a KPI's underlying records live, so a card can drill through to them. */
+const KPI_LINK: Record<string, { to: string; label: string }> = {
+  leads_new: { to: '/o/lead', label: 'View leads' },
+  lead_response_minutes: { to: '/o/lead', label: 'View leads' },
+  lead_conversion_rate: { to: '/o/lead', label: 'View leads' },
+  referral_share: { to: '/o/lead', label: 'View leads' },
+  quote_lead_days: { to: '/o/deal', label: 'View deals' },
+  quote_acceptance_rate: { to: '/o/quote', label: 'View quotes' },
+  win_rate: { to: '/o/deal', label: 'View deals' },
+  avg_deal_size: { to: '/o/deal', label: 'View deals' },
+  sales_cycle_days: { to: '/o/deal', label: 'View deals' },
+  revenue_won: { to: '/o/deal', label: 'View deals' },
+  pipeline_coverage: { to: '/forecast', label: 'Open the forecast' },
+  sales_velocity: { to: '/forecast', label: 'Open the forecast' },
+  orders_booked: { to: '/o/sales_order', label: 'View orders' },
+  on_time_delivery: { to: '/o/shipment', label: 'View shipments' },
+  install_first_time_right: { to: '/o/installation', label: 'View installations' },
+  collected: { to: '/o/payment', label: 'View payments' },
+  dso_days: { to: '/o/invoice', label: 'View invoices' },
+  collection_efficiency: { to: '/o/invoice', label: 'View invoices' },
+  overdue_share: { to: '/o/invoice', label: 'View invoices' },
+  sla_compliance: { to: '/o/ticket', label: 'View tickets' },
+  ticket_first_response_hours: { to: '/o/ticket', label: 'View tickets' },
+  csat: { to: '/o/ticket', label: 'View tickets' },
+  chat_response_minutes: { to: '/inbox', label: 'Open the inbox' },
+  campaign_read_rate: { to: '/campaigns', label: 'View campaigns' },
+};
 
 const PERIOD_LABELS: [string, string][] = [
   ['this_month', 'This month'],
@@ -93,6 +122,8 @@ export function HealthPage() {
   }
   const judged = items.filter((i) => i.status);
   const good = judged.filter((i) => i.status === 'good').length;
+  const [detail, setDetail] = useState<string | null>(null);
+  const detailItem = detail ? items.find((i) => i.key === detail) : null;
   return (
     <>
       <div className="page-head">
@@ -158,7 +189,7 @@ export function HealthPage() {
                 {list.map((i) => {
                   const d = KPI_BY_KEY[i.key]!;
                   return (
-                    <div key={i.key} className={`panel kpi-card ${i.status ? `st-${i.status}` : ''}`}>
+                    <button type="button" key={i.key} className={`panel kpi-card kpi-link ${i.status ? `st-${i.status}` : ''}`} onClick={() => setDetail(i.key)} title="See the trend and the records behind this">
                       <div className="spread">
                         <span className="l">{d.label}</span>
                         {i.status && <span className={`dot-status st-${i.status}`} title={i.status === 'good' ? 'On target' : i.status === 'warn' ? 'Close to target' : 'Off target'} />}
@@ -172,7 +203,7 @@ export function HealthPage() {
                         <span className="how small muted">{d.how}</span>
                         <Spark points={trend.data?.series?.[i.key] ?? []} better={d.better} />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -181,7 +212,64 @@ export function HealthPage() {
         </>
       )}
       {editing && q.data && <TargetsModal items={items} onClose={() => setEditing(false)} />}
+      {detailItem && <KpiDetail item={detailItem} months={trend.data?.months ?? []} series={trend.data?.series?.[detailItem.key] ?? []} onClose={() => setDetail(null)} />}
     </>
+  );
+}
+
+function KpiDetail({ item, months, series, onClose }: { item: Json; months: string[]; series: (number | null)[]; onClose: () => void }) {
+  const d = KPI_BY_KEY[item.key]!;
+  const nav = useNavigate();
+  const link = KPI_LINK[item.key];
+  const vals = series.map((v) => (v === null ? null : Number(v)));
+  const real = vals.filter((v): v is number => v !== null);
+  const max = real.length ? Math.max(...real, 0) : 0;
+  const monthLabel = (m: string) => {
+    const [y, mo] = m.split('-');
+    return new Date(Number(y), Number(mo) - 1, 1).toLocaleDateString(undefined, { month: 'short' });
+  };
+  return (
+    <Modal
+      title={d.label}
+      onClose={onClose}
+      footer={
+        link ? (
+          <button className="btn primary" onClick={() => { onClose(); nav(link.to); }}>
+            {link.label}
+          </button>
+        ) : (
+          <button className="btn" onClick={onClose}>Close</button>
+        )
+      }
+    >
+      <div className="modal-body one stack">
+        <div className="row" style={{ gap: 20, alignItems: 'baseline', flexWrap: 'wrap' }}>
+          <div className="v" style={{ fontSize: 30 }}>{fmtKpi(item.value, d.format)}</div>
+          <Delta value={item.value} previous={item.previous} better={d.better} format={d.format} />
+          {item.status && <span className={`chip ${item.status === 'good' ? 'good' : item.status === 'warn' ? 'warn' : 'bad'}`}>{item.status === 'good' ? 'On target' : item.status === 'warn' ? 'Close to target' : 'Off target'}</span>}
+        </div>
+        <div className="small muted">
+          {item.target !== null ? `Target ${d.better === 'lower' ? 'at most' : 'at least'} ${fmtKpi(item.target, d.format)}` : 'No target set'}
+          {item.previous !== null ? ` · Previous period ${fmtKpi(item.previous, d.format)}` : ''}
+        </div>
+        <p className="muted" style={{ margin: 0 }}>{d.how}.</p>
+        {real.length >= 2 && (
+          <div className="stack" style={{ gap: 4 }}>
+            <b className="small">Last {months.length} months</b>
+            <div className="kpi-trend-bars">
+              {vals.map((v, i) => (
+                <div key={months[i] ?? i} className="kpi-trend-col" title={v === null ? 'No data' : fmtKpi(v, d.format)}>
+                  <div className="kpi-trend-bar-wrap">
+                    <div className="kpi-trend-bar" style={{ height: `${max > 0 && v !== null ? Math.max(2, (v / max) * 100) : 0}%` }} />
+                  </div>
+                  <span className="small muted">{months[i] ? monthLabel(months[i]!) : ''}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }
 

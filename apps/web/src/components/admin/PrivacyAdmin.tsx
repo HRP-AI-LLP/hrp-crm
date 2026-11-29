@@ -72,7 +72,7 @@ export function PrivacyTab() {
   );
 }
 
-function Overview({ data, go }: { data: Json; go: (k: 'requests' | 'notices') => void }) {
+function Overview({ data, go }: { data: Json; go: (k: (typeof SUBTABS)[number][0]) => void }) {
   const run = useRun();
   const cfg = data.config;
   const [f, setF] = useState({
@@ -108,15 +108,16 @@ function Overview({ data, go }: { data: Json; go: (k: 'requests' | 'notices') =>
           <div className={`v ${s.overdue ? 'tone-bad' : ''}`}>{s.open}</div>
           {s.overdue > 0 && <div className="small bad-text">{s.overdue} overdue</div>}
         </button>
-        <div className="panel kpi">
+        <button className="panel kpi as-button" onClick={() => go('requests')}>
           <div className="l">Answered on time (90 days)</div>
           <div className="v">{s.closed90 ? `${Math.round((s.ontime90 / s.closed90) * 100)}%` : '—'}</div>
-        </div>
-        <div className="panel kpi">
+          {s.closed90 ? <div className="small muted">{s.ontime90} of {s.closed90} closed on time</div> : null}
+        </button>
+        <button className="panel kpi as-button" onClick={() => go('dnc')}>
           <div className="l">People with marketing consent</div>
           <div className="v">{s.consented}</div>
           <div className="small muted">{s.suppressed} addresses on do-not-contact</div>
-        </div>
+        </button>
       </div>
       <ul className="checklist">
         {checks.map(([ok, title, hint]) => (

@@ -193,6 +193,7 @@ function PriceList({ prices, onSaved }: { prices: Json; onSaved: () => void }) {
 export function UsageCostsTab() {
   const [scope, setScope] = useState<'workspace' | 'platform'>('workspace');
   const [months, setMonths] = useState(6);
+  const [openSvc, setOpenSvc] = useState<string | null>(null);
   const toast = useToast();
   const { data, refetch, error } = useQuery({ queryKey: ['usage-costs', scope, months], queryFn: () => get<Json>(`/api/admin/costs?scope=${scope}&months=${months}`), retry: false });
   if (error) return <p className="notice">{(error as Error).message}</p>;
@@ -268,16 +269,61 @@ export function UsageCostsTab() {
                   </tr>
                   {list.map((s) => {
                     const m = s.thisMonth ?? { calls: 0, errors: 0, units: {}, cost: 0 };
+                    const expanded = openSvc === s.key;
+                    const history = (data.months as string[]).filter((mo) => s.months[mo]);
                     return (
-                      <tr key={s.key}>
-                        <td>{s.label}</td>
-                        <td className="num">{num(m.calls)}</td>
-                        <td className="num">{m.errors ? <span className="chip bad">{num(m.errors)}</span> : '—'}</td>
-                        <td className="small">{usageText(m.units) || '—'}</td>
-                        <td className="num">{inr(m.cost)}{s.ownKey && <span className="small muted" title="Billed directly to you by the provider; estimated from your token usage at the prices in this list"> est.</span>}</td>
-                        <td className="num">{inr(s.projected)}</td>
-                        {prev && <td className="num muted">{s.months[prev] ? inr(s.months[prev].cost) : '—'}</td>}
-                      </tr>
+                      <Fragment key={s.key}>
+                        <tr className="click" onClick={() => setOpenSvc(expanded ? null : s.key)} title="See this service month by month">
+                          <td>
+                            <span className="disc" aria-hidden>{expanded ? '▾' : '▸'}</span> {s.label}
+                          </td>
+                          <td className="num">{num(m.calls)}</td>
+                          <td className="num">{m.errors ? <span className="chip bad">{num(m.errors)}</span> : '—'}</td>
+                          <td className="small">{usageText(m.units) || '—'}</td>
+                          <td className="num">{inr(m.cost)}{s.ownKey && <span className="small muted" title="Billed directly to you by the provider; estimated from your token usage at the prices in this list"> est.</span>}</td>
+                          <td className="num">{inr(s.projected)}</td>
+                          {prev && <td className="num muted">{s.months[prev] ? inr(s.months[prev].cost) : '—'}</td>}
+                        </tr>
+                        {expanded && (
+                          <tr className="sub-row">
+                            <td colSpan={prev ? 7 : 6}>
+                              <div className="usage-breakdown">
+                                <table className="data compact">
+                                  <thead>
+                                    <tr>
+                                      <th>Month</th>
+                                      <th className="num">Calls</th>
+                                      <th className="num">Failed</th>
+                                      <th>Usage</th>
+                                      <th className="num">Cost</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {history.length ? (
+                                      history.map((mo) => {
+                                        const x = s.months[mo];
+                                        return (
+                                          <tr key={mo}>
+                                            <td>{monthName(mo)}</td>
+                                            <td className="num">{num(x.calls)}</td>
+                                            <td className="num">{x.errors ? num(x.errors) : '—'}</td>
+                                            <td className="small">{usageText(x.units) || '—'}</td>
+                                            <td className="num">{inr(x.cost)}</td>
+                                          </tr>
+                                        );
+                                      })
+                                    ) : (
+                                      <tr>
+                                        <td colSpan={5} className="muted small">Nothing counted for this service yet.</td>
+                                      </tr>
+                                    )}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     );
                   })}
                 </Fragment>
