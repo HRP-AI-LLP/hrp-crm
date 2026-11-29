@@ -8,6 +8,8 @@ import { Empty } from './ui';
 
 export interface ReportDefinition {
   type: 'table' | 'summary' | 'chart';
+  /** extra record types shown alongside the primary one (one chart each) */
+  objects?: string[];
   filters: { field: string; op: string; value?: unknown }[];
   columns: string[];
   sort?: { field: string; dir: 'asc' | 'desc' } | null;

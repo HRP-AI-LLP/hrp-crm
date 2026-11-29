@@ -170,3 +170,90 @@ export function Kpi({
 export function Spinner() {
   return <span className="muted">Loading…</span>;
 }
+
+// ------------------------------------------------------------------ checkbox multi-select
+/** A dropdown of checkboxes with an optional "Select all". Order follows the clicks, so the first
+ *  pick is the primary one (used e.g. for group-by: first = group, second = split). `max` caps the
+ *  number chosen (Select all is hidden when a cap is set). */
+export function CheckSelect({
+  options,
+  value,
+  onChange,
+  max,
+  selectAll = true,
+  placeholder = 'Choose…',
+  ariaLabel,
+}: {
+  options: { value: string; label: string }[];
+  value: string[];
+  onChange: (v: string[]) => void;
+  max?: number;
+  selectAll?: boolean;
+  placeholder?: string;
+  ariaLabel?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', h);
+    document.addEventListener('keydown', k);
+    return () => {
+      document.removeEventListener('mousedown', h);
+      document.removeEventListener('keydown', k);
+    };
+  }, [open]);
+  const toggle = (v: string) => {
+    if (value.includes(v)) onChange(value.filter((x) => x !== v));
+    else if (!max || value.length < max) onChange([...value, v]);
+  };
+  const allOn = options.length > 0 && value.length === options.length;
+  const chosen = options.filter((o) => value.includes(o.value));
+  const summary = chosen.length === 0 ? placeholder : allOn ? 'All' : chosen.length <= 2 ? chosen.map((o) => o.label).join(', ') : `${chosen.length} selected`;
+  return (
+    <div className="checksel" ref={ref}>
+      <button type="button" className="checksel-btn" aria-haspopup="listbox" aria-expanded={open} aria-label={ariaLabel} onClick={() => setOpen((o) => !o)}>
+        <span className={`checksel-sum${chosen.length ? '' : ' muted'}`}>{summary}</span>
+        <span className="checksel-caret" aria-hidden>▾</span>
+      </button>
+      {open && (
+        <div className="checksel-menu" role="listbox">
+          {selectAll && !max && options.length > 1 && (
+            <label className="checksel-opt checksel-all">
+              <input
+                type="checkbox"
+                checked={allOn}
+                ref={(el) => {
+                  if (el) el.indeterminate = value.length > 0 && !allOn;
+                }}
+                onChange={(e) => onChange(e.target.checked ? options.map((o) => o.value) : [])}
+              />
+              Select all
+            </label>
+          )}
+          {options.map((o) => {
+            const on = value.includes(o.value);
+            const disabled = !on && !!max && value.length >= max;
+            return (
+              <label key={o.value} className={`checksel-opt${disabled ? ' disabled' : ''}`}>
+                <input type="checkbox" checked={on} disabled={disabled} onChange={() => toggle(o.value)} />
+                <span>{o.label}</span>
+              </label>
+            );
+          })}
+          {!options.length && <div className="checksel-empty muted small">No options</div>}
+          {max && (
+            <div className="checksel-hint muted small">
+              Up to {max}
+              {max === 2 ? ' — first is the main group, second splits it' : ''}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

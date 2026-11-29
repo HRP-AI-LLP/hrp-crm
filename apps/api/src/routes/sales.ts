@@ -82,6 +82,8 @@ export async function renderTemplate(c: { var: AppEnv['Variables']; req: { url: 
 // ---------------------------------------------------------------------------------- report schema
 export const reportDefinitionSchema = z.object({
   type: z.enum(['table', 'summary', 'chart']),
+  // extra record types to render alongside the primary one (one chart each); runReport uses the primary.
+  objects: z.array(z.string().max(60)).max(12).optional(),
   filters: z.array(filterSchema).max(20).default([]),
   columns: z.array(z.string().max(60)).max(20).default([]),
   sort: z.object({ field: z.string().max(60), dir: z.enum(['asc', 'desc']) }).nullish(),

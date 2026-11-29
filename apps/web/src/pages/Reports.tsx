@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { describeFilter, FilterBuilder } from '../components/ListTools';
 import { fieldOf, type ReportDefinition, type ReportResult, ReportView } from '../components/ReportView';
-import { Empty, Modal, Spinner, useToast } from '../components/ui';
+import { CheckSelect, Empty, Modal, Spinner, useToast } from '../components/ui';
 import { ApiError, del, get, post, put } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { relative } from '../lib/format';
@@ -116,53 +116,80 @@ export function ReportBuilderPage() {
   const list = useQuery({ queryKey: ['reports'], queryFn: () => get<{ items: SavedReport[] }>('/api/v1/reports') });
   const record = list.data?.items.find((r) => r.id === id);
 
-  const [objectKey, setObjectKey] = useState('deal');
+  const [objectKeys, setObjectKeys] = useState<string[]>(['deal']);
   const [def, setDef] = useState<ReportDefinition>(emptyDefinition);
-  const [result, setResult] = useState<ReportResult | null>(null);
+  const [results, setResults] = useState<Record<string, ReportResult>>({});
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [dialog, setDialog] = useState<null | 'filter' | 'save'>(null);
 
   useEffect(() => {
     if (saved.data) {
-      setObjectKey(saved.data.objectKey);
+      setObjectKeys(saved.data.definition.objects?.length ? saved.data.definition.objects : [saved.data.objectKey]);
       setDef({ ...emptyDefinition(), ...saved.data.definition });
     }
   }, [saved.data]);
 
-  const obj = meta?.objects.find((o) => o.key === objectKey);
-  const stageOrder = useMemo(() => meta?.pipelines.filter((p) => p.objectKey === objectKey).flatMap((p) => p.stages.map((s) => s.id)) ?? [], [meta, objectKey]);
+  const objs = useMemo(() => objectKeys.map((k) => meta?.objects.find((o) => o.key === k)).filter((o): o is ObjectMeta => !!o), [objectKeys, meta]);
+  const obj = objs[0];
+  // with several record types chosen, offer only the fields they all share so every per-type chart is valid
+  const sharedFields = useMemo(() => (!obj ? [] : objs.length <= 1 ? obj.fields : obj.fields.filter((f) => objs.every((o) => o.fields.some((x) => x.key === f.key)))), [obj, objs]);
+  const refObj = useMemo(() => (obj ? { ...obj, fields: sharedFields } : obj), [obj, sharedFields]);
+  const stageFor = (key: string) => meta?.pipelines.filter((p) => p.objectKey === key).flatMap((p) => p.stages.map((s) => s.id)) ?? [];
 
-  // live preview, debounced
+  // drop field references that a newly chosen set of record types no longer shares
+  const pruneFor = (keys: string[]) => {
+    const os = keys.map((k) => meta?.objects.find((o) => o.key === k)).filter((o): o is ObjectMeta => !!o);
+    const first = os[0];
+    if (!first) return;
+    const shared = os.length <= 1 ? first.fields : first.fields.filter((f) => os.every((o) => o.fields.some((x) => x.key === f.key)));
+    const has = (k?: string | null) => !k || k === 'created_at' || k === 'updated_at' || shared.some((f) => f.key === k);
+    setDef((d) => ({
+      ...d,
+      groupBy: has(d.groupBy) ? d.groupBy : null,
+      groupBy2: has(d.groupBy2) ? d.groupBy2 : null,
+      columns: d.columns.filter(has),
+      sort: d.sort && has(d.sort.field) ? d.sort : null,
+      measure: d.measure.field && !has(d.measure.field) ? { agg: 'count' as const } : d.measure,
+      filters: d.filters.filter((f) => has(f.field)),
+    }));
+  };
+
+  // live preview, debounced — one run per selected record type
   useEffect(() => {
-    if (!obj) return;
+    if (!objs.length) return;
     const t = setTimeout(async () => {
       setRunning(true);
       try {
-        setResult(await post<ReportResult>('/api/v1/reports/run', { objectKey, definition: def }));
+        const runs = await Promise.all(objs.map(async (o) => [o.key, await post<ReportResult>('/api/v1/reports/run', { objectKey: o.key, definition: def })] as const));
+        setResults(Object.fromEntries(runs));
         setError(null);
       } catch (e) {
         setError(e instanceof ApiError ? e.message : 'Could not run the report');
-        setResult(null);
+        setResults({});
       } finally {
         setRunning(false);
       }
     }, 300);
     return () => clearTimeout(t);
-  }, [objectKey, def, obj]);
+  }, [objectKeys, def, objs]);
 
   if (!meta || (!isNew && !saved.data && !saved.error)) return <Spinner />;
   if (saved.error) return <Empty title="This report is not available" />;
   if (!obj) return <Spinner />;
 
   const set = (patch: Partial<ReportDefinition>) => setDef((d) => ({ ...d, ...patch }));
-  const groupable = obj.fields.filter((f) => !['textarea', 'multipicklist'].includes(valueType(f)) && f.key !== 'full_name');
-  const numeric = obj.fields.filter((f) => ['number', 'currency', 'percent'].includes(valueType(f)));
+  const groupable = sharedFields.filter((f) => !['textarea', 'multipicklist'].includes(valueType(f)) && f.key !== 'full_name');
+  const numeric = sharedFields.filter((f) => ['number', 'currency', 'percent'].includes(valueType(f)));
   const dateGroup = (k?: string | null) => {
-    const f = fieldOf(obj, k);
+    const f = fieldOf(refObj!, k);
     return !!f && ['date', 'datetime'].includes(valueType(f));
   };
   const canEdit = isNew || record?.mine || can('reports');
+  // group-by as checkbox multi-select: first pick is the main group, the second splits it (charts/summaries that support it)
+  const grpMax = def.type === 'summary' || def.chart === 'bar' || def.chart === 'line' ? 2 : 1;
+  const grpOptions = [...groupable.map((f) => ({ value: f.key, label: f.label })), { value: 'created_at', label: 'Created date' }];
+  const grpValue = (grpMax === 1 ? [def.groupBy] : [def.groupBy, def.groupBy2]).filter((x): x is string => !!x);
 
   return (
     <>
@@ -199,13 +226,18 @@ export function ReportBuilderPage() {
           <div className="panel-body stack">
             <label className="field">
               Records
-              <select value={objectKey} onChange={(e) => { setObjectKey(e.target.value); setDef(emptyDefinition()); }}>
-                {meta.objects.map((o) => (
-                  <option key={o.key} value={o.key}>
-                    {o.plural}
-                  </option>
-                ))}
-              </select>
+              <CheckSelect
+                ariaLabel="Records"
+                options={meta.objects.map((o) => ({ value: o.key, label: o.plural }))}
+                value={objectKeys}
+                onChange={(keys) => {
+                  if (!keys.length) return;
+                  setObjectKeys(keys);
+                  pruneFor(keys);
+                }}
+                placeholder="Choose record types…"
+              />
+              {objs.length > 1 && <span className="muted small">One chart per type · only fields all {objs.length} share are offered</span>}
             </label>
             <div className="field">
               <span>Show as</span>
@@ -253,15 +285,14 @@ export function ReportBuilderPage() {
                 {(def.type !== 'chart' || def.chart !== 'number') && (
                   <label className="field">
                     Group by
-                    <select value={def.groupBy ?? ''} onChange={(e) => set({ groupBy: e.target.value || null, groupBy2: e.target.value ? def.groupBy2 : null })}>
-                      <option value="">{def.type === 'summary' ? 'No grouping (grand total)' : 'Choose a field…'}</option>
-                      {groupable.map((f) => (
-                        <option key={f.key} value={f.key}>
-                          {f.label}
-                        </option>
-                      ))}
-                      <option value="created_at">Created date</option>
-                    </select>
+                    <CheckSelect
+                      ariaLabel="Group by"
+                      options={grpOptions}
+                      value={grpValue}
+                      max={grpMax}
+                      onChange={(vals) => set({ groupBy: vals[0] ?? null, groupBy2: grpMax === 2 ? (vals[1] ?? null) : null })}
+                      placeholder={def.type === 'summary' ? 'No grouping (grand total)' : 'Choose a field…'}
+                    />
                   </label>
                 )}
                 {(dateGroup(def.groupBy) || dateGroup(def.groupBy2)) && (
@@ -276,46 +307,24 @@ export function ReportBuilderPage() {
                     </select>
                   </label>
                 )}
-                {def.groupBy && (def.type === 'summary' || def.chart === 'bar' || def.chart === 'line') && (
-                  <label className="field">
-                    {def.type === 'summary' ? 'Columns by (optional)' : 'Split by (optional)'}
-                    <select value={def.groupBy2 ?? ''} onChange={(e) => set({ groupBy2: e.target.value || null })}>
-                      <option value="">—</option>
-                      {groupable
-                        .filter((f) => f.key !== def.groupBy)
-                        .map((f) => (
-                          <option key={f.key} value={f.key}>
-                            {f.label}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                )}
               </>
             ) : (
               <>
-                <div className="field">
-                  <span>Columns</span>
-                  <div className="col-picks">
-                    {obj.fields
-                      .filter((f) => f.key !== 'full_name')
-                      .map((f) => (
-                        <label key={f.key} className="row small">
-                          <input
-                            type="checkbox"
-                            checked={def.columns.includes(f.key)}
-                            onChange={(e) => set({ columns: e.target.checked ? [...def.columns, f.key] : def.columns.filter((c) => c !== f.key) })}
-                          />
-                          {f.label}
-                        </label>
-                      ))}
-                  </div>
-                </div>
+                <label className="field">
+                  Columns
+                  <CheckSelect
+                    ariaLabel="Columns"
+                    options={sharedFields.filter((f) => f.key !== 'full_name').map((f) => ({ value: f.key, label: f.label }))}
+                    value={def.columns}
+                    onChange={(cols) => set({ columns: cols })}
+                    placeholder="Choose columns…"
+                  />
+                </label>
                 <label className="field">
                   Sort by
                   <select value={def.sort ? `${def.sort.field}:${def.sort.dir}` : ''} onChange={(e) => set({ sort: e.target.value ? { field: e.target.value.split(':')[0]!, dir: e.target.value.split(':')[1] as 'asc' | 'desc' } : null })}>
                     <option value="">Last updated</option>
-                    {obj.fields.flatMap((f) => [
+                    {sharedFields.flatMap((f) => [
                       <option key={`${f.key}:desc`} value={`${f.key}:desc`}>
                         {f.label} (high → low / Z → A)
                       </option>,
@@ -348,7 +357,7 @@ export function ReportBuilderPage() {
                 <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
                   {def.filters.map((f, i) => (
                     <span key={i} className="chip filter-chip">
-                      {describeFilter(obj, f)}
+                      {describeFilter(refObj!, f)}
                       <button aria-label="Remove filter" onClick={() => set({ filters: def.filters.filter((_, j) => j !== i) })}>
                         ✕
                       </button>
@@ -356,7 +365,7 @@ export function ReportBuilderPage() {
                   ))}
                 </div>
               ) : (
-                <span className="muted small">All {obj.plural.toLowerCase()} you can see</span>
+                <span className="muted small">All {objs.length > 1 ? 'records' : obj.plural.toLowerCase()} you can see</span>
               )}
             </div>
           </div>
@@ -371,8 +380,17 @@ export function ReportBuilderPage() {
               <div className="field-error">{error}</div>
             ) : def.type === 'chart' && def.chart !== 'number' && !def.groupBy ? (
               <Empty title="Choose what to group by">Charts compare groups — for example stage, owner, source or month.</Empty>
-            ) : result ? (
-              <ReportView obj={obj} def={def} result={result} stageOrder={stageOrder} />
+            ) : objs.length > 1 ? (
+              <div className="rb-charts">
+                {objs.map((o) => (
+                  <div key={o.key} className="rb-chart">
+                    <h3 className="rb-chart-title">{o.plural}</h3>
+                    {results[o.key] ? <ReportView obj={o} def={def} result={results[o.key]!} stageOrder={stageFor(o.key)} /> : <Spinner />}
+                  </div>
+                ))}
+              </div>
+            ) : results[obj.key] ? (
+              <ReportView obj={obj} def={def} result={results[obj.key]!} stageOrder={stageFor(obj.key)} />
             ) : (
               <Spinner />
             )}
@@ -381,7 +399,7 @@ export function ReportBuilderPage() {
       </div>
       {dialog === 'filter' && (
         <FilterBuilder
-          obj={obj}
+          obj={refObj!}
           value={def.filters}
           onClose={() => setDialog(null)}
           onChange={(filters) => {
@@ -398,7 +416,7 @@ export function ReportBuilderPage() {
           onClose={() => setDialog(null)}
           onSave={async (m) => {
             try {
-              const body = { ...m, objectKey, definition: def };
+              const body = { ...m, objectKey: obj.key, definition: { ...def, objects: objectKeys.length > 1 ? objectKeys : undefined } };
               const r = isNew ? await post<{ id: string }>('/api/v1/reports', body) : await put<{ id: string }>(`/api/v1/reports/${id}`, body);
               toast('Report saved');
               await qc.invalidateQueries({ queryKey: ['reports'] });

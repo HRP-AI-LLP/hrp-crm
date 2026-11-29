@@ -480,6 +480,23 @@ select.mini { width: auto; height: 24px; padding: 0 6px; font-size: 12px; }
 @media (max-width: 900px) { .rb-grid { grid-template-columns: 1fr; } }
 .rb-config .panel-body { gap: 12px; }
 .col-picks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; max-height: 220px; overflow: auto; font-weight: 400; }
+/* one chart per record type when several are selected */
+.rb-charts { display: grid; gap: 18px; }
+.rb-chart + .rb-chart { border-top: 1px solid var(--line); padding-top: 14px; }
+.rb-chart-title { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+/* checkbox multi-select dropdown */
+.checksel { position: relative; font-weight: 400; }
+.checksel-btn { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; text-align: left; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: inherit; cursor: pointer; font: inherit; }
+.checksel-btn:hover { border-color: var(--brand-300); }
+.checksel-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.checksel-caret { flex: none; color: var(--muted); font-size: 11px; }
+.checksel-menu { position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0; max-height: 280px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow, 0 6px 24px rgba(0,0,0,.14)); padding: 4px; }
+.checksel-opt { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
+.checksel-opt:hover { background: var(--brand-50); }
+.checksel-opt.disabled { opacity: .5; cursor: not-allowed; }
+.checksel-opt input { flex: none; }
+.checksel-all { border-bottom: 1px solid var(--line); border-radius: 0; margin-bottom: 2px; font-weight: 600; }
+.checksel-hint, .checksel-empty { padding: 6px 8px; }
 .folder-head { padding: 10px 16px 4px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-3); background: var(--surface-2); border-top: 1px solid var(--line-2); }
 table.summary tfoot td { border-top: 2px solid var(--line); }
 .dash-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
