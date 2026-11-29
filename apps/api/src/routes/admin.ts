@@ -624,8 +624,22 @@ export const adminRoutes = new Hono<AppEnv>()
   })
 
   // ------------------------------------------------------------------ audit
+  // Everyone's activity, across every module, in one place (admin only). Filter by person, module,
+  // action, date window and free text; page back with `before` (the last row's created_at).
   .get('/audit', requireAdmin('audit'), async (c) => {
-    const q = z.object({ object: z.string().optional(), record: uuid.optional(), action: z.string().optional(), before: z.string().datetime({ offset: true }).optional(), limit: z.coerce.number().int().min(1).max(200).default(100) }).parse(c.req.query());
+    const q = z
+      .object({
+        object: z.string().optional(),
+        record: uuid.optional(),
+        action: z.string().optional(),
+        actor: uuid.optional(),
+        q: z.string().trim().max(100).optional(),
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        before: z.string().datetime({ offset: true }).optional(),
+        limit: z.coerce.number().int().min(1).max(200).default(100),
+      })
+      .parse(c.req.query());
     const rows = await c.var.db.tx(scope(c, true), async (tx) =>
       maskErased(
         tx,
@@ -634,10 +648,26 @@ export const adminRoutes = new Hono<AppEnv>()
           `select a.*, u.full_name as actor_name from audit_logs a left join users u on u.tenant_id = a.tenant_id and u.id = a.actor_id
             where a.tenant_id = $1 and ($2::text is null or a.object_key = $2) and ($3::uuid is null or a.record_id = $3)
               and ($4::text is null or a.action = $4) and ($5::timestamptz is null or a.created_at < $5)
-            order by a.created_at desc limit $6`,
-          [c.var.tenant.id, q.object ?? null, q.record ?? null, q.action ?? null, q.before ?? null, q.limit],
+              and ($6::uuid is null or a.actor_id = $6)
+              and ($7::date is null or a.created_at >= $7::date) and ($8::date is null or a.created_at < ($8::date + 1))
+              and ($9::text is null or a.object_key ilike '%' || $9 || '%' or a.action ilike '%' || $9 || '%' or u.full_name ilike '%' || $9 || '%')
+            order by a.created_at desc limit $10`,
+          [c.var.tenant.id, q.object ?? null, q.record ?? null, q.action ?? null, q.before ?? null, q.actor ?? null, q.from ?? null, q.to ?? null, q.q || null, q.limit],
         ),
       ),
     );
     return c.json({ items: rows });
-  });
+  })
+  // distinct modules & actions seen recently, to populate the activity-log filters
+  .get('/audit/facets', requireAdmin('audit'), async (c) =>
+    c.json(
+      await c.var.db.tx(scope(c, true), async (tx) => {
+        const since = new Date(Date.now() - 180 * 864e5).toISOString();
+        const [objects, actions] = await Promise.all([
+          tx.query<{ object_key: string }>(`select distinct object_key from audit_logs where tenant_id = $1 and object_key is not null and created_at >= $2 order by 1`, [c.var.tenant.id, since]),
+          tx.query<{ action: string }>(`select distinct action from audit_logs where tenant_id = $1 and created_at >= $2 order by 1`, [c.var.tenant.id, since]),
+        ]);
+        return { objects: objects.map((o) => o.object_key), actions: actions.map((a) => a.action) };
+      }),
+    ),
+  );

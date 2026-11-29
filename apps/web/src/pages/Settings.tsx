@@ -23,7 +23,7 @@ import { AppsTab } from '../components/admin/AppsAdmin';
 import { ServiceSettingsTab } from '../components/ops/ServicePanels';
 import { ApiKeysTab, SecurityPolicyTab, SharingRulesTab, TeamsTab, UsageTab } from '../components/admin/SecurityAdmin';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { UsageCostsTab } from '../components/admin/UsageCosts';
 import { Empty, Modal, Spinner, useToast } from '../components/ui';
 import { del, download, get, patch, post, put } from '../lib/api';
@@ -74,7 +74,7 @@ const GROUPS: [string, [string, string, string][]][] = [
     ['privacy', 'Privacy & DPDP', 'privacy'],
     ['usage', 'Usage', 'users'],
     ['costs', 'Usage & costs', 'metadata'],
-    ['audit', 'Audit log', 'audit'],
+    ['audit', 'Activity log', 'audit'],
   ]],
 ];
 
@@ -839,17 +839,12 @@ function DomainsTab() {
   );
 }
 
-function AuditExport() {
+function AuditExport({ from, to }: { from: string; to: string }) {
   const toast = useToast();
-  const today = new Date().toISOString().slice(0, 10);
-  const [from, setFrom] = useState(new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10));
-  const [to, setTo] = useState(today);
   const [head, setHead] = useState<string | null>(null);
   return (
     <div className="row audit-export" style={{ flexWrap: 'wrap' }}>
-      <span className="small muted">Tamper-evident export (each line carries the hash of the one before):</span>
-      <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} aria-label="From" style={{ width: 'auto' }} />
-      <input type="date" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} aria-label="To" style={{ width: 'auto' }} />
+      <span className="small muted">Tamper-evident export of the range above (each line carries the hash of the one before):</span>
       <button
         className="btn sm"
         onClick={async () => {
@@ -868,38 +863,152 @@ function AuditExport() {
   );
 }
 
+function auditDetail(changes: Json | null, action: string): string {
+  if (!changes) return '';
+  if (action === 'update') {
+    return Object.entries(changes)
+      .slice(0, 8)
+      .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${JSON.stringify((v as unknown[])?.[0] ?? null).slice(0, 40)} → ${JSON.stringify((v as unknown[])?.[1] ?? null).slice(0, 40)}`)
+      .join(' · ');
+  }
+  return Object.entries(changes)
+    .filter(([, v]) => v != null && v !== '')
+    .slice(0, 8)
+    .map(([k, v]) => `${k.replace(/_/g, ' ')}: ${String(v).slice(0, 50)}`)
+    .join(' · ');
+}
+
+const PRETTY_MODULE = (k: string) => k.replace(/_/g, ' ').replace(/\b\w/g, (m) => m.toUpperCase());
+
+/** Admin-only: everyone's activity, across every module, in one place. Filter by person, module, action, date and text. */
 function AuditTab() {
-  const { data, isLoading } = useQuery({ queryKey: ['admin-audit'], queryFn: () => get<{ items: Json[] }>('/api/admin/audit?limit=200') });
-  if (isLoading) return <Spinner />;
+  const PAGE = 100;
+  const today = new Date().toISOString().slice(0, 10);
+  const [actor, setActor] = useState('');
+  const [object, setObject] = useState('');
+  const [action, setAction] = useState('');
+  const [from, setFrom] = useState(new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10));
+  const [to, setTo] = useState(today);
+  const [q, setQ] = useState('');
+  const [rows, setRows] = useState<Json[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [more, setMore] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+
+  const users = useQuery({ queryKey: ['admin-users-lite'], queryFn: () => get<{ items: Json[] }>('/api/admin/users') });
+  const facets = useQuery({ queryKey: ['admin-audit-facets'], queryFn: () => get<{ objects: string[]; actions: string[] }>('/api/admin/audit/facets') });
+
+  const params = (before?: string) => {
+    const p = new URLSearchParams();
+    if (actor) p.set('actor', actor);
+    if (object) p.set('object', object);
+    if (action) p.set('action', action);
+    if (from) p.set('from', from);
+    if (to) p.set('to', to);
+    if (q.trim()) p.set('q', q.trim());
+    if (before) p.set('before', before);
+    p.set('limit', String(PAGE));
+    return p.toString();
+  };
+
+  useEffect(() => {
+    let cancel = false;
+    setLoading(true);
+    const t = setTimeout(() => {
+      get<{ items: Json[] }>(`/api/admin/audit?${params()}`)
+        .then((d) => {
+          if (cancel) return;
+          setRows(d.items);
+          setMore(d.items.length === PAGE);
+        })
+        .catch(() => !cancel && setRows([]))
+        .finally(() => !cancel && setLoading(false));
+    }, 250);
+    return () => {
+      cancel = true;
+      clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [actor, object, action, from, to, q]);
+
+  const loadMore = async () => {
+    const last = rows[rows.length - 1];
+    if (!last) return;
+    const d = await get<{ items: Json[] }>(`/api/admin/audit?${params(last.created_at)}`);
+    setRows((r) => [...r, ...d.items]);
+    setMore(d.items.length === PAGE);
+  };
+
+  const reset = () => {
+    setActor('');
+    setObject('');
+    setAction('');
+    setQ('');
+    setFrom(new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10));
+    setTo(today);
+  };
+
   return (
     <div className="stack">
-    <AuditExport />
-    <div className="table-wrap" style={{ maxHeight: '65vh' }}>
-      <table className="data">
-        <thead>
-          <tr>
-            <th>When</th>
-            <th>Who</th>
-            <th>Action</th>
-            <th>What</th>
-            <th>Changes</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data?.items.map((a) => (
-            <tr key={a.id}>
-              <td className="muted">{dateTime(a.created_at)}</td>
-              <td>{a.actor_name ?? 'System'}</td>
-              <td>{a.action.replace(/_/g, ' ')}</td>
-              <td>{a.object_key}</td>
-              <td className="small muted" title={JSON.stringify(a.changes)}>
-                {a.action === 'update' && a.changes ? Object.keys(a.changes).join(', ') : ''}
-              </td>
-            </tr>
+      <p className="muted small" style={{ margin: 0 }}>Everyone's activity, across every module — who did what, when, and what changed. Append-only; visible to admins only.</p>
+      <div className="row audit-filters" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <select value={actor} onChange={(e) => setActor(e.target.value)} aria-label="Person" style={{ width: 'auto' }}>
+          <option value="">Everyone</option>
+          {users.data?.items.map((u) => (
+            <option key={u.id} value={u.id}>{u.full_name}</option>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </select>
+        <select value={object} onChange={(e) => setObject(e.target.value)} aria-label="Module" style={{ width: 'auto' }}>
+          <option value="">All modules</option>
+          {facets.data?.objects.map((o) => (
+            <option key={o} value={o}>{PRETTY_MODULE(o)}</option>
+          ))}
+        </select>
+        <select value={action} onChange={(e) => setAction(e.target.value)} aria-label="Action" style={{ width: 'auto' }}>
+          <option value="">Any action</option>
+          {facets.data?.actions.map((a) => (
+            <option key={a} value={a}>{a.replace(/_/g, ' ')}</option>
+          ))}
+        </select>
+        <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} aria-label="From" style={{ width: 'auto' }} />
+        <input type="date" value={to} min={from} max={today} onChange={(e) => setTo(e.target.value)} aria-label="To" style={{ width: 'auto' }} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search person, module or action…" aria-label="Search" style={{ minWidth: 200, flex: 1 }} />
+        <button className="btn sm ghost" onClick={reset}>Reset</button>
+      </div>
+      <AuditExport from={from} to={to} />
+      <div className="table-wrap" style={{ maxHeight: '60vh' }}>
+        <table className="data">
+          <thead>
+            <tr>
+              <th>When</th>
+              <th>Who</th>
+              <th>Action</th>
+              <th>Module</th>
+              <th>What changed</th>
+            </tr>
+          </thead>
+          <tbody>
+            {loading ? (
+              <tr><td colSpan={5}><Spinner /></td></tr>
+            ) : rows.length === 0 ? (
+              <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 20 }}>No activity matches these filters.</td></tr>
+            ) : (
+              rows.map((a) => (
+                <tr key={a.id} onClick={() => setOpen(open === a.id ? null : a.id)} style={{ cursor: 'pointer' }}>
+                  <td className="muted" title={dateTime(a.created_at)}>{relative(a.created_at)}</td>
+                  <td>{a.actor_name ?? 'System'}</td>
+                  <td>{a.action.replace(/_/g, ' ')}</td>
+                  <td>{a.object_key ? PRETTY_MODULE(a.object_key) : '—'}</td>
+                  <td className="small muted">{open === a.id ? auditDetail(a.changes, a.action) : a.action === 'update' && a.changes ? Object.keys(a.changes).map((k) => k.replace(/_/g, ' ')).join(', ') : auditDetail(a.changes, a.action).slice(0, 80)}</td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      {more && (
+        <button className="btn sm" onClick={loadMore}>Load more</button>
+      )}
     </div>
   );
 }
