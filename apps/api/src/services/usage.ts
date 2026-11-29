@@ -184,10 +184,11 @@ export async function usageReport(db: Db, opts: { tenantKey: string | null; mont
     m.units[r.kind] = (m.units[r.kind] ?? 0) + (r.units || (['input_tokens', 'output_tokens', 'stored_bytes', 'db_bytes'].includes(r.kind) ? 0 : r.calls));
     svcs.set(id, s);
   }
-  // price it: plan fee + units above the free allowance (a workspace's own AI key is billed to it, not to the platform)
+  // price it: plan fee + units above the free allowance. A workspace's own AI key is billed to the
+  // workspace (not the platform), but we still estimate that cost so the owner can see their AI spend.
   for (const s of svcs.values()) {
     const p = prices.services[s.key.replace(/:own_key$/, '')];
-    if (!p || s.ownKey) continue;
+    if (!p) continue;
     for (const [month, m] of Object.entries(s.months)) {
       let c = 0;
       for (const [kind, u] of Object.entries(p.units)) {
@@ -217,17 +218,17 @@ export async function usageReport(db: Db, opts: { tenantKey: string | null; mont
     .map((s) => ({
       ...s,
       thisMonth: s.months[current] ?? null,
-      projected: s.months[current] ? Math.round((s.months[current]!.cost * (s.ownKey ? 0 : 1) * daysInMonth) / Math.max(1, dayOfMonth)) : 0,
+      projected: s.months[current] ? Math.round((s.months[current]!.cost * daysInMonth) / Math.max(1, dayOfMonth)) : 0,
     }))
     .sort((a, b) => (b.thisMonth?.cost ?? 0) - (a.thisMonth?.cost ?? 0) || (b.thisMonth?.calls ?? 0) - (a.thisMonth?.calls ?? 0));
   const byMonth = months.map((month) => ({
     month,
-    estimate: Math.round(services.reduce((t, s) => t + (s.ownKey ? 0 : (s.months[month]?.cost ?? 0)), 0)),
+    estimate: Math.round(services.reduce((t, s) => t + (s.months[month]?.cost ?? 0), 0)),
     billed: Math.round(billed.filter((b) => b.month === month).reduce((t, b) => t + b.inr, 0)),
     calls: services.reduce((t, s) => t + (s.months[month]?.calls ?? 0), 0),
   }));
   const fixedFees = Object.values(prices.services).reduce((t, p) => t + (opts.tenantKey ? 0 : inr(p.monthly, p.currency)), 0);
-  const usageSoFar = services.reduce((t, s) => t + (s.ownKey ? 0 : (s.months[current]?.cost ?? 0)), 0) - fixedFees;
+  const usageSoFar = services.reduce((t, s) => t + (s.months[current]?.cost ?? 0), 0) - fixedFees;
   return {
     current,
     dayOfMonth,

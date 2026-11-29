@@ -274,8 +274,8 @@ export function UsageCostsTab() {
                         <td className="num">{num(m.calls)}</td>
                         <td className="num">{m.errors ? <span className="chip bad">{num(m.errors)}</span> : '—'}</td>
                         <td className="small">{usageText(m.units) || '—'}</td>
-                        <td className="num">{s.ownKey ? <span className="small muted">billed to the workspace</span> : inr(m.cost)}</td>
-                        <td className="num">{s.ownKey ? '—' : inr(s.projected)}</td>
+                        <td className="num">{inr(m.cost)}{s.ownKey && <span className="small muted" title="Billed directly to you by the provider; estimated from your token usage at the prices in this list"> est.</span>}</td>
+                        <td className="num">{inr(s.projected)}</td>
                         {prev && <td className="num muted">{s.months[prev] ? inr(s.months[prev].cost) : '—'}</td>}
                       </tr>
                     );
