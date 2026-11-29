@@ -25,9 +25,9 @@ import { type AiCtx, guardedChat } from './ai/features';
 import { type AiTask, extractJson } from './ai/router';
 import { queueItem } from './coding-agent';
 import { createItem } from './it/work';
-import { saveCase } from './it/tests';
+import { deleteCase, saveCase } from './it/tests';
 import { enqueue, type Waiter } from './jobs';
-import { projectAccess } from './projects';
+import { deleteTask, projectAccess } from './projects';
 import type { RecordCtx } from './records';
 import { actAs } from './system';
 
@@ -467,6 +467,44 @@ export async function deleteRun(ctx: RecordCtx, runId: string) {
 
 /* ───────────────────────── review ───────────────────────── */
 
+/** What a step put into the project, so a re-run can replace instead of duplicate. */
+function stripCreated(output: unknown) {
+  const o = { ...((output as Record<string, any>) ?? {}) };
+  delete o.created;
+  delete o.queued;
+  return o;
+}
+
+/**
+ * Regenerate & replace: an approved backlog or test-cases step has already created work in the
+ * project. Before it is sent back to the agent, remove what it made so the re-run doesn't duplicate.
+ * Best-effort per item — something a person already deleted, or that cascaded away with its parent,
+ * or that has logged time, is skipped rather than failing the whole re-run. Code can't be unwound
+ * (work may be committed), so a code step simply queues its stories again.
+ */
+async function pruneStep(ctx: RecordCtx, run: Run, s: Record<string, any>) {
+  if (!run.project_id) return;
+  const out = (s.output ?? {}) as Record<string, any>;
+  if (s.kind === 'backlog' && Array.isArray(out.created)) {
+    // children before parents, so a cascade from deleting an epic doesn't leave a notFound below
+    for (const c of [...out.created].reverse()) {
+      try {
+        await deleteTask(ctx, run.project_id, c.id);
+      } catch {
+        /* already gone, cascaded, or has logged time — leave it */
+      }
+    }
+  } else if (s.kind === 'test_cases' && Array.isArray(out.created)) {
+    for (const c of out.created) {
+      try {
+        await deleteCase(ctx, run.project_id, c.id);
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+}
+
 export const reviewSchema = z.object({
   verdict: z.enum(['approve', 'changes', 'skip']),
   note: z.string().max(8000).nullish(),
@@ -482,7 +520,9 @@ export async function reviewStep(ctx: RecordCtx, stepId: string, input: z.infer<
   if (input.verdict === 'changes') {
     if (!input.note?.trim()) throw badRequest('Say what to change');
     if (!['awaiting_review', 'approved', 'failed'].includes(s.status)) throw conflict('This step is not ready for review');
-    await ctx.tx.query(`update sdlc_steps set status = 'pending', feedback = $3, error = null, reviewed_by = $4, reviewed_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, stepId, input.note.trim(), ctx.principal.user.id]);
+    // an already-approved backlog/test-cases/code step has put work into the project — remove it so the re-run replaces instead of duplicating
+    if (s.status === 'approved' && ['backlog', 'test_cases', 'code'].includes(s.kind)) await pruneStep(ctx, run, s);
+    await ctx.tx.query(`update sdlc_steps set status = 'pending', output = $5, feedback = $3, error = null, reviewed_by = $4, reviewed_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, stepId, input.note.trim(), ctx.principal.user.id, JSON.stringify(stripCreated(s.output))]);
     // later steps that were done on the old version are redone too
     await ctx.tx.query(`update sdlc_steps set status = 'pending' where tenant_id = $1 and run_id = $2 and position > $3 and status in ('approved', 'awaiting_review') and kind in ('document', 'diagram')`, [ctx.tenantId, s.run_id, s.position]);
     await ctx.tx.query(`update sdlc_runs set status = 'running', updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, s.run_id]);

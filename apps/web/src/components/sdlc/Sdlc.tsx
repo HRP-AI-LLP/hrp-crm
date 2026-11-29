@@ -498,7 +498,7 @@ function StepDetail({ step, data }: { step: Json; data: Json }) {
             Skip this step
           </button>
         )}
-        {data.canAct && step.status === 'approved' && ['document', 'diagram'].includes(step.kind) && <RedoButton step={step} />}
+        {data.canAct && step.status === 'approved' && ['document', 'diagram', 'backlog', 'test_cases', 'code'].includes(step.kind) && <RedoButton step={step} />}
       </div>
       {step.instructions && <div className="small muted">Focus: {step.instructions}</div>}
       {step.feedback && step.status !== 'approved' && <div className="notice small">Your note: {step.feedback}</div>}
@@ -546,18 +546,33 @@ function RedoButton({ step }: { step: Json }) {
   const act = useAct();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState('');
+  // backlog / test cases / code already put work into the project — re-running them replaces it
+  const destructive = ['backlog', 'test_cases', 'code'].includes(step.kind);
   if (!open)
     return (
       <button type="button" className="btn sm" onClick={() => setOpen(true)}>
-        Ask for changes
+        {destructive ? 'Regenerate & replace' : 'Ask for changes'}
       </button>
     );
+  const warn =
+    step.kind === 'backlog'
+      ? 'Removes the epics, stories and tasks this step created in the project, then regenerates them. Items with logged time are kept.'
+      : step.kind === 'test_cases'
+        ? 'Removes the test cases this step added, then regenerates them.'
+        : step.kind === 'code'
+          ? 'Queues the stories to the coding agent again. Work already committed is not undone.'
+          : null;
+  const done = destructive ? 'Replacing — the agent will regenerate it' : 'The agent will redo it (and the steps after it)';
   return (
-    <div className="row" style={{ gap: 6 }}>
-      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What should change?" style={{ minWidth: 260 }} autoFocus />
-      <button type="button" className="btn sm primary" disabled={!note.trim()} onClick={() => act(() => post(`/api/v1/sdlc/steps/${step.id}/review`, { verdict: 'changes', note }), 'The agent will redo it (and the steps after it)').then(() => setOpen(false))}>
-        Redo
-      </button>
+    <div className="stack" style={{ gap: 6, maxWidth: 440 }}>
+      {warn && <div className="notice small" style={{ borderColor: 'var(--bad)' }}>{warn}</div>}
+      <div className="row" style={{ gap: 6 }}>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder={destructive ? 'What should change when it regenerates?' : 'What should change?'} style={{ minWidth: 260 }} autoFocus />
+        <button type="button" className={`btn sm ${destructive ? 'danger' : 'primary'}`} disabled={!note.trim()} onClick={() => act(() => post(`/api/v1/sdlc/steps/${step.id}/review`, { verdict: 'changes', note }), done).then(() => setOpen(false))}>
+          {destructive ? 'Regenerate' : 'Redo'}
+        </button>
+        <button type="button" className="btn sm ghost" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
     </div>
   );
 }
