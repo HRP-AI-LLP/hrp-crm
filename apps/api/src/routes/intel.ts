@@ -14,7 +14,7 @@ import { AiUnavailableError } from '../services/ai/router';
 import { enqueue, eventJobs } from '../services/jobs';
 import { loadRow, type RecordCtx, updateRecord } from '../services/records';
 import { type AgentEnv, focusList, loadEvent, runAgent, settingsOf } from '../services/intel/agents';
-import { askSynapse } from '../services/intel/ask';
+import { askSynapse, suggestCompetitors } from '../services/intel/ask';
 import { buildContext, canRead, visibleIds } from '../services/intel/context';
 import { safeCtx } from './public';
 
@@ -527,6 +527,8 @@ export const intelAdminRoutes = new Hono<AppEnv>()
     });
     return c.json(row, 201);
   })
+  // AI researches likely competitors for this business; the admin reviews them before any are added
+  .post('/competitors/suggest', requireAdmin('ai'), async (c) => c.json(await suggestCompetitors(agentEnv(c), c.var.tenant.name)))
   .patch('/competitors/:id', requireAdmin('ai'), async (c) => {
     const b = competitorSchema.partial().parse(await c.req.json());
     const id = uuid.parse(c.req.param('id'));

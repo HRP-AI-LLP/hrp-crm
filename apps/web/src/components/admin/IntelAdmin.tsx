@@ -116,6 +116,38 @@ export function CompetitorsAdmin() {
     await del(`/api/admin/intel/competitors/${id}`).catch((e) => toast((e as Error).message, true));
     qc.invalidateQueries({ queryKey: ['competitors'] });
   };
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestions, setSuggestions] = useState<Json[] | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(() => new Set());
+  const research = async () => {
+    setSuggesting(true);
+    try {
+      const r = await post<{ suggestions: Json[] }>('/api/admin/intel/competitors/suggest', {});
+      setSuggestions(r.suggestions);
+      setPicked(new Set(r.suggestions.map((_, i) => i)));
+      if (!r.suggestions.length) toast('No new competitors to suggest');
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setSuggesting(false);
+    }
+  };
+  const addPicked = async () => {
+    if (!suggestions) return;
+    const chosen = suggestions.filter((_, i) => picked.has(i));
+    let added = 0;
+    for (const s of chosen) {
+      try {
+        await post('/api/admin/intel/competitors', { name: s.name, website: s.website || null, aliases: [], description: s.description || null, strengths: s.strengths || null, weaknesses: s.weaknesses || null, howWeWin: s.howWeWin || null, isActive: true });
+        added++;
+      } catch {
+        /* skip duplicates / errors, keep going */
+      }
+    }
+    qc.invalidateQueries({ queryKey: ['competitors'] });
+    setSuggestions(null);
+    toast(`Added ${added} competitor${added === 1 ? '' : 's'}`);
+  };
   if (!q.data) return <Spinner />;
   return (
     <section className="stack">
@@ -125,9 +157,14 @@ export function CompetitorsAdmin() {
             Battlecards for who you meet in deals. Reps tag them on deals; meeting and call debriefs tag them when a customer mentions them. The competitive coach and meeting briefs use what you write here.
           </p>
         </div>
-        <button className="btn primary" onClick={() => setEdit({ ...EMPTY })}>
-          Add competitor
-        </button>
+        <div className="row" style={{ gap: 8 }}>
+          <button className="btn" disabled={suggesting} onClick={research} title="Let AI research likely competitors for your business">
+            {suggesting ? 'Researching…' : '✨ Suggest with AI'}
+          </button>
+          <button className="btn primary" onClick={() => setEdit({ ...EMPTY })}>
+            Add competitor
+          </button>
+        </div>
       </div>
       {q.data.items.length === 0 ? (
         <p className="muted">No competitors yet.</p>
@@ -208,6 +245,58 @@ export function CompetitorsAdmin() {
               <input type="checkbox" checked={edit.isActive} onChange={(e) => setEdit({ ...edit, isActive: e.target.checked })} /> Active
             </label>
           </div>
+        </Modal>
+      )}
+      {suggestions && (
+        <Modal
+          title="AI-suggested competitors"
+          onClose={() => setSuggestions(null)}
+          wide
+          footer={
+            <>
+              <span className="muted small grow">{picked.size} selected</span>
+              <button className="btn" onClick={() => setSuggestions(null)}>Cancel</button>
+              <button className="btn primary" disabled={!picked.size} onClick={addPicked}>Add {picked.size} selected</button>
+            </>
+          }
+        >
+          <p className="muted small" style={{ marginTop: 0 }}>
+            Researched from your business and what you sell. Pick the ones to add as battlecards — nothing is added until you confirm. These are AI suggestions, so give them a quick check.
+          </p>
+          {suggestions.length === 0 ? (
+            <p className="muted">No new competitors to suggest.</p>
+          ) : (
+            <div className="stack">
+              {suggestions.map((s, i) => (
+                <label key={i} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', padding: 10, border: '1px solid var(--line)', borderRadius: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={picked.has(i)}
+                    onChange={() =>
+                      setPicked((p) => {
+                        const n = new Set(p);
+                        if (n.has(i)) n.delete(i);
+                        else n.add(i);
+                        return n;
+                      })
+                    }
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <b>{s.name}</b>{' '}
+                    {s.website && (
+                      <a href={String(s.website).startsWith('http') ? s.website : `https://${s.website}`} target="_blank" rel="noreferrer" className="small">
+                        {s.website}
+                      </a>
+                    )}
+                    {s.description && <div className="small muted">{s.description}</div>}
+                    {s.strengths && <div className="small"><b>Strengths:</b> {s.strengths}</div>}
+                    {s.weaknesses && <div className="small"><b>Weaknesses:</b> {s.weaknesses}</div>}
+                    {s.howWeWin && <div className="small"><b>How we win:</b> {s.howWeWin}</div>}
+                  </div>
+                </label>
+              ))}
+            </div>
+          )}
         </Modal>
       )}
     </section>

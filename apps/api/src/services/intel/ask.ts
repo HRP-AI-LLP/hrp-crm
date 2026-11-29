@@ -175,3 +175,51 @@ export async function askSynapse(a: AgentEnv, question: string, scope?: { object
     return { answer: null, citations: [], matches, model: null, note };
   }
 }
+
+export type CompetitorSuggestion = { name: string; website?: string | null; description?: string | null; strengths?: string | null; weaknesses?: string | null; howWeWin?: string | null };
+
+/** Research likely competitors for this business with AI, so an admin can review and add them. */
+export async function suggestCompetitors(a: AgentEnv, company: string): Promise<{ suggestions: CompetitorSuggestion[]; model: string | null }> {
+  const sc = { tenantId: a.tenantId, userId: a.principal.user.id, readOnly: true };
+  const { products, existing } = await a.db.tx(sc, async (tx) => ({
+    products: (await tx.query<{ name: string }>(`select name from records where tenant_id = $1 and object_key = 'product' and deleted_at is null order by created_at desc limit 25`, [a.tenantId]).catch(() => [])).map((p) => p.name),
+    existing: (await tx.query<{ name: string }>(`select name from competitors where tenant_id = $1`, [a.tenantId])).map((e) => e.name),
+  }));
+  const aiCtx = { env: a.env, db: a.db, tenantId: a.tenantId, userId: a.principal.user.id, requestId: a.requestId, meta: a.meta };
+  const res = await guardedChat(aiCtx, {
+    task: 'agent',
+    containsPii: false,
+    json: true,
+    maxTokens: 1600,
+    temperature: 0.35,
+    messages: [
+      {
+        role: 'system',
+        content:
+          'You research competitors for a business. Given a company and what it sells, name its most likely REAL competitors in its market (prefer Indian or regional players where that fits). For each: a one-line description, a short list of strengths, a short list of weaknesses, and one line on how this company can win against them. Only real, plausible companies — never invent names. Return 5 to 8. JSON: {"competitors":[{"name":string,"website":string|null,"description":string,"strengths":string,"weaknesses":string,"howWeWin":string}]}',
+      },
+      {
+        role: 'user',
+        content: `Company: ${clip(company, 120)}\nWhat they sell: ${products.length ? clip(products.join(', '), 600) : '(not listed — infer from the company name and typical offering)'}\nAlready tracked, exclude these: ${existing.join(', ') || 'none'}`,
+      },
+    ],
+  });
+  const parsed = z
+    .object({
+      competitors: z
+        .array(
+          z.object({
+            name: z.string().trim().min(1).max(120),
+            website: z.string().max(300).nullish(),
+            description: z.string().max(1000).nullish(),
+            strengths: z.string().max(1000).nullish(),
+            weaknesses: z.string().max(1000).nullish(),
+            howWeWin: z.string().max(1000).nullish(),
+          }),
+        )
+        .max(10),
+    })
+    .parse(extractJson(res.text));
+  const have = new Set(existing.map((e) => e.toLowerCase()));
+  return { suggestions: parsed.competitors.filter((c) => !have.has(c.name.toLowerCase())), model: `${res.provider}:${res.model}` };
+}
