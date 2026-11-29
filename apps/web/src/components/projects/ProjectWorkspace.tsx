@@ -2128,9 +2128,9 @@ function InvitePerson({ onClose, onInvited }: { onClose: () => void; onInvited: 
   const [busy, setBusy] = useState(false);
   const [link, setLink] = useState<string | null>(null);
   const choices = (roles?.items ?? []).filter((r) => r.key !== 'admin');
-  // the least access by default: only the projects they are added to
-  const role = f.role || choices.find((r) => r.key === 'project_member')?.key || choices.find((r) => /member/i.test(`${r.key} ${r.name}`))?.key || '';
-  const chosen = choices.find((r) => r.key === role);
+  // people invited through a project are project-only: they get the "Project team member" role and can
+  // see nothing but the projects they are added to. Wider access is granted from Settings → People.
+  const role = choices.find((r) => r.key === 'project_member')?.key || choices.find((r) => /member/i.test(`${r.key} ${r.name}`))?.key || '';
   if (link)
     return (
       <Modal title="Invitation link" onClose={onClose}>
@@ -2195,21 +2195,12 @@ function InvitePerson({ onClose, onInvited }: { onClose: () => void; onInvited: 
               <input type="checkbox" checked={f.invite && !!f.email.trim()} disabled={!f.email.trim()} onChange={(e) => setF({ ...f, invite: e.target.checked })} />
               Give them a login now (send the invitation)
             </label>
-            <label className="field">
-              Access in the workspace
-              <select value={role} onChange={(e) => setF({ ...f, role: e.target.value })}>
-                {choices.map((r) => (
-                  <option key={r.key} value={r.key}>
-                    {r.name ?? r.key}
-                  </option>
-                ))}
-                {!role && <option value="">Choose…</option>}
-              </select>
-              {chosen?.description && <small className="muted">{chosen.description}</small>}
-              {chosen && (chosen.permissions?.apps ?? ['*']).includes('*') && (
-                <small style={{ color: 'var(--bad)' }}>This role reaches every part of the workspace (CRM, billing, books…). For someone working only on projects choose “Project team member”.</small>
-              )}
-            </label>
+            <div className="field">
+              <span>Access in the workspace</span>
+              <p className="small" style={{ margin: '2px 0 0' }}>
+                They join as a <b>Project team member</b> — they can open only the projects they are added to (their tasks, work items, time, calls and documents) and no other module. For someone who needs wider access (CRM, billing, books…), invite them from <b>Settings → People</b> instead.
+              </p>
+            </div>
             <p className="small muted" style={{ margin: 0 }}>
               Without an email they join the team as a profile (time, tasks and rates work); add the email and onboard them to the CRM any time from Settings → People. Their role on this project (member, manager, viewer) and their rates are set in the team list.
             </p>
