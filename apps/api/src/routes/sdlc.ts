@@ -66,6 +66,14 @@ export const sdlcRoutes = new Hono<AppEnv>()
     await advance(c, id(c));
     return c.json({ ok: true });
   })
+  .patch('/sdlc/runs/:id/review-mode', async (c) => {
+    const b = z.object({ reviewMode: z.enum(['each', 'key', 'none']) }).parse(await c.req.json());
+    return c.json(await run(c, (ctx) => sd.setReviewMode(ctx, id(c), b.reviewMode)));
+  })
+  .post('/sdlc/runs/:id/steps/bulk', async (c) => {
+    const b = z.object({ action: z.enum(['auto', 'review', 'remove']), stepIds: z.array(uuid).min(1).max(60) }).parse(await c.req.json());
+    return c.json(await run(c, (ctx) => sd.bulkSteps(ctx, id(c), b.action, b.stepIds)));
+  })
   .post('/sdlc/runs/:id/cancel', async (c) => c.json(await run(c, (ctx) => sd.cancelRun(ctx, id(c)))))
   .delete('/sdlc/runs/:id', async (c) => c.json(await run(c, (ctx) => sd.deleteRun(ctx, id(c)))))
   .post('/sdlc/steps/:id/review', async (c) => {

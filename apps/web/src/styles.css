@@ -1681,6 +1681,9 @@ span.rm-nodate { border: 0; cursor: default; }
 .sd-steps li.active button { background: var(--accent-soft); }
 .sd-steps button:hover { background: var(--line-2); }
 .sd-steps button:focus-visible { outline: 2px solid var(--brand-500); outline-offset: -2px; }
+.sd-steps-wrap { position: sticky; top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.sd-manage { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sd-steps-wrap .sd-steps { position: static; }
 .sd-step-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .sd-step-text b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 2px solid var(--line-strong); }

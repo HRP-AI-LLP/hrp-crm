@@ -6,7 +6,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { del, get, post, put } from '../../lib/api';
+import { del, get, patch, post, put } from '../../lib/api';
 import { relative } from '../../lib/format';
 import { Guide } from '../admin/ConnectionKeys';
 import { Empty, Modal, Spinner, useToast } from '../ui';
@@ -281,7 +281,23 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   });
   const [sel, setSel] = useState<string | null>(null);
   const [editPlan, setEditPlan] = useState(false);
+  const [manage, setManage] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const steps: Json[] = data?.steps ?? [];
+  const pending = steps.filter((s) => s.status === 'pending');
+  const togglePick = (sid: string) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(sid)) n.delete(sid);
+      else n.add(sid);
+      return n;
+    });
+  const bulk = (action: 'auto' | 'review' | 'remove') =>
+    act(async () => {
+      await post(`/api/v1/sdlc/runs/${id}/steps/bulk`, { action, stepIds: [...picked] });
+      setPicked(new Set());
+      return true;
+    }, action === 'auto' ? 'These steps will complete without your approval' : action === 'review' ? 'These steps will wait for your review' : 'Removed from the plan');
   // follow the work: the step waiting for review, else the running one, else the last done
   const auto = steps.find((s) => s.status === 'awaiting_review') ?? steps.find((s) => s.status === 'running' || s.status === 'failed') ?? [...steps].reverse().find((s) => s.status === 'approved') ?? steps[0];
   const current = steps.find((s) => s.id === sel) ?? auto;
@@ -300,7 +316,18 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
           <div className="row small" style={{ gap: 8, flexWrap: 'wrap' }}>
             <span className={`chip ${tone}`}>{label}</span>
             {run.project && <Link to={`/projects/${run.project_id}`}>{run.project}</Link>}
-            <span className="muted">stops for you: {run.review_mode === 'each' ? 'every step' : run.review_mode === 'key' ? 'key steps' : 'before changing the project'}</span>
+            {data.canAct && !['done', 'cancelled'].includes(run.status) ? (
+              <label className="row small" style={{ gap: 4 }}>
+                <span className="muted">Stops for you:</span>
+                <select value={run.review_mode} onChange={(e) => act(() => patch(`/api/v1/sdlc/runs/${id}/review-mode`, { reviewMode: e.target.value }), 'Approval setting updated')} style={{ width: 'auto' }} aria-label="How often to stop for review">
+                  <option value="each">Every step</option>
+                  <option value="key">Key steps only</option>
+                  <option value="none">Auto-approve all (except backlog &amp; code)</option>
+                </select>
+              </label>
+            ) : (
+              <span className="muted">stops for you: {run.review_mode === 'each' ? 'every step' : run.review_mode === 'key' ? 'key steps' : 'auto-approve all but backlog & code'}</span>
+            )}
           </div>
         </div>
         {data.canAct && (
@@ -348,25 +375,47 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
       ) : (
         steps.length > 0 && (
           <div className="sd-run">
-            <ol className="sd-steps">
-              {steps.map((s) => {
-                const [sl, st] = STEP_STATUS[s.status] ?? [s.status, ''];
-                return (
-                  <li key={s.id} className={current?.id === s.id ? 'active' : ''}>
-                    <button type="button" onClick={() => setSel(s.id)}>
-                      <span className={`sd-dot ${s.status}`} aria-hidden />
-                      <span className="sd-step-text">
-                        <b>{s.title}</b>
-                        <span className="small muted">
-                          {agentLabel(s.agent)} · {KIND_LABEL[s.kind]}
+            <div className="sd-steps-wrap">
+              {data.canAct && pending.length > 0 && (
+                <div className="sd-manage">
+                  <button type="button" className={`btn sm ${manage ? '' : 'ghost'}`} onClick={() => { setManage((m) => !m); setPicked(new Set()); }}>
+                    {manage ? 'Done' : 'Select steps'}
+                  </button>
+                  {manage && (
+                    <>
+                      <button type="button" className="link-btn small" onClick={() => setPicked(new Set(pending.map((s) => s.id)))}>All to-do</button>
+                      <button type="button" className="link-btn small" onClick={() => setPicked(new Set())}>Clear</button>
+                      <span className="muted small">{picked.size} selected</span>
+                      <button type="button" className="btn sm" disabled={!picked.size} onClick={() => bulk('auto')} title="Complete these without waiting for your approval">Auto-approve</button>
+                      <button type="button" className="btn sm" disabled={!picked.size} onClick={() => bulk('review')}>Need my review</button>
+                      <button type="button" className="btn sm danger" disabled={!picked.size} onClick={() => confirm(`Remove ${picked.size} step(s) from the plan?`) && bulk('remove')}>Remove</button>
+                    </>
+                  )}
+                </div>
+              )}
+              <ol className="sd-steps">
+                {steps.map((s) => {
+                  const [sl, st] = STEP_STATUS[s.status] ?? [s.status, ''];
+                  const canPick = manage && s.status === 'pending';
+                  const autoBadge = s.status === 'pending' && !s.needs_review && !['backlog', 'test_cases', 'code'].includes(s.kind);
+                  return (
+                    <li key={s.id} className={current?.id === s.id ? 'active' : ''}>
+                      <button type="button" onClick={() => (canPick ? togglePick(s.id) : setSel(s.id))}>
+                        {canPick ? <input type="checkbox" checked={picked.has(s.id)} readOnly aria-label={`Select ${s.title}`} /> : <span className={`sd-dot ${s.status}`} aria-hidden />}
+                        <span className="sd-step-text">
+                          <b>{s.title}</b>
+                          <span className="small muted">
+                            {agentLabel(s.agent)} · {KIND_LABEL[s.kind]}
+                            {autoBadge ? ' · auto-approve' : ''}
+                          </span>
                         </span>
-                      </span>
-                      <span className={`chip ${st}`}>{sl}</span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
+                        <span className={`chip ${st}`}>{sl}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
             <div className="sd-detail">{current && <StepDetail key={`${current.id}-${current.status}-${current.attempts}`} step={current} data={data} />}</div>
           </div>
         )

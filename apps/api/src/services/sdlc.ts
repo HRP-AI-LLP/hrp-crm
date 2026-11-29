@@ -404,6 +404,42 @@ export async function savePlan(ctx: RecordCtx, runId: string, input: { steps: St
 }
 export const planSchema = z.object({ steps: z.array(stepSchema).min(1).max(40), reviewMode: z.enum(['each', 'key', 'none']).optional(), title: z.string().max(200).nullish() });
 
+/** Change how often the run stops for you — any time — and re-apply it to the steps not yet started.
+ *  'none' auto-approves everything except backlog/test/code; 'each' stops at every step; 'key' at key ones. */
+export async function setReviewMode(ctx: RecordCtx, runId: string, mode: 'each' | 'key' | 'none') {
+  const run = await mustAct(ctx, runId);
+  if (['cancelled', 'done'].includes(run.status)) throw conflict('This run is finished');
+  await ctx.tx.query(`update sdlc_runs set review_mode = $3, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId, mode]);
+  await ctx.tx.query(
+    `update sdlc_steps set needs_review = case
+        when kind in ('backlog', 'test_cases', 'code') then true
+        when $3 = 'each' then true
+        when $3 = 'none' then false
+        when kind = 'review' then false
+        when kind not in ('document', 'diagram') then true
+        when kind = 'document' and doc_type = any($4) then true
+        else false end
+      where tenant_id = $1 and run_id = $2 and status = 'pending'`,
+    [ctx.tenantId, runId, mode, [...KEY_DOCS]],
+  );
+  return getRun(ctx, runId);
+}
+
+/** Checkbox actions on the steps still to do: auto-approve (skip my review), require review, or remove.
+ *  Only steps not yet started are touched — a running, in-review or approved step is never changed. */
+export async function bulkSteps(ctx: RecordCtx, runId: string, action: 'auto' | 'review' | 'remove', stepIds: string[]) {
+  const run = await mustAct(ctx, runId);
+  if (['cancelled', 'done'].includes(run.status)) throw conflict('This run is finished');
+  if (action === 'remove') {
+    await ctx.tx.query(`delete from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'pending' and id = any($3::uuid[])`, [ctx.tenantId, runId, stepIds]);
+  } else {
+    // auto-approve never applies to steps that create project items or run code — they always need a human
+    const guard = action === 'auto' ? `and kind not in ('backlog', 'test_cases', 'code')` : '';
+    await ctx.tx.query(`update sdlc_steps set needs_review = $4 where tenant_id = $1 and run_id = $2 and status = 'pending' and id = any($3::uuid[]) ${guard}`, [ctx.tenantId, runId, stepIds, action === 'review']);
+  }
+  return getRun(ctx, runId);
+}
+
 export async function startRun(ctx: RecordCtx, runId: string) {
   const run = await mustAct(ctx, runId);
   if (!['awaiting_plan', 'failed', 'done'].includes(run.status)) throw conflict(run.status === 'running' ? 'Already running' : 'Review the waiting step first');
