@@ -1762,3 +1762,26 @@ textarea.dg-code { min-height: 260px; resize: vertical; }
 .rc-ref { display: flex; flex-direction: column; gap: 2px; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px; background: var(--bg, #fafafa); color: inherit; text-decoration: none; min-width: 0; }
 a.rc-ref:hover { border-color: var(--accent); }
 .rc-reasons { margin: 0; padding-left: 18px; }
+
+/* ---------------------------------------------------------------- responsive hardening (tablets & phones)
+   The app has per-component breakpoints already; these are global safety nets so no screen overflows.
+   Chief fix: ~200 data tables aren't wrapped in a scroll box, so on narrow widths they'd widen the page.
+   :has() lets each table's own container scroll instead, with the table keeping its natural column widths. */
+@media (max-width: 1024px) {
+  :where(.content, .modal, .modal-body, .panel, .panel-body, .stack, section, .card):has(> table.data) {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+  table.data { min-width: max-content; }
+}
+@media (max-width: 600px) {
+  .content { padding: 12px; }
+  .page-head { margin-bottom: 12px; }
+  .page-head h1 { font-size: 21px; }
+  /* action clusters and controls wrap instead of pushing past the screen edge */
+  .page-head .row, .spread, .topbar-actions, .seg, .filter-bar, .toolbar { flex-wrap: wrap; }
+  /* dense fixed grids fall to a single column (auto-fit grids like .kpis already collapse themselves) */
+  .grid3 { grid-template-columns: 1fr; }
+  .modal-body { grid-template-columns: 1fr; }
+}
