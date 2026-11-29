@@ -893,7 +893,7 @@ function AuditTab() {
   const [rows, setRows] = useState<Json[]>([]);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Json | null>(null);
 
   const users = useQuery({ queryKey: ['admin-users-lite'], queryFn: () => get<{ items: Json[] }>('/api/admin/users') });
   const facets = useQuery({ queryKey: ['admin-audit-facets'], queryFn: () => get<{ objects: string[]; actions: string[] }>('/api/admin/audit/facets') });
@@ -994,12 +994,12 @@ function AuditTab() {
               <tr><td colSpan={5} className="muted" style={{ textAlign: 'center', padding: 20 }}>No activity matches these filters.</td></tr>
             ) : (
               rows.map((a) => (
-                <tr key={a.id} onClick={() => setOpen(open === a.id ? null : a.id)} style={{ cursor: 'pointer' }}>
+                <tr key={a.id} onClick={() => setDetail(a)} style={{ cursor: 'pointer' }} title="Click for the full details">
                   <td className="muted" title={dateTime(a.created_at)}>{relative(a.created_at)}</td>
                   <td>{a.actor_name ?? 'System'}</td>
                   <td>{a.action.replace(/_/g, ' ')}</td>
                   <td>{a.object_key ? PRETTY_MODULE(a.object_key) : '—'}</td>
-                  <td className="small muted">{open === a.id ? auditDetail(a.changes, a.action) : a.action === 'update' && a.changes ? Object.keys(a.changes).map((k) => k.replace(/_/g, ' ')).join(', ') : auditDetail(a.changes, a.action).slice(0, 80)}</td>
+                  <td className="small muted">{a.action === 'update' && a.changes ? Object.keys(a.changes).map((k) => k.replace(/_/g, ' ')).join(', ') : auditDetail(a.changes, a.action).slice(0, 90)}</td>
                 </tr>
               ))
             )}
@@ -1009,7 +1009,88 @@ function AuditTab() {
       {more && (
         <button className="btn sm" onClick={loadMore}>Load more</button>
       )}
+      {detail && <AuditDetail row={detail} onClose={() => setDetail(null)} />}
     </div>
+  );
+}
+
+/** Full detail of one activity entry: who, when, where, and every field that changed. */
+function AuditDetail({ row, onClose }: { row: Json; onClose: () => void }) {
+  const changes = (row.changes ?? {}) as Record<string, unknown>;
+  const fmt = (v: unknown) => (v == null ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  const entries = Object.entries(changes);
+  return (
+    <Modal title="Activity detail" onClose={onClose}>
+      <div className="stack">
+        <div className="form-grid">
+          <div>
+            <span className="muted small">Who</span>
+            <div>{row.actor_name ?? 'System'}</div>
+          </div>
+          <div>
+            <span className="muted small">When</span>
+            <div>{dateTime(row.created_at)}</div>
+          </div>
+          <div>
+            <span className="muted small">Action</span>
+            <div>{String(row.action).replace(/_/g, ' ')}</div>
+          </div>
+          <div>
+            <span className="muted small">Module</span>
+            <div>{row.object_key ? PRETTY_MODULE(row.object_key) : '—'}</div>
+          </div>
+          {row.record_id && (
+            <div>
+              <span className="muted small">Record</span>
+              <div className="small mono">{row.record_id}</div>
+            </div>
+          )}
+          {row.ip && (
+            <div>
+              <span className="muted small">IP</span>
+              <div className="small">{row.ip}</div>
+            </div>
+          )}
+        </div>
+        {entries.length > 0 && (
+          <div>
+            <span className="muted small">{row.action === 'update' ? 'What changed' : row.action === 'create' ? 'Created with' : 'Was'}</span>
+            <div className="table-wrap" style={{ maxHeight: '45vh', marginTop: 4 }}>
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Field</th>
+                    {row.action === 'update' ? (
+                      <>
+                        <th>Before</th>
+                        <th>After</th>
+                      </>
+                    ) : (
+                      <th>Value</th>
+                    )}
+                  </tr>
+                </thead>
+                <tbody>
+                  {entries.map(([k, v]) => (
+                    <tr key={k}>
+                      <td>{k.replace(/_/g, ' ')}</td>
+                      {row.action === 'update' && Array.isArray(v) ? (
+                        <>
+                          <td className="muted small">{fmt(v[0])}</td>
+                          <td className="small">{fmt(v[1])}</td>
+                        </>
+                      ) : (
+                        <td className="small" colSpan={row.action === 'update' ? 2 : 1}>{fmt(v)}</td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
+    </Modal>
   );
 }
 
