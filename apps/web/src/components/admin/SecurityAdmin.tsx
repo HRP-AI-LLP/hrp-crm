@@ -734,19 +734,27 @@ export function UsageTab() {
   return (
     <div className="stack">
       <div className="kpis">
-        {[
-          ['Active people', data.users.active, `${data.users.invited} invited · ${data.users.disabled} disabled`],
-          ['Records', data.totalRecords, `${number(data.activities)} timeline entries`],
-          ['Automation runs', data.automationsThisMonth, 'this month'],
-          ['AI requests', data.aiThisMonth.reduce((a: number, x: Json) => a + x.calls, 0), 'this month'],
-          ['API keys', data.apiKeys.active, `${number(data.apiKeys.calls)} calls`],
-        ].map(([l, v, sub]) => (
-          <div key={l as string} className="panel kpi">
-            <div className="l">{l}</div>
-            <div className="v">{number(v)}</div>
-            <div className="muted small">{sub}</div>
-          </div>
-        ))}
+        {([
+          ['Active people', data.users.active, `${data.users.invited} invited · ${data.users.disabled} disabled`, '/settings#users'],
+          ['Records', data.totalRecords, `${number(data.activities)} timeline entries`, ''],
+          ['Automation runs', data.automationsThisMonth, 'this month', '/settings#audit'],
+          ['AI requests', data.aiThisMonth.reduce((a: number, x: Json) => a + x.calls, 0), 'this month', '/settings#ai'],
+          ['API keys', data.apiKeys.active, `${number(data.apiKeys.calls)} calls`, '/settings#apikeys'],
+        ] as [string, number, string, string][]).map(([l, v, sub, to]) =>
+          to ? (
+            <Link key={l} className="panel kpi kpi-link" to={to} title="Open details">
+              <div className="l">{l}</div>
+              <div className="v">{number(v)}</div>
+              <div className="muted small">{sub}</div>
+            </Link>
+          ) : (
+            <div key={l} className="panel kpi">
+              <div className="l">{l}</div>
+              <div className="v">{number(v)}</div>
+              <div className="muted small">{sub}</div>
+            </div>
+          ),
+        )}
       </div>
       <div className="two-col">
         <section className="panel">
@@ -759,7 +767,9 @@ export function UsageTab() {
                 .sort((a, b) => b[1] - a[1])
                 .map(([k, n]) => (
                   <tr key={k}>
-                    <td>{label(k)}</td>
+                    <td>
+                      <Link to={`/o/${k}`}>{label(k)}</Link>
+                    </td>
                     <td className="num">{number(n)}</td>
                   </tr>
                 ))}

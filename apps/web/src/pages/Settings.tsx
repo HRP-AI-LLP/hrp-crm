@@ -93,6 +93,16 @@ export function SettingsPage() {
     setTabState(k);
     history.replaceState(null, '', `#${k}`);
   };
+  // let #hash links (e.g. from the Usage cards) switch the open tab
+  useEffect(() => {
+    const onHash = () => {
+      const h = window.location.hash.slice(1);
+      if (all.some(([k]) => k === h)) setTabState(h);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const current = all.find(([k]) => k === tab);
   return (
     <>
