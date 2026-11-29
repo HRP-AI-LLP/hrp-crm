@@ -7,6 +7,7 @@ import { encryptSecret, randomToken } from '../lib/crypto';
 import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import { requireAdmin, scope } from '../middleware';
 import { maskErased } from '../services/privacy';
+import { getPrices } from '../services/usage';
 import { assertHookUrl } from './developers';
 import { createObject, createPipeline, installModule, objectSpecSchema, pipelineSpecSchema, upsertField } from '../services/metadata-admin';
 import { invalidatePrincipal } from '../services/tenancy';
@@ -622,27 +623,54 @@ export const adminRoutes = new Hono<AppEnv>()
     );
     return c.json({ ok: true, ...b });
   })
-  // AI tokens used per person (for spotting wastage and setting per-person caps). Admin only.
+  // AI tokens AND cost per person (internal staff + external CAs/accountants), for spotting wastage and
+  // setting per-person caps. Admin only. Cost is priced from the editable price list (Settings → Usage & costs).
   .get('/ai/usage', requireAdmin('ai'), async (c) => {
     const q = z
       .object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() })
       .parse(c.req.query());
-    const rows = await c.var.db.tx(scope(c, true), (tx) =>
-      tx.query<{ actor_id: string | null; full_name: string | null; calls: number; input_tokens: string; output_tokens: string; daily_limit: number | null }>(
-        `select a.actor_id, u.full_name,
-            count(*)::int as calls,
-            coalesce(sum(a.input_tokens), 0)::bigint as input_tokens,
-            coalesce(sum(a.output_tokens), 0)::bigint as output_tokens,
-            max((u.attributes->>'aiDailyTokens')::int) as daily_limit
-          from ai_usage a left join users u on u.tenant_id = a.tenant_id and u.id = a.actor_id
-          where a.tenant_id = $1 and a.ok
-            and ($2::date is null or a.created_at >= $2::date) and ($3::date is null or a.created_at < $3::date + 1)
-          group by a.actor_id, u.full_name
-          order by (coalesce(sum(a.input_tokens), 0) + coalesce(sum(a.output_tokens), 0)) desc`,
-        [c.var.tenant.id, q.from ?? null, q.to ?? null],
+    const [rows, prices] = await Promise.all([
+      c.var.db.tx(scope(c, true), (tx) =>
+        tx.query<{ actor_id: string | null; full_name: string | null; provider: string; calls: number; input_tokens: string; output_tokens: string; daily_limit: number | null }>(
+          `select a.actor_id, u.full_name, a.provider,
+              count(*)::int as calls,
+              coalesce(sum(a.input_tokens), 0)::bigint as input_tokens,
+              coalesce(sum(a.output_tokens), 0)::bigint as output_tokens,
+              max((u.attributes->>'aiDailyTokens')::int) as daily_limit
+            from ai_usage a left join users u on u.tenant_id = a.tenant_id and u.id = a.actor_id
+            where a.tenant_id = $1 and a.ok
+              and ($2::date is null or a.created_at >= $2::date) and ($3::date is null or a.created_at < $3::date + 1)
+            group by a.actor_id, u.full_name, a.provider`,
+          [c.var.tenant.id, q.from ?? null, q.to ?? null],
+        ),
       ),
-    );
-    return c.json({ items: rows, defaultLimit: Number(c.env.AI_DAILY_TOKENS_PER_USER ?? 0) });
+      getPrices(c.var.db),
+    ]);
+    // price each (person, model) slice with the per-vendor token price, in INR
+    const costInr = (provider: string, inTok: number, outTok: number) => {
+      const kind = provider.startsWith('tenant:') ? provider.slice('tenant:'.length) : provider;
+      const svc = prices.services[`ai:${kind}`];
+      if (!svc) return 0;
+      const i = svc.units.input_tokens;
+      const o = svc.units.output_tokens;
+      const amount = (i ? (inTok / i.per) * i.price : 0) + (o ? (outTok / o.per) * o.price : 0);
+      return svc.currency === 'USD' ? amount * prices.usdInr : amount;
+    };
+    const byPerson = new Map<string, { actor_id: string | null; full_name: string | null; calls: number; input_tokens: number; output_tokens: number; cost_inr: number; daily_limit: number | null }>();
+    for (const r of rows) {
+      const key = r.actor_id ?? 'system';
+      const cur = byPerson.get(key) ?? { actor_id: r.actor_id, full_name: r.full_name, calls: 0, input_tokens: 0, output_tokens: 0, cost_inr: 0, daily_limit: r.daily_limit };
+      cur.calls += r.calls;
+      cur.input_tokens += Number(r.input_tokens);
+      cur.output_tokens += Number(r.output_tokens);
+      cur.cost_inr += costInr(r.provider, Number(r.input_tokens), Number(r.output_tokens));
+      if (r.daily_limit != null) cur.daily_limit = r.daily_limit;
+      byPerson.set(key, cur);
+    }
+    const items = [...byPerson.values()]
+      .map((p) => ({ ...p, cost_inr: Math.round(p.cost_inr * 100) / 100 }))
+      .sort((a, b) => b.input_tokens + b.output_tokens - (a.input_tokens + a.output_tokens));
+    return c.json({ items, defaultLimit: Number(c.env.AI_DAILY_TOKENS_PER_USER ?? 0) });
   })
 
   // ------------------------------------------------------------------ audit

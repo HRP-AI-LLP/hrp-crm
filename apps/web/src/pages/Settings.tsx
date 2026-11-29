@@ -1044,9 +1044,12 @@ function AiUsageByPerson() {
   const byId = new Map((usage.data?.items ?? []).map((r) => [r.actor_id, r]));
   const rows = (users.data?.items ?? []).map((u) => {
     const hit = byId.get(u.id);
-    return { u, calls: hit?.calls ?? 0, input: Number(hit?.input_tokens ?? 0), output: Number(hit?.output_tokens ?? 0), limit: (hit?.daily_limit ?? u.attributes?.aiDailyTokens ?? null) as number | null };
+    return { u, calls: hit?.calls ?? 0, input: Number(hit?.input_tokens ?? 0), output: Number(hit?.output_tokens ?? 0), cost: Number(hit?.cost_inr ?? 0), limit: (hit?.daily_limit ?? u.attributes?.aiDailyTokens ?? null) as number | null };
   });
   rows.sort((a, b) => b.input + b.output - (a.input + a.output));
+  const totalCost = rows.reduce((s, r) => s + r.cost, 0);
+  const totalTokens = rows.reduce((s, r) => s + r.input + r.output, 0);
+  const inr = (n: number) => `₹${n.toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
   const setLimit = async (u: Json, val: number | null) => {
     try {
       await patch(`/api/admin/users/${u.id}`, { attributes: { ...(u.attributes ?? {}), aiDailyTokens: val && val > 0 ? val : undefined } });
@@ -1061,7 +1064,7 @@ function AiUsageByPerson() {
     <section className="stack" style={{ marginTop: 8 }}>
       <h3 style={{ margin: 0, fontSize: 15 }}>Per-person AI usage & limits</h3>
       <p className="muted small" style={{ margin: 0, maxWidth: '75ch' }}>
-        Tokens each person spent on SanchalanOS AI in this window. Set a daily token cap to curb runaway cost — the person is told when they hit it, and it resets every 24 hours.
+        Tokens and cost each person — staff and external CAs/accountants alike — spent on SanchalanOS AI in this window. Cost is priced from your list in Settings → Usage & costs. Set a daily token cap to curb runaway cost — the person is told when they hit it, and it resets every 24 hours.
         {usage.data?.defaultLimit ? ` Org default: ${usage.data.defaultLimit.toLocaleString()} tokens/day.` : ''}
       </p>
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -1079,7 +1082,8 @@ function AiUsageByPerson() {
                 <th>Calls</th>
                 <th>Input</th>
                 <th>Output</th>
-                <th>Total</th>
+                <th>Total tokens</th>
+                <th>Cost</th>
                 <th>Daily limit (tokens)</th>
               </tr>
             </thead>
@@ -1093,10 +1097,25 @@ function AiUsageByPerson() {
                   <td>
                     <b>{(r.input + r.output).toLocaleString()}</b>
                   </td>
+                  <td>{r.cost ? inr(r.cost) : <span className="muted">—</span>}</td>
                   <td>{r.u.is_owner ? <span className="muted small">Owner — no cap</span> : <AiLimitInput u={r.u} value={r.limit} onSave={setLimit} />}</td>
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={4}>
+                  <b>Total</b>
+                </td>
+                <td>
+                  <b>{totalTokens.toLocaleString()}</b>
+                </td>
+                <td>
+                  <b>{inr(totalCost)}</b>
+                </td>
+                <td />
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}
