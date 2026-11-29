@@ -1,7 +1,7 @@
 import type { RecordDto } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { del, get, patch, post, put } from '../../lib/api';
 import { Empty, Modal, Spinner, useToast } from '../ui';
 
@@ -324,28 +324,28 @@ export function ServiceInsights() {
   if (!data) return null;
   return (
     <div className="kpis" style={{ marginTop: 20 }}>
-      <div className="panel kpi">
+      <Link to="/o/ticket" className="panel kpi kpi-link">
         <div className="l">Open tickets</div>
         <div className="v">{data.open}</div>
         <div className="muted small">{data.high_open} high or urgent</div>
-      </div>
-      <div className="panel kpi">
+      </Link>
+      <Link to="/o/ticket" className="panel kpi kpi-link">
         <div className="l">SLA breached (open)</div>
         <div className="v" style={{ color: data.breached_open ? 'var(--bad)' : undefined }}>
           {data.breached_open}
         </div>
         <div className="muted small">{data.sla_met_pct === null ? '—' : `${data.sla_met_pct}% met in 30 days`}</div>
-      </div>
-      <div className="panel kpi">
+      </Link>
+      <Link to="/o/ticket" className="panel kpi kpi-link">
         <div className="l">Avg. first response</div>
         <div className="v">{data.avg_first_response_min === null ? '—' : fmtMins(data.avg_first_response_min)}</div>
         <div className="muted small">Resolution avg {data.avg_resolution_hours ?? '—'} h</div>
-      </div>
-      <div className="panel kpi">
+      </Link>
+      <Link to="/o/ticket" className="panel kpi kpi-link">
         <div className="l">Customer satisfaction</div>
         <div className="v">{data.csat === null ? '—' : `${data.csat} / 5`}</div>
         <div className="muted small">{data.resolved} resolved in 30 days</div>
-      </div>
+      </Link>
     </div>
   );
 }

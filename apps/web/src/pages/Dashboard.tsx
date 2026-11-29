@@ -41,26 +41,26 @@ export function DashboardPage() {
       <RoleView />
 
       <div className="kpis">
-        <div className="panel kpi">
+        <Link to="/o/lead" className="panel kpi kpi-link">
           <div className="l">Open leads</div>
           <div className="v">{data?.leads?.open ?? '—'}</div>
           <div className="muted small">{data?.leads?.new_7d ?? 0} new this week</div>
-        </div>
-        <div className="panel kpi">
+        </Link>
+        <Link to={`/o/lead?filter=${encodeURIComponent('[{"field":"ai_score","op":"gte","value":70}]')}`} className="panel kpi kpi-link">
           <div className="l">Hot leads (score 70+)</div>
           <div className="v" style={{ color: 'var(--accent-ink)' }}>{data?.leads?.hot ?? '—'}</div>
           <div className="muted small">Ranked by SanchalanOS AI</div>
-        </div>
-        <div className="panel kpi">
+        </Link>
+        <Link to="/pipeline/deal" className="panel kpi kpi-link">
           <div className="l">Weighted pipeline</div>
           <div className="v">{data?.dealsByStage ? moneyShort(weighted) : '—'}</div>
           <div className="muted small">Amount × stage probability</div>
-        </div>
-        <div className="panel kpi">
+        </Link>
+        <Link to="/pipeline/deal" className="panel kpi kpi-link">
           <div className="l">Won this month</div>
           <div className="v">{data?.wonThisMonth?.amount != null ? moneyShort(data.wonThisMonth.amount) : '—'}</div>
           <div className="muted small">{data?.wonThisMonth?.count ?? 0} deals closed</div>
-        </div>
+        </Link>
       </div>
 
       <div className="two-col">

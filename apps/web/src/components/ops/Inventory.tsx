@@ -331,20 +331,20 @@ export function InventoryPage({ canManage }: { canManage: boolean }) {
       </div>
       {stock.data && (
         <div className="kpis">
-          <div className="panel kpi">
+          <Link to="/o/product" className="panel kpi kpi-link">
             <div className="l">Stock value (at cost)</div>
             <div className="v">{money2(stock.data.totals.stockValue)}</div>
-          </div>
-          <div className="panel kpi">
+          </Link>
+          <Link to="/o/product" className="panel kpi kpi-link">
             <div className="l">Products tracked</div>
             <div className="v">{stock.data.totals.trackedProducts}</div>
-          </div>
-          <div className="panel kpi">
+          </Link>
+          <Link to={`/o/product?filter=${encodeURIComponent('[{"field":"reorder_level","op":"gt","value":0}]')}`} className="panel kpi kpi-link">
             <div className="l">At or below reorder level</div>
             <div className="v" style={{ color: stock.data.totals.lowStock ? 'var(--bad)' : undefined }}>
               {stock.data.totals.lowStock}
             </div>
-          </div>
+          </Link>
         </div>
       )}
       <section className="panel">

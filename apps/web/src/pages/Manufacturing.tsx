@@ -39,14 +39,21 @@ const Body = ({ children }: { children: ReactNode }) => (
   </div>
 );
 
-function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad' }) {
-  return (
-    <div className="panel kpi">
+function Kpi({ label, value, sub, tone, to }: { label: string; value: string; sub?: string; tone?: 'good' | 'bad'; to?: string }) {
+  const body = (
+    <>
       <div className="l">{label}</div>
       <div className={`v${tone ? ` tone-${tone}` : ''}`}>{value}</div>
       {sub && <div className="small muted">{sub}</div>}
-    </div>
+    </>
   );
+  if (to)
+    return (
+      <Link to={to} className="panel kpi kpi-link">
+        {body}
+      </Link>
+    );
+  return <div className="panel kpi">{body}</div>;
 }
 
 export function ManufacturingPage() {
@@ -108,11 +115,11 @@ function Overview({ go }: { go: (t: Tab) => void }) {
   return (
     <div className="stack">
       <div className="kpis" style={{ margin: 0 }}>
-        <Kpi label="Open work orders" value={String(data.released + data.in_progress)} sub={`${data.draft} draft · ${data.in_progress} running`} />
-        <Kpi label="Late" value={String(data.late)} tone={data.late ? 'bad' : undefined} />
-        <Kpi label="Work in progress" value={data.wip_value == null ? '—' : money2(data.wip_value)} />
-        <Kpi label="Output this month" value={String(data.output_month)} sub={`Scrap ${scrapPct}%`} tone={scrapPct > 5 ? 'bad' : undefined} />
-        <Kpi label="With job workers" value={data.at_job_workers == null ? '—' : money2(data.at_job_workers)} />
+        <Kpi label="Open work orders" value={String(data.released + data.in_progress)} sub={`${data.draft} draft · ${data.in_progress} running`} to="/o/work_order" />
+        <Kpi label="Late" value={String(data.late)} tone={data.late ? 'bad' : undefined} to="/o/work_order" />
+        <Kpi label="Work in progress" value={data.wip_value == null ? '—' : money2(data.wip_value)} to="/o/work_order" />
+        <Kpi label="Output this month" value={String(data.output_month)} sub={`Scrap ${scrapPct}%`} tone={scrapPct > 5 ? 'bad' : undefined} to="/o/work_order" />
+        <Kpi label="With job workers" value={data.at_job_workers == null ? '—' : money2(data.at_job_workers)} to="/o/job_work" />
         <Kpi label="QC this month" value={`${data.qc_month - data.qc_failed_month}/${data.qc_month} passed`} tone={data.qc_failed_month ? 'bad' : undefined} />
       </div>
       <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
