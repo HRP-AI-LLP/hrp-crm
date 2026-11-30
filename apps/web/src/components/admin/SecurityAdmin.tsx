@@ -86,6 +86,7 @@ export function SecurityPolicyTab() {
       </section>
       <NetworkPolicy policy={data.policy} you={data.you} />
       <SsoConnections />
+      <ScimProvisioning />
       {me?.user.isOwner && <Backups />}
     </div>
   );
@@ -190,6 +191,97 @@ function SsoForm({ conn, onClose }: { conn: SsoConn | null; onClose: () => void 
         <p className="muted small">Redirect/callback URL for your provider: <code>{window.location.origin}/api/auth/sso/callback</code></p>
       </div>
     </Modal>
+  );
+}
+
+type ScimCfg = { enabled: boolean; default_role_id: string | null; has_token: boolean };
+
+/** SCIM 2.0 provisioning — an IdP can create/deactivate accounts automatically with one bearer token. */
+function ScimProvisioning() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data } = useQuery({ queryKey: ['scim-config'], queryFn: () => get<ScimCfg>('/api/v1/scim-config') });
+  const { data: roles } = useQuery({ queryKey: ['admin-roles'], queryFn: () => get<{ items: Json[] }>('/api/admin/roles') });
+  const [token, setToken] = useState<string | null>(null);
+  const endpoint = `${window.location.origin}/scim/v2`;
+  const save = async (body: { enabled?: boolean; defaultRoleId?: string | null }) => {
+    try {
+      await put('/api/v1/scim-config', body);
+      qc.invalidateQueries({ queryKey: ['scim-config'] });
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-head row between">
+        <div>
+          <h3>Automatic user provisioning (SCIM)</h3>
+          <p className="muted small">Let your identity provider create, update and deactivate accounts automatically (Microsoft Entra, Okta, OneLogin or any SCIM 2.0 provider). Optional — you can always add people by hand.</p>
+        </div>
+      </div>
+      <div className="panel-body stack">
+        {!data ? (
+          <Spinner />
+        ) : (
+          <>
+            <label className="row" style={{ alignItems: 'flex-start' }}>
+              <span className="switch" style={{ marginTop: 2 }}>
+                <input type="checkbox" checked={data.enabled} aria-label="Enable SCIM provisioning" onChange={(e) => save({ enabled: e.target.checked })} />
+                <span />
+              </span>
+              <span>
+                <b>Accept provisioning from my identity provider</b>
+                <div className="muted small">When on, your IdP can manage accounts through the SCIM endpoint below using the bearer token.</div>
+              </span>
+            </label>
+            <label className="field" style={{ maxWidth: 420 }}>
+              Role for new accounts
+              <select value={data.default_role_id ?? ''} onChange={(e) => save({ defaultRoleId: e.target.value || null })}>
+                <option value="">No role (add access later)</option>
+                {roles?.items.map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+              <span className="muted small">Accounts the IdP creates start with this role.</span>
+            </label>
+            <label className="field">
+              SCIM endpoint (give this to your IdP)
+              <input readOnly value={endpoint} className="mono small" onFocus={(e) => e.target.select()} />
+            </label>
+            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <button
+                className="btn sm"
+                onClick={async () => {
+                  if (data.has_token && !window.confirm('Generate a new token? The current one stops working immediately.')) return;
+                  try {
+                    const r = await post<{ token: string }>('/api/v1/scim-config/token', {});
+                    setToken(r.token);
+                    qc.invalidateQueries({ queryKey: ['scim-config'] });
+                  } catch (e) {
+                    toast((e as Error).message, true);
+                  }
+                }}
+              >
+                {data.has_token ? 'Regenerate bearer token' : 'Generate bearer token'}
+              </button>
+              {data.has_token && <span className="chip good">Token set</span>}
+            </div>
+          </>
+        )}
+      </div>
+      {token && (
+        <Modal title="Copy your SCIM bearer token" onClose={() => setToken(null)} footer={<button className="btn primary" onClick={() => setToken(null)}>I have stored it</button>}>
+          <div className="modal-body" style={{ display: 'block' }}>
+            <p style={{ marginTop: 0 }}>This is the only time the token is shown. Paste it into your identity provider's SCIM / provisioning settings as the <b>Secret Token</b>.</p>
+            <div className="row">
+              <input readOnly value={token} className="mono small" onFocus={(e) => e.target.select()} aria-label="SCIM token" />
+              <button className="btn" onClick={() => navigator.clipboard?.writeText(token)}>Copy</button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </section>
   );
 }
 

@@ -9,6 +9,7 @@ import { aiRoutes } from './routes/ai';
 import { authRoutes } from './routes/auth';
 import { portalAdminRoutes, portalAuthedRoutes, portalPublicRoutes } from './routes/portal';
 import { ssoAdminRoutes } from './routes/sso';
+import { scimAdminRoutes, scimRoutes } from './routes/scim';
 import { crmRoutes } from './routes/crm';
 import { dataRoutes } from './routes/data';
 import { flowRoutes, rulesAdminRoutes } from './routes/flow';
@@ -110,6 +111,10 @@ export function createApp() {
   app.route('/api/portal', portalPublicRoutes);
   app.route('/api/portal', portalAuthedRoutes);
 
+  // SCIM provisioning: tenant resolved by host, then the workspace's SCIM bearer token (not staff auth)
+  app.use('/scim/*', tenantResolver);
+  app.route('/', scimRoutes);
+
   for (const path of ['/api/v1/*', '/api/ai/*', '/api/admin/*']) {
     app.use(path, tenantResolver, authenticate);
   }
@@ -123,6 +128,7 @@ export function createApp() {
   app.route('/api/v1', billingRoutes);
   app.route('/api/v1', portalAdminRoutes);
   app.route('/api/v1', ssoAdminRoutes);
+  app.route('/api/v1', scimAdminRoutes);
   app.route('/api/v1', organisationRoutes);
   app.route('/api/v1', dealBillingRoutes);
   app.route('/api/v1', booksRoutes);
