@@ -9,6 +9,7 @@ import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import type { ChannelAccount } from '../services/channels';
 import { verifyMetaSignature, webhookVerifyToken } from '../services/channels';
 import { enqueue, eventJobs } from '../services/jobs';
+import { ingestResendEvent } from '../services/resend-webhook';
 import { confirmByCustomer, publicJob } from '../services/delivery';
 import { fileHeaders, verifyFileLink } from '../services/files';
 import { customerReply, publicTicket } from '../services/service';
@@ -319,6 +320,18 @@ export const publicRoutes = new Hono<AppEnv>()
     }
     await enqueue(c.env, safeCtx(c), await splitByNumber(c, route.tenant_id, acc, payload));
     return c.json({ ok: true });
+  })
+  // Resend delivery events (bounces/complaints) → auto-suppress the address for the workspace
+  .post('/webhooks/resend', async (c) => {
+    const raw = await c.req.text();
+    if (raw.length > 512_000) throw badRequest('Payload too large');
+    try {
+      const r = await ingestResendEvent(c.env, c.var.db, { id: c.req.header('svix-id') ?? null, timestamp: c.req.header('svix-timestamp') ?? null, signature: c.req.header('svix-signature') ?? null }, raw);
+      if (!r.ok) return c.json({ ok: false }, 503);
+      return c.json({ ok: true });
+    } catch {
+      throw new ApiError(401, 'bad_signature', 'Invalid signature');
+    }
   });
 
 export async function resolveRoute(c: { var: AppEnv['Variables'] }, kind: 'form' | 'channel' | 'quote' | 'shipment' | 'installation' | 'ticket' | 'integration' | 'meta_page' | 'privacy' | 'privacy_request' | 'campaign' | 'dashboard' | 'portal' | 'roadmap' | 'dealer' | 'kb' | 'repo' | 'github_app', key: string) {

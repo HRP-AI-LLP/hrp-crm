@@ -41,7 +41,8 @@ export async function sendViaChannel(env: Env, acc: ChannelAccount, msg: Outboun
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: { authorization: `Bearer ${secret.apiKey}`, 'content-type': 'application/json' },
-        body: JSON.stringify({ from: acc.config.from, to: [msg.to], subject: msg.subject ?? '(no subject)', text: msg.body }),
+        // the tenant tag lets the Resend webhook attribute a bounce/complaint back to this workspace
+        body: JSON.stringify({ from: acc.config.from, to: [msg.to], subject: msg.subject ?? '(no subject)', text: msg.body, tags: [{ name: 'tenant', value: acc.tenant_id }] }),
       });
       if (!res.ok) throw new Error(`resend HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
       const j = (await res.json()) as { id?: string };

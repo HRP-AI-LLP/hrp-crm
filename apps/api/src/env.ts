@@ -52,6 +52,8 @@ export interface Env {
   RESEND_API_KEY?: string;
   /** sender for platform mail, e.g. "SanchalanOS <no-reply@hrpai.in>" (domain verified in Resend) */
   MAIL_FROM?: string;
+  /** Resend webhook signing secret (whsec_…) — verifies bounce/complaint events at /api/public/webhooks/resend */
+  RESEND_WEBHOOK_SECRET?: string;
   /** web push (installable app): VAPID key pair — public as a var, private as a secret */
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
