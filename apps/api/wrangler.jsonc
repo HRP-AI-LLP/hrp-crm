@@ -75,9 +75,12 @@
       },
       "ai": { "binding": "AI" },
       "vectorize": [{ "binding": "VECTORIZE", "index_name": "synapse-kb-prod" }],
-      // 03:17 UTC daily housekeeping + a 5-minute tick that reads KV first and wakes the database
-      // only when something is due (see apps/api/src/services/cron-plan.ts)
-      "triggers": { "crons": ["17 3 * * *", "*/5 * * * *"] }
+      // One wake per 24h: 03:17 UTC (~08:47 IST) housekeeping does the whole day's work in a single
+      // batch (reminders, digests, recurring invoices/bills, renewals, mail/meeting intake, etc.),
+      // then Neon sleeps until someone opens the app. The 5-minute tick is intentionally removed to
+      // keep compute near zero; re-add "*/5 * * * *" here to resume continuous polling
+      // (apps/api/src/services/cron-plan.ts still fully supports it).
+      "triggers": { "crons": ["17 3 * * *"] }
     }
   }
 }
