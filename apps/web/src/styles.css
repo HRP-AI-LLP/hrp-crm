@@ -241,8 +241,10 @@ table.data { width: 100%; border-collapse: collapse; }
 .two-col { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; }
 
 /* ---------- modal / toast / empty ---------- */
-.overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 50; padding: 16px; }
-.modal { background: var(--surface); border-radius: 14px; width: min(640px, 100%); max-height: 90vh; display: flex; flex-direction: column; box-shadow: var(--shadow-pop); border: 1px solid var(--line-2); overflow: hidden; }
+/* every popup is inset at least 10px from all four viewport edges — the overlay padding
+   is the single source of that gap, so no centered modal ever touches an edge */
+.overlay { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); backdrop-filter: blur(4px); display: grid; place-items: center; z-index: 50; padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+.modal { background: var(--surface); border-radius: 14px; width: min(640px, 100%); max-height: min(90vh, calc(100dvh - 20px)); display: flex; flex-direction: column; box-shadow: var(--shadow-pop); border: 1px solid var(--line-2); overflow: hidden; }
 .modal-head { padding: 16px 22px; border-bottom: 1px solid var(--line-2); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex: none; }
 .modal-head h2 { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--ink); margin: 0; }
 /* the close "✕": a quiet icon button, consistent in every modal */
@@ -829,7 +831,8 @@ a.day-item:hover { background: var(--brand-50); }
 }
 @media (max-width: 520px) {
   .day-item .btn.sm { padding: 0 8px; }
-  .modal { width: 100%; max-height: 100%; border-radius: 0; }
+  /* keep the 10px gap on phones too — the modal fills the overlay's padded box, not the screen */
+  .modal { width: 100%; max-height: calc(100dvh - 20px); border-radius: 14px; }
 }
 @media print { .tabbar { display: none !important; } }
 .modal-body.day-form { grid-template-columns: 1fr; }
@@ -1203,7 +1206,7 @@ input:hover:not(:focus):not(:disabled), select:hover:not(:focus):not(:disabled),
 @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
 
 /* command palette */
-.cmdk-overlay { position: fixed; inset: 0; z-index: 80; background: rgba(15, 23, 42, .45); backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; animation: fade-in .12s var(--ease); }
+.cmdk-overlay { position: fixed; inset: 0; z-index: 80; background: rgba(15, 23, 42, .45); backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding: 12vh max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); animation: fade-in .12s var(--ease); }
 .cmdk { width: min(640px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop-in .16s var(--ease); }
 .cmdk-input { display: flex; align-items: center; gap: 10px; padding: 0 16px; border-bottom: 1px solid var(--line); }
 .cmdk-input input { border: 0; box-shadow: none !important; height: 52px; font-size: 15px; padding: 0; background: transparent; }
