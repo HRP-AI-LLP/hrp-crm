@@ -7,7 +7,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { get, post, put, upload } from '../../lib/api';
+import { assistSignal, useSuggest } from '../../lib/assist';
 import { Modal, Spinner, useToast } from '../ui';
+
+const IDEA_REVIEW_LABEL: Record<string, string> = { key: 'The key documents and the backlog', each: 'Every step', none: 'Only the backlog and the build' };
 
 type Json = Record<string, any>;
 const MAX = 25 * 1024 * 1024;
@@ -52,6 +55,7 @@ export function IdeaStudio({ onClose }: { onClose: () => void }) {
   const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
   const [busy, setBusy] = useState<'' | 'upload' | 'start'>('');
   const set = (k: keyof typeof f, v: unknown) => setF((x) => ({ ...x, [k]: v }));
+  const modeSug = useSuggest('sdlc_run', 'fields').data?.fields?.find((s) => s.field === 'review_mode' && IDEA_REVIEW_LABEL[s.value]);
 
   const add = async (list: FileList | null) => {
     if (!list?.length) return;
@@ -89,6 +93,8 @@ export function IdeaStudio({ onClose }: { onClose: () => void }) {
         build: f.build,
         workMode: f.workMode,
       });
+      assistSignal({ kind: 'accept', object: 'sdlc_run', field: 'review_mode', value: f.reviewMode });
+      assistSignal({ kind: 'accept', object: 'sdlc_run', field: 'work_mode', value: f.build ? f.workMode : 'off' });
       toast(`${r.name} is set up — the AI team has started`);
       onClose();
       nav(`/projects/${r.projectId}`);
@@ -201,6 +207,11 @@ export function IdeaStudio({ onClose }: { onClose: () => void }) {
               <option value="each">Every step</option>
               <option value="none">Only the backlog and the build</option>
             </select>
+            {modeSug && modeSug.value !== f.reviewMode && (
+              <button type="button" className="assist-chip" title={`You usually pick this (${Math.round(modeSug.confidence * 100)}%)`} onClick={() => set('reviewMode', modeSug.value)}>
+                ✨ You usually pick “{IDEA_REVIEW_LABEL[modeSug.value]}”
+              </button>
+            )}
           </label>
           <label className="field">
             <span>Building</span>

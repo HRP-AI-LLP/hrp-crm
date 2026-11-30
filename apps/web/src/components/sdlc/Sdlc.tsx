@@ -7,7 +7,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { del, get, patch, post, put } from '../../lib/api';
+import { assistSignal, useSuggest } from '../../lib/assist';
 import { relative } from '../../lib/format';
+
+const REVIEW_MODE_LABEL: Record<string, string> = { key: 'Key steps', each: 'Every step', none: 'Only before changing the project' };
 import { Guide } from '../admin/ConnectionKeys';
 import { Empty, Modal, Spinner, useToast } from '../ui';
 import { ArtifactModal, ArtifactPanel, DiagramView } from './Viewers';
@@ -196,11 +199,14 @@ function NewRun({ projectId, onClose, onCreated }: { projectId?: string; onClose
   const [busy, setBusy] = useState(false);
   const tpl = cat.data?.templates.find((t) => t.key === template);
   const needsProject = !!tpl?.steps.some((s: Json) => ['backlog', 'test_cases', 'code'].includes(s.kind));
+  // learned "usual approval setting" for this person
+  const modeSug = useSuggest('sdlc_run', 'fields').data?.fields?.find((s) => s.field === 'review_mode' && REVIEW_MODE_LABEL[s.value]);
   const go = async () => {
     setBusy(true);
     const r = await act(() => post<{ id: string }>('/api/v1/sdlc/runs', { goal, projectId: project || null, template, reviewMode: mode }));
     setBusy(false);
     if (r) {
+      assistSignal({ kind: 'accept', object: 'sdlc_run', field: 'review_mode', value: mode });
       onClose();
       onCreated(r.id);
     }
@@ -265,6 +271,11 @@ function NewRun({ projectId, onClose, onCreated }: { projectId?: string; onClose
               </button>
             ))}
           </div>
+          {modeSug && modeSug.value !== mode && (
+            <button type="button" className="assist-chip" style={{ marginTop: 6 }} title={`You usually pick this (${Math.round(modeSug.confidence * 100)}% of the time)`} onClick={() => setMode(modeSug.value as 'each' | 'key' | 'none')}>
+              ✨ You usually pick “{REVIEW_MODE_LABEL[modeSug.value]}”
+            </button>
+          )}
           <small className="muted">Creating backlog items and test cases, and sending stories to the coding agent, always waits for your approval.</small>
         </div>
       </div>
