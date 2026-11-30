@@ -1252,6 +1252,7 @@ function Journals() {
   const { data, refetch } = useQuery({ queryKey: ['books', 'journals', qs], queryFn: () => get<Json[]>(`/api/v1/books/journals?${qs}`) });
   const [open, setOpen] = useState<string | null>(null);
   const [create, setCreate] = useState<null | 'journal' | 'opening'>(null);
+  const [reval, setReval] = useState(false);
   return (
     <div className="stack">
       <div className="row" style={{ flexWrap: 'wrap', alignItems: 'flex-end' }}>
@@ -1284,7 +1285,11 @@ function Journals() {
         <button className="btn" onClick={() => setCreate('opening')}>
           Opening balances
         </button>
+        <button className="btn" onClick={() => setReval(true)}>
+          Revalue foreign currency
+        </button>
       </div>
+      {reval && <RevaluationModal onClose={() => setReval(false)} onPosted={() => { setReval(false); refetch(); }} />}
       {!data ? (
         <Spinner />
       ) : !data.length ? (
@@ -1833,6 +1838,79 @@ function AccountForm({ acc, accounts, onClose, onSave }: { acc: Json; accounts: 
 }
 
 /* ───────────────────────── reports ───────────────────────── */
+
+type RevalResult = {
+  asOf: string; reversalDate: string; journalId: string | null; baseCurrency: string; netGainLoss: number; missingRates: string[];
+  currencies: { currency: string; rate: number; receivables: number; payables: number; gainLoss: number }[];
+};
+/** Period-end foreign-currency revaluation: preview the unrealized gain/loss, then post it (with an
+ *  automatic next-day reversal). Admin-only; posts to the ledger. */
+function RevaluationModal({ onClose, onPosted }: { onClose: () => void; onPosted: () => void }) {
+  const toast = useToast();
+  const [asOf, setAsOf] = useState(today());
+  const [preview, setPreview] = useState<RevalResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (isPreview: boolean) => {
+    setBusy(true);
+    try {
+      const r = await post<RevalResult>('/api/v1/books/revaluation', { asOf, preview: isPreview });
+      if (isPreview) setPreview(r);
+      else {
+        toast(r.journalId ? `Revaluation posted — net ${r.netGainLoss >= 0 ? 'gain' : 'loss'} ${Math.abs(r.netGainLoss).toLocaleString()} ${r.baseCurrency}` : 'Nothing to revalue for that date');
+        onPosted();
+      }
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fmt = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (
+    <Modal
+      title="Revalue foreign currency"
+      onClose={onClose}
+      footer={
+        <>
+          <span className="muted small" style={{ marginRight: 'auto' }}>Posts an unrealized FX entry on the date, reversed the next day.</span>
+          <button className="btn" onClick={() => run(true)} disabled={busy}>Preview</button>
+          <button className="btn primary" onClick={() => run(false)} disabled={busy || !preview}>Post revaluation</button>
+        </>
+      }
+    >
+      <div className="modal-body stack">
+        <label className="field" style={{ maxWidth: 220 }}>
+          Revalue as at
+          <input type="date" value={asOf} onChange={(e) => { setAsOf(e.target.value); setPreview(null); }} />
+        </label>
+        <p className="muted small">Open foreign-currency invoices and bills are restated to the exchange rate on this date. Realized gains/losses on actual settlement are unaffected — this entry is reversed the next day.</p>
+        {preview && (
+          preview.currencies.length === 0 ? (
+            <p>No open foreign-currency balances to revalue as at {preview.asOf}.</p>
+          ) : (
+            <>
+              <table className="data">
+                <thead><tr><th>Currency</th><th>Rate</th><th style={{ textAlign: 'right' }}>Receivables</th><th style={{ textAlign: 'right' }}>Payables</th><th style={{ textAlign: 'right' }}>Gain / (loss)</th></tr></thead>
+                <tbody>
+                  {preview.currencies.map((c) => (
+                    <tr key={c.currency}>
+                      <td>{c.currency}</td><td>{c.rate}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(c.receivables)}</td>
+                      <td style={{ textAlign: 'right' }}>{fmt(c.payables)}</td>
+                      <td style={{ textAlign: 'right' }} className={c.gainLoss < 0 ? 'bad' : 'good'}>{fmt(c.gainLoss)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot><tr><td colSpan={4} style={{ textAlign: 'right' }}><b>Net</b></td><td style={{ textAlign: 'right' }}><b className={preview.netGainLoss < 0 ? 'bad' : 'good'}>{fmt(preview.netGainLoss)} {preview.baseCurrency}</b></td></tr></tfoot>
+              </table>
+              {preview.missingRates.length > 0 && <p className="bad small">No exchange rate on/before {preview.asOf} for: {preview.missingRates.join(', ')} — add a rate in GST &amp; TDS → exchange rates, then preview again.</p>}
+            </>
+          )
+        )}
+      </div>
+    </Modal>
+  );
+}
 
 function CostCenters() {
   const { data, refetch } = useQuery({ queryKey: ['books', 'cost-centers', 'all'], queryFn: () => get<Json[]>('/api/v1/books/cost-centers') });

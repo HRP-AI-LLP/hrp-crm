@@ -47,6 +47,7 @@ import * as feeds from '../services/books/feeds';
 import * as g2b from '../services/books/gstr2b';
 import * as setup from '../services/books/setup';
 import { archiveCostCenter, createCostCenter, listCostCenters, updateCostCenter } from '../services/books/cost-centers';
+import { revalueForeignBalances } from '../services/books/revaluation';
 import { archiveEntity, createEntity, listEntities, updateEntity } from '../services/books/entities';
 import { enqueue, eventJobs } from '../services/jobs';
 import type { RecordCtx, RecordEvent } from '../services/records';
@@ -366,6 +367,11 @@ export const booksRoutes = new Hono<AppEnv>()
     requireAdmin(c);
     const b = z.object({ code: z.string().trim().min(1).max(40).optional(), name: z.string().trim().min(1).max(160).optional(), parentId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => updateCostCenter(rctx(c, tx), qUuid(c), b)));
+  })
+  .post('/books/revaluation', async (c) => {
+    requireAdmin(c);
+    const b = z.object({ asOf: dateStr, preview: z.boolean().optional() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => revalueForeignBalances(rctx(c, tx), b)));
   })
   .post('/books/cost-centers/:id/archive', async (c) => {
     requireAdmin(c);
