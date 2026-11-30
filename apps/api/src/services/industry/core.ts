@@ -210,6 +210,51 @@ function totalsOf(list: ProfitRow[]) {
   return { revenue: r2(t.revenue), cost: r2(t.cost), margin: r2(t.margin), marginPct: t.revenue > 0 ? Math.round((t.margin / t.revenue) * 1000) / 10 : null, customers: list.length, lossMaking: list.filter((r) => r.margin < 0).length };
 }
 
+/* ───────────── product profitability ───────────── */
+
+export interface ProductProfitRow {
+  productId: string;
+  name: string;
+  sku: string | null;
+  units: number;
+  revenue: number;
+  cost: number;
+  margin: number;
+  marginPct: number | null;
+}
+
+/** Margin per product over a range: invoiced revenue (net of credit notes) less goods at cost (avg / purchase / cost price). */
+export async function productProfitability(ctx: RecordCtx, q: { from: string; to: string; limit?: number }) {
+  assertMargins(ctx);
+  const rows = await ctx.tx.query<{ product_id: string; name: string; sku: string | null; units: string; revenue: string; cost: string }>(
+    `select l.product_id, pr.name, pr.sku,
+            sum(case when i.doc_type = 'credit_note' then -1 else 1 end * l.quantity) as units,
+            sum(case when i.doc_type = 'credit_note' then -1 else 1 end * l.line_subtotal * coalesce(i.exchange_rate, 1)) as revenue,
+            sum(case when i.doc_type = 'credit_note' then -1 else 1 end * l.quantity * coalesce(nullif(pr.avg_cost, 0), nullif(pr.purchase_price, 0), pr.cost_price, 0)) as cost
+       from invoice_lines l
+       join invoices i on i.tenant_id = l.tenant_id and i.id = l.order_id
+       join products pr on pr.tenant_id = l.tenant_id and pr.id = l.product_id
+      where l.tenant_id = $1 and i.deleted_at is null and i.doc_type <> 'proforma' and i.status not in ('draft', 'cancelled') and i.invoice_date between $2::date and $3::date and l.product_id is not null
+      group by l.product_id, pr.name, pr.sku`,
+    [ctx.tenantId, q.from, q.to],
+  );
+  const list: ProductProfitRow[] = rows
+    .map((r) => {
+      const revenue = num(r.revenue);
+      const cost = num(r.cost);
+      const margin = revenue - cost;
+      return { productId: r.product_id, name: r.name, sku: r.sku, units: r2(num(r.units)), revenue: r2(revenue), cost: r2(cost), margin: r2(margin), marginPct: revenue > 0 ? Math.round((margin / revenue) * 1000) / 10 : null };
+    })
+    .sort((a, b) => b.margin - a.margin);
+  const t = list.reduce((s, r) => ({ revenue: s.revenue + r.revenue, cost: s.cost + r.cost, margin: s.margin + r.margin }), { revenue: 0, cost: 0, margin: 0 });
+  return {
+    from: q.from,
+    to: q.to,
+    rows: list.slice(0, q.limit ?? 500),
+    totals: { revenue: r2(t.revenue), cost: r2(t.cost), margin: r2(t.margin), marginPct: t.revenue > 0 ? Math.round((t.margin / t.revenue) * 1000) / 10 : null, products: list.length, lossMaking: list.filter((r) => r.margin < 0).length },
+  };
+}
+
 /* ───────────── win / loss ───────────── */
 
 export async function lossReasons(ctx: RecordCtx) {

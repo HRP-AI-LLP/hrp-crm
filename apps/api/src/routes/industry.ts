@@ -149,6 +149,7 @@ export const industryRoutes = new Hono<AppEnv>()
     return c.json(await c.var.db.tx(scope(c, true), (tx) => core.profitability(rctx(c, tx), { ...p, accountId: id(c), includeChildren: c.req.query('children') !== '0' })));
   })
   .get('/insights/profitability', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.profitability(rctx(c, tx), period(c)))))
+  .get('/insights/product-profitability', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.productProfitability(rctx(c, tx), period(c)))))
   .get('/insights/win-loss', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.winLoss(rctx(c, tx), { ...period(c), ownerId: qUuid(c, 'owner'), pipelineId: qUuid(c, 'pipeline') }))))
   .get('/deals-loss-reasons', async (c) => c.json({ items: await c.var.db.tx(scope(c, true), (tx) => core.lossReasons(rctx(c, tx))) }))
   .post('/deals/:id/lost', async (c) => {

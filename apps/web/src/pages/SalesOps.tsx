@@ -14,7 +14,7 @@ import { SideTabs } from '../components/SideTabs';
 import { Modal, Spinner } from '../components/ui';
 import { del, get, post, put } from '../lib/api';
 
-type Sec = 'rfqs' | 'prices' | 'credit' | 'atp' | 'dealers' | 'schemes' | 'rebates' | 'products' | 'regions' | 'fulfilment' | 'repeat' | 'seasonal' | 'forecast' | 'profit' | 'winloss' | 'sequences' | 'help';
+type Sec = 'rfqs' | 'prices' | 'credit' | 'atp' | 'dealers' | 'schemes' | 'rebates' | 'products' | 'regions' | 'fulfilment' | 'repeat' | 'seasonal' | 'forecast' | 'profit' | 'product-profit' | 'winloss' | 'sequences' | 'help';
 
 const ITEMS: { key: Sec; label: string; icon: string; group: string }[] = [
   { key: 'rfqs', label: 'RFQs', icon: 'inbox', group: 'Quote to order' },
@@ -31,6 +31,7 @@ const ITEMS: { key: Sec; label: string; icon: string; group: string }[] = [
   { key: 'seasonal', label: 'Seasonality', icon: 'calendar', group: 'Analytics' },
   { key: 'forecast', label: 'Forecast vs actual', icon: 'trend', group: 'Analytics' },
   { key: 'profit', label: 'Customer profitability', icon: 'gauge', group: 'Analytics' },
+  { key: 'product-profit', label: 'Product profitability', icon: 'box', group: 'Analytics' },
   { key: 'winloss', label: 'Win / loss', icon: 'target', group: 'Analytics' },
   { key: 'sequences', label: 'Email sequences', icon: 'mail', group: 'Engagement' },
   { key: 'help', label: 'Help centre', icon: 'book', group: 'Engagement' },
@@ -63,6 +64,7 @@ export function SalesOpsPage() {
         {sec === 'seasonal' && <Seasonal />}
         {sec === 'forecast' && <Forecast />}
         {sec === 'profit' && <Profitability />}
+        {sec === 'product-profit' && <ProductProfitability />}
         {sec === 'winloss' && <WinLoss />}
         {sec === 'sequences' && <Sequences />}
         {sec === 'help' && <HelpCentre />}
@@ -1301,6 +1303,69 @@ function Profitability() {
             </div>
           )}
           {data.rows.length ? <ProfitTable rows={data.rows} /> : <NoRows>No billing in this period.</NoRows>}
+        </>
+      )}
+    </>
+  );
+}
+
+function ProductProfitability() {
+  const p = usePeriod();
+  const { data, error } = useQuery({ queryKey: ['an-product-profit', p.qs], queryFn: () => get<Json>(`/api/v1/insights/product-profitability?${p.qs}`), retry: false });
+  return (
+    <>
+      <Head title="Product profitability" sub="Invoiced revenue per product (net of credit notes) less the goods sold at cost (average / purchase / cost price). Service lines without a product are excluded.">
+        {p.picker}
+      </Head>
+      {error ? (
+        <NoRows>{(error as Error).message}</NoRows>
+      ) : !data ? (
+        <Spinner />
+      ) : (
+        <>
+          <Kpis
+            items={[
+              { l: 'Revenue', v: inrShort(data.totals.revenue) },
+              { l: 'Cost of goods', v: inrShort(data.totals.cost) },
+              { l: 'Margin', v: inrShort(data.totals.margin), sub: pct(data.totals.marginPct), tone: data.totals.margin < 0 ? 'bad' : 'good' },
+              { l: 'Loss-making products', v: data.totals.lossMaking, tone: data.totals.lossMaking ? 'bad' : undefined },
+            ]}
+          />
+          {data.rows.length > 1 && (
+            <div className="panel" style={{ padding: 12, marginBottom: 14 }}>
+              <Chart id="an-product-profit" initial="hbar" fmt={inrShort} data={{ categories: data.rows.slice(0, 12).map((r: Json) => r.name), series: [{ label: 'Margin', values: data.rows.slice(0, 12).map((r: Json) => r.margin) }] }} />
+            </div>
+          )}
+          {data.rows.length ? (
+            <div className="table-wrap">
+              <table className="data">
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th className="num">Units</th>
+                    <th className="num">Revenue</th>
+                    <th className="num">Cost of goods</th>
+                    <th className="num">Margin</th>
+                    <th className="num">Margin %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data.rows as Json[]).map((r) => (
+                    <tr key={r.productId}>
+                      <td>{r.name}{r.sku && <span className="muted small"> · {r.sku}</span>}</td>
+                      <td className="num">{r.units}</td>
+                      <td className="num">{inr(r.revenue)}</td>
+                      <td className="num">{inr(r.cost)}</td>
+                      <td className={`num ${r.margin < 0 ? 'bad-text' : 'good-text'}`}>{inr(r.margin)}</td>
+                      <td className="num">{pct(r.marginPct)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <NoRows>No product sales in this period.</NoRows>
+          )}
         </>
       )}
     </>
