@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 /** Shared test harness: real app + real Postgres per test file. */
 import { expect } from 'vitest';
 import { createApp } from '../src/app';
@@ -27,7 +28,7 @@ export async function makeHarness(dbName: string) {
     if (opts.tenant) headers['x-tenant'] = opts.tenant;
     if (opts.token) headers.authorization = `Bearer ${opts.token}`;
     if (opts.cookie) headers.cookie = opts.cookie;
-    const res = await app.request(`http://synapse.test${path}`, { method, headers, body: opts.bin ?? (opts.body === undefined ? undefined : JSON.stringify(opts.body)) }, env);
+    const res = await app.request(`http://synapse.test${path}`, { method, headers, body: opts.bin !== undefined ? abuf(opts.bin) : opts.body === undefined ? undefined : JSON.stringify(opts.body) }, env);
     const text = await res.text();
     let json: Json = {};
     if (!opts.raw) {
@@ -73,7 +74,7 @@ export function fakeR2() {
       const v = store.get(key);
       if (!v) return null;
       return {
-        body: new Blob([v]).stream(),
+        body: new Blob([abuf(v)]).stream(),
         arrayBuffer: async () => v.slice().buffer,
         text: async () => new TextDecoder().decode(v),
         json: async () => JSON.parse(new TextDecoder().decode(v)),

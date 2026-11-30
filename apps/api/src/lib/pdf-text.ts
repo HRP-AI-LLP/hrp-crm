@@ -1,4 +1,5 @@
 import { cleanText } from './json-safe';
+import { abuf } from './bytes';
 /**
  * Rough text of a PDF, good enough to look for a GSTIN or a name in it: content streams are inflated
  * (FlateDecode) and the strings shown on the page (Tj / TJ, literal and hex) are collected. Fonts with
@@ -9,7 +10,7 @@ async function inflate(bytes: Uint8Array): Promise<Uint8Array | null> {
   for (const fmt of ['deflate', 'deflate-raw'] as const) {
     try {
       const ds = new DecompressionStream(fmt);
-      const out = new Response(new Blob([bytes]).stream().pipeThrough(ds)).arrayBuffer();
+      const out = new Response(new Blob([abuf(bytes)]).stream().pipeThrough(ds)).arrayBuffer();
       return new Uint8Array(await out);
     } catch {
       /* try the other framing */

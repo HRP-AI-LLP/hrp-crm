@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { fakeR2, makeHarness, PW } from './harness';
 
@@ -12,7 +13,7 @@ const PDF = new TextEncoder().encode('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n
 async function uploadTo(id: string, bytes: Uint8Array, name = 'copy.pdf') {
   const res = await h.app.request(
     `http://synapse.test/api/v1/organisation/documents/${id}/file?name=${encodeURIComponent(name)}`,
-    { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${ownerToken}`, 'content-type': 'application/octet-stream' }, body: bytes },
+    { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${ownerToken}`, 'content-type': 'application/octet-stream' }, body: abuf(bytes) },
     h.env,
   );
   return { status: res.status, json: (await res.json()) as Record<string, any> };

@@ -1,3 +1,4 @@
+import { abuf } from '../../lib/bytes';
 /**
  * Reading a signed contract (NDA, MSA, SoW, AMC, service agreement, PO): its text from PDF, Word
  * (.docx) or text, then what it says — the kind of document, the parties (which one is the client),
@@ -15,7 +16,7 @@ import { extractJson } from '../ai/router';
 
 async function inflateRaw(b: Uint8Array): Promise<Uint8Array> {
   const ds = new DecompressionStream('deflate-raw');
-  return new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(ds)).arrayBuffer());
+  return new Uint8Array(await new Response(new Blob([abuf(b)]).stream().pipeThrough(ds)).arrayBuffer());
 }
 
 /** One file out of a zip (a .docx is one): found through the central directory. */

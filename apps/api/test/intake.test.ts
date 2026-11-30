@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 /**
  * Mail intake: reading a mailbox over IMAP (a local test server), GeM alerts and corrigenda into GeM
  * bids, mailed invoices into draft bills, and a GeM bid checked against the organisation with its
@@ -113,7 +114,7 @@ async function pdfWith(lines: string[]) {
 
 async function upload(path: string, bytes: Uint8Array, name: string) {
   const res = await h.app.request(`http://synapse.test${path}?name=${encodeURIComponent(name)}`, {
-    method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' }, body: bytes,
+    method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${token}`, 'content-type': 'application/octet-stream' }, body: abuf(bytes),
   }, h.env);
   expect(res.status, await res.clone().text()).toBe(200);
 }
@@ -381,8 +382,8 @@ describe('a followed bid read from GeM', () => {
           : [];
         return Response.json({ status: 1, code: 200, response: { response: { numFound: docs.length, start: 0, docs } } });
       }
-      if (url.endsWith('/showbidDocument/10118747')) return new Response(doc, { headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="GeM-Bidding-10118747.pdf"' } });
-      if (url === SCOPE) return new Response(scope, { headers: { 'content-type': 'application/pdf' } });
+      if (url.endsWith('/showbidDocument/10118747')) return new Response(abuf(doc), { headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="GeM-Bidding-10118747.pdf"' } });
+      if (url === SCOPE) return new Response(abuf(scope), { headers: { 'content-type': 'application/pdf' } });
       if (url === ATC) return new Response(new Uint8Array([0x50, 0x4b, 3, 4, ...new TextEncoder().encode('word/document.xml fake docx body')]), { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="ATC_abc_GEM905445.docx"' } });
       return new Response('nope', { status: 404 });
     });

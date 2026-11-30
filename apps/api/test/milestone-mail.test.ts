@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 /** Milestone approval threads: search every mailbox, keep the whole thread (emails + attachments), pick the approval. */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Db } from '../src/lib/db';
@@ -53,7 +54,7 @@ beforeAll(async () => {
   });
   h.env.FILES = {
     put: async (k: string, v: ArrayBuffer | Uint8Array) => void files.set(k, v instanceof Uint8Array ? v : new Uint8Array(v)),
-    get: async (k: string) => (files.has(k) ? { body: new Response(files.get(k)).body, arrayBuffer: async () => files.get(k)!.buffer, httpMetadata: {} } : null),
+    get: async (k: string) => (files.has(k) ? { body: new Response(abuf(files.get(k)!)).body, arrayBuffer: async () => files.get(k)!.buffer, httpMetadata: {} } : null),
     delete: async (k: string) => void files.delete(k),
     head: async (k: string) => (files.has(k) ? { size: files.get(k)!.length } : null),
   } as never;

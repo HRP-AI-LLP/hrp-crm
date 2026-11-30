@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 /** Project calls: scheduling (pasted link or a Zoom meeting from my own account), transcripts, AI / rule-based minutes, person-wise actions → tasks, auto-fetch. */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Db } from '../src/lib/db';
@@ -288,7 +289,7 @@ describe('project calls', () => {
     const at = new Date(Date.now() - 30 * 3_600_000);
     const call = await api('POST', `/api/v1/projects/${ids.project}/calls`, { title: 'Design review (recorded)', startsAt: at.toISOString(), endsAt: new Date(at.getTime() + 3_600_000).toISOString() });
     const token = (await h.login('acme', 'owner@acme.test')).token;
-    const post = (path: string, body: Uint8Array) => h.app.request(`http://synapse.test/api/v1/calls/${call.json.id}${path}`, { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${token}` }, body }, h.env);
+    const post = (path: string, body: Uint8Array) => h.app.request(`http://synapse.test/api/v1/calls/${call.json.id}${path}`, { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${token}` }, body: abuf(body) }, h.env);
     // speakers: Nova-3 diarises
     novaDown = false;
     const m4a = new Uint8Array(4096);

@@ -1,3 +1,4 @@
+import { abuf } from '../lib/bytes';
 /**
  * Speech-to-text for call recordings, on Workers AI.
  *
@@ -83,7 +84,7 @@ function toBase64(bytes: Uint8Array) {
 async function runNova(env: Env, audio: Uint8Array | ReadableStream, contentType: string, offset: number, prefix: string): Promise<Segment[]> {
   const run = async (language?: string) => {
     // a stream can be read only once: a retry without the language needs the bytes
-    const body = audio instanceof Uint8Array ? new Response(audio).body! : audio;
+    const body = audio instanceof Uint8Array ? new Response(abuf(audio)).body! : audio;
     return env.AI!.run(NOVA as never, { audio: { body, contentType }, diarize: true, punctuate: true, smart_format: true, utterances: true, ...(language ? { language } : {}) } as never);
   };
   // Indian calls switch between Hindi and English: Nova-3's multilingual mode follows both

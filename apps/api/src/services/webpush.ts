@@ -1,3 +1,4 @@
+import { abuf } from '../lib/bytes';
 /**
  * Web Push from Workers with WebCrypto only:
  *   - VAPID (RFC 8292): ES256 JWT signed with the platform key pair
@@ -56,8 +57,8 @@ export function pushEnabled(env: Env) {
 const ecdh = (peer: CryptoKey) => ({ name: 'ECDH', public: peer, $public: peer }) as unknown as SubtleCryptoDeriveKeyAlgorithm;
 
 async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, length * 8));
+  const key = await crypto.subtle.importKey('raw', abuf(ikm), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: abuf(salt), info: abuf(info) }, key, length * 8));
 }
 
 /** aes128gcm-encrypts `payload` for one subscription (RFC 8291). */
@@ -66,14 +67,14 @@ export async function encryptPayload(payload: Uint8Array, p256dh: string, authSe
   const auth = b64uDecode(authSecret);
   const local = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
   const asPublic = new Uint8Array((await crypto.subtle.exportKey('raw', local.publicKey)) as ArrayBuffer);
-  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const uaKey = await crypto.subtle.importKey('raw', abuf(uaPublic), { name: 'ECDH', namedCurve: 'P-256' }, false, []);
   const shared = new Uint8Array(await crypto.subtle.deriveBits(ecdh(uaKey), local.privateKey, 256));
   const ikm = await hkdf(auth, shared, concat(enc.encode('WebPush: info\0'), uaPublic, asPublic), 32);
   const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
   const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
-  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const key = await crypto.subtle.importKey('raw', abuf(cek), 'AES-GCM', false, ['encrypt']);
   // single record: payload followed by the 0x02 "last record" delimiter
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, concat(payload, new Uint8Array([2]))));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: abuf(nonce) }, key, concat(payload, new Uint8Array([2]))));
   const rs = new Uint8Array([0, 0, 0x10, 0]); // record size 4096
   return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, ct);
 }

@@ -1,3 +1,4 @@
+import { abuf } from '../lib/bytes';
 /**
  * App-store publishing and tracking.
  *
@@ -403,7 +404,7 @@ async function unzipFirst(bytes: Uint8Array): Promise<Uint8Array | null> {
     const comp = bytes.subarray(start, start + compSize);
     if (method === 0) return comp; // stored
     if (method !== 8) return null; // only deflate
-    const stream = new Blob([comp]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    const stream = new Blob([abuf(comp)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
   } catch {
     return null;

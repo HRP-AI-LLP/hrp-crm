@@ -1,3 +1,4 @@
+import { abuf } from './bytes';
 /**
  * RFC 6238 TOTP (HMAC-SHA1, 30 s steps, 6 digits) — compatible with Google Authenticator,
  * Microsoft Authenticator, Authy, 1Password, etc. Pure WebCrypto, no dependencies.
@@ -45,7 +46,7 @@ async function hotp(secret: Uint8Array, counter: number): Promise<string> {
   const view = new DataView(msg);
   view.setUint32(0, Math.floor(counter / 2 ** 32));
   view.setUint32(4, counter >>> 0);
-  const key = await crypto.subtle.importKey('raw', secret, { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  const key = await crypto.subtle.importKey('raw', abuf(secret), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
   const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg));
   const off = mac[mac.length - 1]! & 0x0f;
   const bin = ((mac[off]! & 0x7f) << 24) | (mac[off + 1]! << 16) | (mac[off + 2]! << 8) | mac[off + 3]!;

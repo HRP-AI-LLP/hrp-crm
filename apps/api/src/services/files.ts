@@ -1,3 +1,4 @@
+import { abuf } from '../lib/bytes';
 /**
  * Record attachments in Cloudflare R2 (binding FILES). Metadata lives in `files` (RLS), bytes at
  * <tenant>/<object>/<record>/<file id>. Access follows the parent record: reading a file needs
@@ -201,7 +202,7 @@ export async function saveFile(
   const usage = await storageUsage(ctx);
   if (usage.bytes + input.bytes.length > usage.quotaBytes) throw new ApiError(413, 'quota_exceeded', 'The workspace has used its file storage. Remove old files or ask HRP AI to raise the limit.');
 
-  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', input.bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', abuf(input.bytes))), (b) => b.toString(16).padStart(2, '0')).join('');
   const row = await ctx.tx.one<FileRow>(
     `insert into files (tenant_id, object_key, record_id, name, content_type, size_bytes, storage_key, kind, description, sha256, uploaded_by)
      values ($1, $2, $3, $4, $5, $6, '', $7, $8, $9, $10)

@@ -1,3 +1,4 @@
+import { abuf } from '../lib/bytes';
 /**
  * Publishing a release channel: take the build attached to the channel, upload it to a chosen
  * connected Google Drive account, set who may open it, and send the link to a linked person on
@@ -41,7 +42,7 @@ async function driveFetch<T = any>(token: string, url: string, init: { method?: 
   const res = await fetch(url, {
     method: init.method ?? 'GET',
     headers: { authorization: `Bearer ${token}`, ...(init.body && !init.headers?.['content-type'] ? { 'content-type': 'application/json' } : {}), ...(init.headers ?? {}) },
-    body: init.body === undefined ? undefined : init.body instanceof Uint8Array ? init.body : JSON.stringify(init.body),
+    body: init.body === undefined ? undefined : init.body instanceof Uint8Array ? abuf(init.body) : JSON.stringify(init.body),
     signal: AbortSignal.timeout(120_000),
   });
   const text = await res.text();

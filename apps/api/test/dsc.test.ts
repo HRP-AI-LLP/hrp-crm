@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,7 +90,7 @@ describe('a DSC kept as a .pfx', () => {
     expect(sigs[0]).toMatchObject({ method: 'dsc_pfx', signerName: 'HARSHA RANI', valid: true, fileId: s.json.fileId });
     // anyone can check the PDF they received
     const tenant = (await api('GET', '/api/auth/me')).json.tenant.id;
-    const res = await h.app.request(`http://synapse.test/api/public/verify-pdf/${tenant}`, { method: 'POST', body: signed }, h.env);
+    const res = await h.app.request(`http://synapse.test/api/public/verify-pdf/${tenant}`, { method: 'POST', body: abuf(signed) }, h.env);
     expect(await res.json()).toMatchObject({ signatureValid: true, issuedHere: { verifyCode: s.json.verifyCode, signer: 'HARSHA RANI' } });
     expect((await h.call('GET', `/api/public/verify/${tenant}/${s.json.verifyCode}`)).json).toMatchObject({ valid: true, method: 'dsc_pfx' });
   });

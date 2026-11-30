@@ -1,3 +1,4 @@
+import { abuf } from '../../lib/bytes';
 /**
  * A followed bid read from GeM itself: the public bid search (bidplus.gem.gov.in/all-bids) gives the
  * bid's id, item, quantity, ministry, department and dates; the bid document (showbidDocument/<id>) is
@@ -203,7 +204,7 @@ async function download(f: Fetcher, url: string, cookie?: string): Promise<{ byt
   return { bytes, name: fileNameOf(res, url) };
 }
 
-const sha = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
+const sha = async (b: Uint8Array) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', abuf(b))), (x) => x.toString(16).padStart(2, '0')).join('');
 
 export interface BidFile {
   label: string;

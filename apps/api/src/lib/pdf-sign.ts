@@ -12,6 +12,7 @@
  *                  certificate's key, and returns the certificate
  */
 import forge from 'node-forge';
+import { abuf } from './bytes';
 import { PDFDocument, PDFHexString, PDFName, PDFNumber, PDFString, rgb, StandardFonts } from 'pdf-lib';
 
 const SIG_LEN = 16384; // bytes reserved for the CMS (hex-encoded twice as long)
@@ -172,7 +173,7 @@ export function embedCms(prepared: { pdf: Uint8Array; contentsAt: number; conten
 }
 
 export async function sha256Bytes(b: Uint8Array) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), (x) => x.toString(16).padStart(2, '0')).join('');
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', abuf(b))), (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
 /** Bytes as a binary string, in chunks (forge's own encoder overflows the stack on a multi-MB PDF). */

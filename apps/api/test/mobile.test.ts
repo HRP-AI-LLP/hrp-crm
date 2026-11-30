@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Db } from '../src/lib/db';
 import { b64uDecode, b64uEncode, encryptPayload } from '../src/services/webpush';
@@ -18,8 +19,8 @@ async function keyPair(alg: 'ECDH' | 'ECDSA') {
 }
 
 async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, len: number) {
-  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
-  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+  const k = await crypto.subtle.importKey('raw', abuf(ikm), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: abuf(salt), info: abuf(info) }, k, len * 8));
 }
 const cat = (...a: Uint8Array[]) => {
   const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0));
@@ -132,7 +133,7 @@ describe('push subscriptions', () => {
     const [hd, bd, sg] = m[1]!.split('.');
     const claims = JSON.parse(new TextDecoder().decode(b64uDecode(bd!)));
     expect(claims).toMatchObject({ aud: 'https://push.example.test', sub: 'mailto:ops@acme.test' });
-    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, vapid.kp.publicKey, b64uDecode(sg!), new TextEncoder().encode(`${hd}.${bd}`));
+    const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, vapid.kp.publicKey, abuf(b64uDecode(sg!)), abuf(new TextEncoder().encode(`${hd}.${bd}`)));
     expect(ok).toBe(true);
     // already pushed → the next write sends nothing
     await api('POST', '/api/v1/tasks', { title: 'again' });

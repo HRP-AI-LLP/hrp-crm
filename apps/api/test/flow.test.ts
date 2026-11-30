@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { Db } from '../src/lib/db';
 import { sweepTenant } from '../src/services/reminders';
@@ -17,7 +18,7 @@ let r2: ReturnType<typeof fakeR2>;
 async function upload(caller: ReturnType<typeof h.as>, object: string, id: string, name: string, bytes: Uint8Array, kind?: string) {
   const res = await h.app.request(
     `http://synapse.test/api/v1/files?object=${object}&id=${id}&name=${encodeURIComponent(name)}${kind ? `&kind=${kind}` : ''}`,
-    { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${(caller as unknown as { token: string }).token}`, 'content-type': 'application/octet-stream' }, body: bytes },
+    { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${(caller as unknown as { token: string }).token}`, 'content-type': 'application/octet-stream' }, body: abuf(bytes) },
     h.env,
   );
   return { status: res.status, json: (await res.json()) as Json };

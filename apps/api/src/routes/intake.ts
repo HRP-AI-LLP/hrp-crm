@@ -1,3 +1,4 @@
+import { abuf } from '../lib/bytes';
 /**
  * Mail intake API (mounted at /api/v1): the mailboxes read for business mail, what was taken in
  * (GeM alerts, bills, invoices), bills made from mailed invoices, and GeM bids.
@@ -142,7 +143,7 @@ export const intakeRoutes = new Hono<AppEnv>()
   })
   .get('/intake/gem/:id/pack', async (c) => {
     const r = await c.var.db.tx(scope(c, true), (tx) => gem.bidPack(rctx(c, tx), c.env, id(c)));
-    return new Response(r.bytes, { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${r.name}"`, 'cache-control': 'no-store' } });
+    return new Response(abuf(r.bytes), { headers: { 'content-type': 'application/pdf', 'content-disposition': `attachment; filename="${r.name}"`, 'cache-control': 'no-store' } });
   })
   .post('/intake/gem/:id/deal', async (c) => {
     const r = await c.var.db.tx(scope(c), (tx) => gem.bidToDeal(rctx(c, tx), id(c)));

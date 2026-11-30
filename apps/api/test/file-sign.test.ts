@@ -1,3 +1,4 @@
+import { abuf } from '../src/lib/bytes';
 /** Signing any attached file: preview info, a saved signature stamped on the pages, a DSC (.pfx), withdrawal, public check. */
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -16,7 +17,7 @@ const b64 = (u: Uint8Array) => Buffer.from(u).toString('base64');
 async function upload(object: string, id: string, name: string, bytes: Uint8Array, tok = token) {
   const res = await h.app.request(
     `http://synapse.test/api/v1/files?object=${object}&id=${id}&name=${encodeURIComponent(name)}`,
-    { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${tok}`, 'content-type': 'application/octet-stream' }, body: bytes },
+    { method: 'POST', headers: { 'x-tenant': 'acme', authorization: `Bearer ${tok}`, 'content-type': 'application/octet-stream' }, body: abuf(bytes) },
     h.env,
   );
   return { status: res.status, json: (await res.json()) as Json };

@@ -1,3 +1,4 @@
+import { abuf } from '../../lib/bytes';
 /**
  * GSTN's API encryption, for providers that pass requests through without doing it for us
  * (India Compliance's "standard" API):
@@ -164,8 +165,8 @@ export function aesEcbDecrypt(b64: string, key: Uint8Array): Uint8Array {
 /* ───────────────────────── HMAC ───────────────────────── */
 
 export async function hmacSha256B64(data: Uint8Array, key: Uint8Array): Promise<string> {
-  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  return toB64(new Uint8Array(await crypto.subtle.sign('HMAC', k, data)));
+  const k = await crypto.subtle.importKey('raw', abuf(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return toB64(new Uint8Array(await crypto.subtle.sign('HMAC', k, abuf(data))));
 }
 
 /* ───────────────────────── RSA PKCS#1 v1.5 ───────────────────────── */
