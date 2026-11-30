@@ -14,7 +14,7 @@ import { SideTabs } from '../components/SideTabs';
 import { Modal, Spinner } from '../components/ui';
 import { del, get, post, put } from '../lib/api';
 
-type Sec = 'rfqs' | 'prices' | 'credit' | 'atp' | 'dealers' | 'schemes' | 'rebates' | 'products' | 'regions' | 'fulfilment' | 'repeat' | 'seasonal' | 'forecast' | 'profit' | 'product-profit' | 'winloss' | 'sequences' | 'help';
+type Sec = 'rfqs' | 'prices' | 'credit' | 'atp' | 'dealers' | 'schemes' | 'rebates' | 'products' | 'regions' | 'fulfilment' | 'repeat' | 'seasonal' | 'forecast' | 'profit' | 'product-profit' | 'anomalies' | 'winloss' | 'sequences' | 'help';
 
 const ITEMS: { key: Sec; label: string; icon: string; group: string }[] = [
   { key: 'rfqs', label: 'RFQs', icon: 'inbox', group: 'Quote to order' },
@@ -32,6 +32,7 @@ const ITEMS: { key: Sec; label: string; icon: string; group: string }[] = [
   { key: 'forecast', label: 'Forecast vs actual', icon: 'trend', group: 'Analytics' },
   { key: 'profit', label: 'Customer profitability', icon: 'gauge', group: 'Analytics' },
   { key: 'product-profit', label: 'Product profitability', icon: 'box', group: 'Analytics' },
+  { key: 'anomalies', label: 'Risks & anomalies', icon: 'spark', group: 'Analytics' },
   { key: 'winloss', label: 'Win / loss', icon: 'target', group: 'Analytics' },
   { key: 'sequences', label: 'Email sequences', icon: 'mail', group: 'Engagement' },
   { key: 'help', label: 'Help centre', icon: 'book', group: 'Engagement' },
@@ -65,6 +66,7 @@ export function SalesOpsPage() {
         {sec === 'forecast' && <Forecast />}
         {sec === 'profit' && <Profitability />}
         {sec === 'product-profit' && <ProductProfitability />}
+        {sec === 'anomalies' && <Anomalies />}
         {sec === 'winloss' && <WinLoss />}
         {sec === 'sequences' && <Sequences />}
         {sec === 'help' && <HelpCentre />}
@@ -1365,6 +1367,49 @@ function ProductProfitability() {
             </div>
           ) : (
             <NoRows>No product sales in this period.</NoRows>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
+function Anomalies() {
+  const p = usePeriod();
+  const { data, error } = useQuery({ queryKey: ['an-anomalies', p.qs], queryFn: () => get<Json>(`/api/v1/insights/anomalies?${p.qs}`), retry: false });
+  const sevClass: Record<string, string> = { high: 'bad', medium: 'warn', low: '' };
+  return (
+    <>
+      <Head title="Risks & anomalies" sub="Things worth a second look across sales, delivery and cash — overdue customers (worse if a project is still running), loss-making customers and products, and unusual spend.">
+        {p.picker}
+      </Head>
+      {error ? (
+        <NoRows>{(error as Error).message}</NoRows>
+      ) : !data ? (
+        <Spinner />
+      ) : (
+        <>
+          <Kpis
+            items={[
+              { l: 'High', v: data.counts.high, tone: data.counts.high ? 'bad' : undefined },
+              { l: 'Medium', v: data.counts.medium },
+              { l: 'Total flagged', v: data.counts.total },
+            ]}
+          />
+          {data.items.length ? (
+            <div className="stack">
+              {(data.items as Json[]).map((x, i) => (
+                <div key={i} className="panel row" style={{ padding: 12, gap: 12, alignItems: 'flex-start' }}>
+                  <span className={`chip ${sevClass[x.severity] ?? ''}`} style={{ textTransform: 'capitalize', flex: 'none' }}>{x.severity}</span>
+                  <div className="grow">
+                    <div style={{ fontWeight: 600 }}>{x.link ? <Link to={x.link}>{x.title}</Link> : x.title}</div>
+                    <div className="muted small">{x.detail}</div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <NoRows>Nothing flagged in this period — no overdue, loss-making or unusual activity.</NoRows>
           )}
         </>
       )}

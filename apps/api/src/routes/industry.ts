@@ -15,6 +15,7 @@ import * as an from '../services/industry/analytics';
 import * as ch from '../services/industry/channel';
 import * as cn from '../services/industry/connectors';
 import * as core from '../services/industry/core';
+import { anomalies } from '../services/anomalies';
 import * as dc from '../services/industry/deal-contract';
 import * as it from '../services/industry/itops';
 import * as kb from '../services/industry/kb';
@@ -150,6 +151,7 @@ export const industryRoutes = new Hono<AppEnv>()
   })
   .get('/insights/profitability', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.profitability(rctx(c, tx), period(c)))))
   .get('/insights/product-profitability', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.productProfitability(rctx(c, tx), period(c)))))
+  .get('/insights/anomalies', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => anomalies(rctx(c, tx), period(c)))))
   .get('/insights/win-loss', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.winLoss(rctx(c, tx), { ...period(c), ownerId: qUuid(c, 'owner'), pipelineId: qUuid(c, 'pipeline') }))))
   .get('/deals-loss-reasons', async (c) => c.json({ items: await c.var.db.tx(scope(c, true), (tx) => core.lossReasons(rctx(c, tx))) }))
   .post('/deals/:id/lost', async (c) => {
