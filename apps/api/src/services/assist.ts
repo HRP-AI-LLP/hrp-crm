@@ -93,7 +93,7 @@ export async function assistLearnSweep(env: Env, db: Db) {
 type AuditRow = { actor_id: string | null; action: string; object_key: string | null; changes: Record<string, unknown> | null; created_at: string };
 
 async function rollUp(tx: Tx, tenantId: string) {
-  const state = await tx.one<{ last_audit_at: string | null }>(`select last_audit_at from assist_sweep_state where tenant_id = $1`, [tenantId]);
+  const state = await tx.one<{ last_audit_at: string | null; last_event_at: string | null }>(`select last_audit_at, last_event_at from assist_sweep_state where tenant_id = $1`, [tenantId]);
   const since = state?.last_audit_at ?? '2000-01-01';
   const rows = await tx.query<AuditRow>(
     `select actor_id, action, object_key, changes, created_at from audit_logs
@@ -102,12 +102,41 @@ async function rollUp(tx: Tx, tenantId: string) {
     [tenantId, since, BATCH],
   );
   await absorb(tx, tenantId, rows);
+  const lastEventAt = await absorbEvents(tx, tenantId, state?.last_event_at ?? '2000-01-01');
   const lastAt = rows.length ? rows[rows.length - 1]!.created_at : null;
   await tx.query(
-    `insert into assist_sweep_state (tenant_id, last_audit_at, last_run_at) values ($1,$2, now())
-       on conflict (tenant_id) do update set last_audit_at = coalesce(excluded.last_audit_at, assist_sweep_state.last_audit_at), last_run_at = now()`,
-    [tenantId, lastAt],
+    `insert into assist_sweep_state (tenant_id, last_audit_at, last_event_at, last_run_at) values ($1,$2,$3, now())
+       on conflict (tenant_id) do update set last_audit_at = coalesce(excluded.last_audit_at, assist_sweep_state.last_audit_at), last_event_at = coalesce(excluded.last_event_at, assist_sweep_state.last_event_at), last_run_at = now()`,
+    [tenantId, lastAt, lastEventAt],
   );
+}
+
+/**
+ * Fold explicit signals since the cursor into the learned patterns. Chiefly: when a person took a
+ * suggested next action ("action" with action="next:<object>"), reinforce that next-step pattern — so
+ * the system learns from whether its suggestions are used. Returns the new cursor, or null for no events.
+ */
+async function absorbEvents(tx: Tx, tenantId: string, since: string): Promise<string | null> {
+  const events = await tx.query<{ user_id: string; kind: string; object_key: string | null; action: string | null; created_at: string }>(
+    `select user_id, kind, object_key, action, created_at from assist_events
+       where tenant_id = $1 and created_at > $2 and kind = 'action' and action like 'next:%' and object_key is not null
+       order by created_at asc limit $3`,
+    [tenantId, since, BATCH],
+  );
+  for (const e of events) {
+    const target = e.action!.slice(5);
+    if (!target) continue;
+    for (const uid of new Set([e.user_id, WORKSPACE])) {
+      await tx.query(
+        `insert into assist_patterns (tenant_id, user_id, kind, object_key, context, field, value, weight, hits, last_seen)
+           values ($1,$2,'next',$3,'','',$4,2,1,$5)
+         on conflict (tenant_id, user_id, kind, object_key, context, field, value)
+           do update set weight = assist_patterns.weight + 2, hits = assist_patterns.hits + 1, last_seen = greatest(assist_patterns.last_seen, excluded.last_seen), updated_at = now()`,
+        [tenantId, uid, e.object_key, target, e.created_at],
+      );
+    }
+  }
+  return events.length ? events[events.length - 1]!.created_at : null;
 }
 
 /**
@@ -124,11 +153,13 @@ export async function rebuildNow(ctx: RecordCtx) {
   );
   await ctx.tx.query(`delete from assist_patterns where tenant_id = $1`, [ctx.tenantId]);
   await absorb(ctx.tx, ctx.tenantId, rows);
+  // re-fold the recent explicit signals too, so a rebuild reflects suggestion uptake as well
+  const lastEventAt = await absorbEvents(ctx.tx, ctx.tenantId, new Date(Date.now() - 180 * 864e5).toISOString());
   const lastAt = rows.length ? rows[rows.length - 1]!.created_at : null;
   await ctx.tx.query(
-    `insert into assist_sweep_state (tenant_id, last_audit_at, last_run_at) values ($1,$2, now())
-       on conflict (tenant_id) do update set last_audit_at = greatest(assist_sweep_state.last_audit_at, excluded.last_audit_at), last_run_at = now()`,
-    [ctx.tenantId, lastAt],
+    `insert into assist_sweep_state (tenant_id, last_audit_at, last_event_at, last_run_at) values ($1,$2,$3, now())
+       on conflict (tenant_id) do update set last_audit_at = greatest(assist_sweep_state.last_audit_at, excluded.last_audit_at), last_event_at = greatest(assist_sweep_state.last_event_at, excluded.last_event_at), last_run_at = now()`,
+    [ctx.tenantId, lastAt, lastEventAt],
   );
   const total = await ctx.tx.one<{ n: string }>(`select count(*)::text n from assist_patterns where tenant_id = $1`, [ctx.tenantId]);
   return { events: rows.length, patterns: Number(total?.n ?? 0) };

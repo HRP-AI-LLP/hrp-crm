@@ -89,6 +89,92 @@ export async function saveSettings(ctx: RecordCtx, input: z.infer<typeof setting
   return s;
 }
 
+/* ───────────────────────── "make a rule?" nudges ───────────────────────── */
+
+export interface RuleNudge {
+  contains: string;
+  accountId: string;
+  accountName: string;
+  subtype: string;
+  partyType: 'customer' | 'vendor' | null;
+  partyId: string | null;
+  direction: 'in' | 'out' | 'any';
+  count: number;
+  sig: string;
+}
+
+/**
+ * Payees booked to the same account several times by hand, where no bank rule covers them yet — so the
+ * desk can offer to make the rule and book them automatically from now on. Only confident, consistent
+ * payees are offered (one account dominates), and anything already dismissed is left out.
+ */
+export async function ruleNudges(ctx: RecordCtx): Promise<RuleNudge[]> {
+  const rows = await ctx.tx.query<{ counterparty: string; account_id: string; account_name: string; subtype: string; party_type: 'customer' | 'vendor' | null; party_id: string | null; n: number; inflow_n: number }>(
+    `with hist as (
+        select t.counterparty, t.amount, l.account_id, l.party_type, l.party_id
+          from bank_transactions t
+          join bank_accounts b on b.tenant_id = t.tenant_id and b.id = t.bank_account_id
+          join journal_lines l on l.tenant_id = t.tenant_id and l.journal_id = t.journal_id and l.account_id <> b.gl_account_id
+         where t.tenant_id = $1 and t.status = 'categorized' and t.counterparty is not null
+        union all
+        select t.counterparty, t.amount, e.account_id, case when e.vendor_id is null then null else 'vendor' end, e.vendor_id
+          from bank_transactions t
+          join journal_lines bl on bl.tenant_id = t.tenant_id and bl.bank_txn_id = t.id
+          join journals j on j.tenant_id = bl.tenant_id and j.id = bl.journal_id and j.source_type = 'expense' and j.status = 'posted'
+          join expenses e on e.tenant_id = j.tenant_id and e.id = j.source_id and e.account_id is not null
+         where t.tenant_id = $1 and t.status = 'matched' and t.counterparty is not null
+      )
+      select h.counterparty, h.account_id, a.name account_name, a.subtype, h.party_type, h.party_id,
+             count(*)::int n, sum(case when h.amount > 0 then 1 else 0 end)::int inflow_n
+        from hist h join gl_accounts a on a.tenant_id = $1 and a.id = h.account_id and a.is_active
+       where length(trim(h.counterparty)) >= 3
+       group by h.counterparty, h.account_id, a.name, a.subtype, h.party_type, h.party_id`,
+    [ctx.tenantId],
+  );
+  const rules = (await ctx.tx.query<{ contains: string }>(`select contains from bank_rules where tenant_id = $1 and is_active`, [ctx.tenantId])).map((r) => r.contains.toUpperCase());
+  const dismissed = new Set((await ctx.tx.query<{ sig: string }>(`select sig from assist_events where tenant_id = $1 and kind = 'dismiss' and sig like 'rule:%'`, [ctx.tenantId])).map((r) => r.sig));
+  // group by payee; a payee is offered only when one account clearly dominates its bookings
+  const byPayee = new Map<string, typeof rows>();
+  for (const r of rows) {
+    const g = byPayee.get(r.counterparty) ?? [];
+    g.push(r);
+    byPayee.set(r.counterparty, g);
+  }
+  const out: RuleNudge[] = [];
+  for (const [payee, list] of byPayee) {
+    if (rules.some((c) => payee.toUpperCase().includes(c))) continue; // a rule already books this payee
+    const total = list.reduce((s, r) => s + r.n, 0);
+    const top = list.reduce((a, b) => (a.n >= b.n ? a : b));
+    if (top.n < 3 || top.n / total < 0.7) continue; // not frequent or not consistent enough
+    const sig = `rule:${payee}:${top.account_id}`;
+    if (dismissed.has(sig)) continue;
+    const direction: 'in' | 'out' | 'any' = top.inflow_n === top.n ? 'in' : top.inflow_n === 0 ? 'out' : 'any';
+    out.push({ contains: payee, accountId: top.account_id, accountName: top.account_name, subtype: top.subtype, partyType: top.party_type, partyId: top.party_id, direction, count: top.n, sig });
+  }
+  return out.sort((a, b) => b.count - a.count).slice(0, 6);
+}
+
+export const acceptNudgeSchema = z.object({
+  contains: z.string().trim().min(2).max(120),
+  accountId: z.string().uuid(),
+  partyType: z.enum(['customer', 'vendor']).nullish(),
+  partyId: z.string().uuid().nullish(),
+  direction: z.enum(['in', 'out', 'any']).default('any'),
+});
+
+/** Turn a nudge into a real bank rule. */
+export async function acceptRuleNudge(ctx: RecordCtx, input: z.infer<typeof acceptNudgeSchema>) {
+  await assertBooksAdmin(ctx);
+  return saveRule(ctx, null, {
+    name: input.contains.slice(0, 120),
+    direction: input.direction,
+    contains: input.contains,
+    accountId: input.accountId,
+    partyType: input.partyType ?? undefined,
+    partyId: input.partyId ?? undefined,
+  });
+}
+
 /* ───────────────────────── runs ───────────────────────── */
 
 async function startRun(ctx: RecordCtx, agent: Agent, trigger: string, period: string | null = null) {

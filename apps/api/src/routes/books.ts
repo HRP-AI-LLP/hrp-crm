@@ -855,6 +855,16 @@ export const booksRoutes = new Hono<AppEnv>()
     const b = desk.settingsSchema.parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => desk.saveSettings(rctx(c, tx), b)));
   })
+  // "make a rule?" nudges: payees booked by hand the same way, offered as automatic bank rules
+  .get('/books/desk/rule-nudges', async (c) => {
+    requireAdmin(c);
+    return c.json({ items: await c.var.db.tx(scope(c, true), (tx) => desk.ruleNudges(rctx(c, tx))) });
+  })
+  .post('/books/desk/rule-nudges', async (c) => {
+    requireAdmin(c);
+    const b = desk.acceptNudgeSchema.parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => desk.acceptRuleNudge(rctx(c, tx), b)));
+  })
   // ── own accounts: owners / partners and their personal accounts, the company's other accounts ──
   .get('/books/desk/own', async (c) => {
     requireAdmin(c);

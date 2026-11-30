@@ -8,6 +8,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { del, get, patch, post, put } from '../../lib/api';
+import { assistSignal } from '../../lib/assist';
 import { date, money2 } from '../../lib/format';
 import { combineStatements, PdfPasswordError, readStatementFile, type StatementLine } from '../../lib/statement';
 import { SelectAll } from '../SelectAll';
@@ -258,6 +259,45 @@ function SettingsModal({ current, onClose, onSaved }: { current: Json; onClose: 
 
 /* ───────────────────────── review queue ───────────────────────── */
 
+/** "Make a rule?" — payees you've booked the same way several times, offered as automatic bank rules. */
+function RuleNudges() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const { data } = useQuery({ queryKey: ['books', 'desk', 'rule-nudges'], queryFn: () => get<{ items: Json[] }>('/api/v1/books/desk/rule-nudges'), staleTime: 60_000 });
+  const items = (data?.items ?? []).filter((n) => !hidden.has(n.sig));
+  if (!items.length) return null;
+  const make = async (n: Json) => {
+    try {
+      await post('/api/v1/books/desk/rule-nudges', { contains: n.contains, accountId: n.accountId, partyType: n.partyType, partyId: n.partyId, direction: n.direction });
+      setHidden((h) => new Set(h).add(n.sig));
+      toast(`Rule added — “${n.contains}” lines will book to ${n.accountName} automatically`);
+      qc.invalidateQueries({ queryKey: ['books'] });
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const dismiss = (n: Json) => {
+    setHidden((h) => new Set(h).add(n.sig));
+    assistSignal({ kind: 'dismiss', sig: n.sig });
+  };
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      {items.map((n) => (
+        <div key={n.sig} className="notice small" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderColor: 'var(--brand-400, #6366f1)' }}>
+          <span>
+            ✨ You've booked <b>{n.count}</b> “{n.contains}” lines to <b>{n.accountName}</b>. Make it a rule so they book automatically?
+          </span>
+          <span className="row" style={{ gap: 6, marginLeft: 'auto' }}>
+            <button className="btn sm primary" onClick={() => make(n)}>Make rule</button>
+            <button className="btn sm ghost" onClick={() => dismiss(n)}>Dismiss</button>
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Queue() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -288,6 +328,7 @@ function Queue() {
   const sure = rows.filter((p) => p.confidence >= 0.9);
   return (
     <div className="stack">
+      <RuleNudges />
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <div className="seg">
           <button aria-pressed={status === 'pending'} onClick={() => setStatus('pending')}>
