@@ -18,6 +18,112 @@ import { d, fyStart, inr, inrShort, type Json, Kpis, label, NoRows, pct, today, 
 
 type AccSec = 'group' | 'credit' | 'profit' | 'assets' | 'vault' | 'docs' | 'dealer';
 
+/** Staff-side management of a customer's self-service portal logins. */
+export function PortalAccess({ id }: { id: string }) {
+  const { me } = useAuth();
+  const canManage = !!me && (hasAdmin(me.permissions, 'billing') || hasAdmin(me.permissions, 'books') || hasAdmin(me.permissions, 'crm'));
+  const { data, refetch } = useQuery({ queryKey: ['portal-users', id], queryFn: () => get<{ items: Json[] }>(`/api/v1/accounts/${id}/portal-users`), enabled: canManage });
+  const [invite, setInvite] = useState(false);
+  const [link, setLink] = useState<string | null>(null);
+  const toast = useToast();
+  if (!canManage) return null;
+  const linkFor = (token: string) => `${window.location.origin}/customer-portal?token=${token}`;
+  const reset = async (uid: string) => {
+    try {
+      const r = await post<{ resetToken: string }>(`/api/v1/portal-users/${uid}/reset`, {});
+      setLink(linkFor(r.resetToken));
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  const setStatus = async (uid: string, status: string) => {
+    try {
+      await put(`/api/v1/portal-users/${uid}/status`, { status });
+      refetch();
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  return (
+    <section className="card">
+      <div className="row between">
+        <h3>Portal access</h3>
+        <button className="btn sm" onClick={() => setInvite(true)}>Invite</button>
+      </div>
+      <p className="muted small">External logins for this customer to see their invoices at /customer-portal.</p>
+      {link && (
+        <div className="notice" style={{ margin: '8px 0' }}>
+          Send this one-time link to the customer:
+          <div className="row" style={{ gap: 8, marginTop: 6 }}>
+            <input readOnly value={link} onFocus={(e) => e.currentTarget.select()} style={{ flex: 1 }} />
+            <button className="btn sm" onClick={() => { void navigator.clipboard?.writeText(link); toast('Copied'); }}>Copy</button>
+          </div>
+        </div>
+      )}
+      {!data ? (
+        <p className="muted small">Loading…</p>
+      ) : data.items.length === 0 ? (
+        <p className="muted small">No portal users yet.</p>
+      ) : (
+        <table className="data">
+          <thead><tr><th>Email</th><th>Name</th><th>Status</th><th /></tr></thead>
+          <tbody>
+            {data.items.map((u) => (
+              <tr key={u.id}>
+                <td>{u.email}</td>
+                <td>{u.full_name ?? '—'}</td>
+                <td><span className="chip">{u.status}</span></td>
+                <td className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                  <button className="btn sm ghost" onClick={() => void reset(u.id as string)}>Reset link</button>
+                  {u.status !== 'invited' && (
+                    <button className="btn sm ghost" onClick={() => void setStatus(u.id as string, u.status === 'disabled' ? 'active' : 'disabled')}>{u.status === 'disabled' ? 'Enable' : 'Disable'}</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {invite && <InvitePortalUser id={id} onClose={(token) => { setInvite(false); if (token) setLink(linkFor(token)); refetch(); }} />}
+    </section>
+  );
+}
+
+function InvitePortalUser({ id, onClose }: { id: string; onClose: (token?: string) => void }) {
+  const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const toast = useToast();
+  return (
+    <Modal
+      title="Invite portal user"
+      onClose={() => onClose()}
+      footer={
+        <button
+          className="btn primary"
+          disabled={!email.trim()}
+          onClick={async () => {
+            try {
+              const r = await post<{ inviteToken: string }>(`/api/v1/accounts/${id}/portal-users`, { email: email.trim(), fullName: name.trim() || null });
+              toast('Portal user invited');
+              onClose(r.inviteToken);
+            } catch (e) {
+              toast((e as Error).message, true);
+            }
+          }}
+        >
+          Invite
+        </button>
+      }
+    >
+      <div className="modal-body stack">
+        <label className="field">Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+        <label className="field">Name (optional)<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+        <p className="muted small">They’ll get a one-time link to set a password. (Email delivery is coming soon — for now copy the link shown after inviting and send it yourself.)</p>
+      </div>
+    </Modal>
+  );
+}
+
 export function AccountPanels({ id, rec, apps }: { id: string; rec: RecordDto; apps: Set<string> }) {
   const { me } = useAuth();
   const dealer = ['dealer', 'distributor', 'partner'].includes(String(rec.account_type ?? ''));

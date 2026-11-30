@@ -110,7 +110,7 @@ export async function portalSetPassword(db: Db, tenantId: string, tokenPlain: st
 
 export async function portalLogin(env: Env, db: Db, tenantId: string, email: string, password: string, meta: { ua?: string | null; ip?: string | null }) {
   const fail = unauthorized(`Invalid email or password. After ${MAX_FAILED} failed attempts sign-in is paused for ${LOCK_MINUTES} minutes.`);
-  const { token, accountId, userId, name } = await db.tx({ tenantId }, async (tx) => {
+  const { token, refresh, accountId, userId, name } = await db.tx({ tenantId }, async (tx) => {
     const u = await tx.one<{ id: string; account_id: string; password_hash: string | null; status: string; full_name: string | null; locked_until: Date | null; failed_logins: number }>(
       `select id, account_id, password_hash, status, full_name, locked_until, failed_logins from portal_users where tenant_id = $1 and lower(email) = $2 for update`,
       [tenantId, email.trim().toLowerCase()],
@@ -133,9 +133,27 @@ export async function portalLogin(env: Env, db: Db, tenantId: string, email: str
       [tenantId, u.id, await sha256Hex(refresh), REFRESH_TTL_SECONDS, meta.ua?.slice(0, 300) ?? null, meta.ip ?? null],
     );
     const token = await signPortalToken(env.JWT_SECRET, { sub: u.id, tid: tenantId, acc: u.account_id, sid: s!.id });
-    return { token, accountId: u.account_id, userId: u.id, name: u.full_name };
+    return { token, refresh, accountId: u.account_id, userId: u.id, name: u.full_name };
   });
-  return { accessToken: token, user: { id: userId, name, accountId } };
+  return { accessToken: token, refresh, user: { id: userId, name, accountId } };
+}
+
+/** Rotate a portal refresh token and issue a fresh access token (mirrors the staff refresh flow). */
+export async function portalRefresh(env: Env, db: Db, tenantId: string, refreshPlain: string) {
+  const hash = await sha256Hex(refreshPlain);
+  return db.tx({ tenantId }, async (tx) => {
+    const s = await tx.one<{ id: string; portal_user_id: string; account_id: string }>(
+      `select s.id, s.portal_user_id, u.account_id
+         from portal_sessions s join portal_users u on u.tenant_id = s.tenant_id and u.id = s.portal_user_id
+        where s.tenant_id = $1 and s.refresh_hash = $2 and s.revoked_at is null and s.expires_at > now() and u.status = 'active' for update`,
+      [tenantId, hash],
+    );
+    if (!s) throw unauthorized('Your portal session has ended. Please sign in again.');
+    const refresh = randomToken(32);
+    await tx.query(`update portal_sessions set refresh_hash = $3, expires_at = now() + make_interval(secs => $4) where tenant_id = $1 and id = $2`, [tenantId, s.id, await sha256Hex(refresh), REFRESH_TTL_SECONDS]);
+    const accessToken = await signPortalToken(env.JWT_SECRET, { sub: s.portal_user_id, tid: tenantId, acc: s.account_id, sid: s.id });
+    return { accessToken, refresh };
+  });
 }
 
 /** Verify a portal access token and that its session is still live. */

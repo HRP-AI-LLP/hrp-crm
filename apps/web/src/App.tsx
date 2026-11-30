@@ -15,6 +15,7 @@ const DashboardPage = page(() => import('./pages/Dashboard'), 'DashboardPage');
 const KnowledgePage = page(() => import('./pages/Knowledge'), 'KnowledgePage');
 const PipelinePage = page(() => import('./pages/Pipeline'), 'PipelinePage');
 const PublicFormPage = page(() => import('./pages/PublicForm'), 'PublicFormPage');
+const CustomerPortalPage = page(() => import('./pages/CustomerPortal'), 'CustomerPortalPage');
 const RecordDetailPage = page(() => import('./pages/RecordDetail'), 'RecordDetailPage');
 const RecordListPage = page(() => import('./pages/RecordList'), 'RecordListPage');
 const SettingsPage = page(() => import('./pages/Settings'), 'SettingsPage');
@@ -134,6 +135,7 @@ export function App() {
       <Route path="/unsubscribe/:token" element={<UnsubscribePage />} />
       <Route path="/doc/:token" element={<PublicDocPage />} />
       <Route path="/share/d/:token" element={<SharedDashboardPage />} />
+      <Route path="/customer-portal" element={<CustomerPortalPage />} />
       <Route
         path="/print/quote/:id"
         element={
