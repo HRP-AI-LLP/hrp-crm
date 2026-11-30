@@ -18,10 +18,11 @@ create table portal_users (
   created_by    uuid default app.current_user_id(),
   created_at    timestamptz not null default now(),
   unique (tenant_id, id),
-  unique (tenant_id, lower(email)),
   foreign key (tenant_id, account_id) references accounts (tenant_id, id) on delete cascade
 );
 create index portal_users_account on portal_users (tenant_id, account_id);
+-- one portal login per email per workspace (expression uniqueness needs an index, not a constraint)
+create unique index portal_users_email on portal_users (tenant_id, lower(email));
 
 create table portal_sessions (
   id            uuid primary key default app.uuidv7(),
@@ -51,15 +52,12 @@ create table portal_tokens (
 );
 create index portal_tokens_lookup on portal_tokens (tenant_id, token_hash) where used_at is null;
 
-do $$ begin
-  perform 1;
-  execute 'alter table portal_users enable row level security';
-  execute 'alter table portal_users force row level security';
-  execute 'alter table portal_sessions enable row level security';
-  execute 'alter table portal_sessions force row level security';
-  execute 'alter table portal_tokens enable row level security';
-  execute 'alter table portal_tokens force row level security';
-end $$;
+alter table portal_users enable row level security;
+alter table portal_users force row level security;
+alter table portal_sessions enable row level security;
+alter table portal_sessions force row level security;
+alter table portal_tokens enable row level security;
+alter table portal_tokens force row level security;
 
 create policy tenant_isolation on portal_users as permissive for all to public
   using (tenant_id = (select app.current_tenant_id())) with check (tenant_id = (select app.current_tenant_id()));
