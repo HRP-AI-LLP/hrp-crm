@@ -1984,7 +1984,9 @@ function Entities() {
 
 function EntityForm({ ent, onClose }: { ent: Json; onClose: () => void }) {
   const editing = !!ent.id;
-  const [f, setF] = useState({ name: String(ent.name ?? ''), legalName: String(ent.legal_name ?? ''), gstin: String(ent.gstin ?? ''), pan: String(ent.pan ?? ''), isActive: ent.is_active ?? true });
+  const [f, setF] = useState({ name: String(ent.name ?? ''), legalName: String(ent.legal_name ?? ''), gstin: String(ent.gstin ?? ''), pan: String(ent.pan ?? ''), partyAccountId: String(ent.party_account_id ?? ''), partyVendorId: String(ent.party_vendor_id ?? ''), isActive: ent.is_active ?? true });
+  const customers = useQuery({ queryKey: ['books', 'parties', 'accounts_receivable'], queryFn: () => get<{ items: Json[] }>('/api/v1/records/account?limit=200&sort=name&dir=asc') });
+  const vendors = useQuery({ queryKey: ['books', 'parties', 'accounts_payable'], queryFn: () => get<{ items: Json[] }>('/api/v1/records/vendor?limit=200&sort=name&dir=asc') });
   const toast = useToast();
   return (
     <Modal
@@ -1996,7 +1998,7 @@ function EntityForm({ ent, onClose }: { ent: Json; onClose: () => void }) {
           disabled={!f.name.trim()}
           onClick={async () => {
             try {
-              const body = { name: f.name.trim(), legalName: f.legalName.trim() || null, gstin: f.gstin.trim() || null, pan: f.pan.trim() || null, isActive: f.isActive };
+              const body = { name: f.name.trim(), legalName: f.legalName.trim() || null, gstin: f.gstin.trim() || null, pan: f.pan.trim() || null, partyAccountId: f.partyAccountId || null, partyVendorId: f.partyVendorId || null, isActive: f.isActive };
               if (editing) await put(`/api/v1/books/entities/${ent.id}`, body);
               else await post('/api/v1/books/entities', body);
               toast(editing ? 'Entity saved' : 'Entity created');
@@ -2027,6 +2029,27 @@ function EntityForm({ ent, onClose }: { ent: Json; onClose: () => void }) {
           <label className="field">
             PAN
             <input value={f.pan} onChange={(e) => setF({ ...f, pan: e.target.value.toUpperCase() })} placeholder="ABCDE1234F" />
+          </label>
+        </div>
+        <p className="small muted" style={{ margin: '4px 0 0' }}>Link this entity to the customer / vendor record other group entities bill it as — sales and purchases between the two are then eliminated in the consolidated P&amp;L.</p>
+        <div className="grid2">
+          <label className="field">
+            This entity is also customer
+            <select value={f.partyAccountId} onChange={(e) => setF({ ...f, partyAccountId: e.target.value })}>
+              <option value="">— none —</option>
+              {(customers.data?.items ?? []).map((x) => (
+                <option key={x.id} value={x.id}>{x.title}</option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            …and vendor
+            <select value={f.partyVendorId} onChange={(e) => setF({ ...f, partyVendorId: e.target.value })}>
+              <option value="">— none —</option>
+              {(vendors.data?.items ?? []).map((x) => (
+                <option key={x.id} value={x.id}>{x.title}</option>
+              ))}
+            </select>
           </label>
         </div>
         {editing && !ent.is_primary && (
@@ -2370,9 +2393,24 @@ function ReportView({ report, data }: { report: string; data: any }) {
   if (report === 'consolidated-pl') {
     const ents = (data.entities as Json[]) ?? [];
     const col = (v: number) => <td className="num"><Amount v={v} /></td>;
+    const elim = data.eliminations ?? {};
     return (
       <div className="stack">
-        {!data.eliminations && <p className="small muted">Straight sum across entities — inter-company eliminations are not yet applied.</p>}
+        {elim.applied ? (
+          <div className="panel" style={{ padding: 12, maxWidth: 760 }}>
+            <b className="small">Inter-company eliminations</b>
+            <table className="data" style={{ marginTop: 6 }}>
+              <tbody>
+                <tr><td>Inter-company revenue removed</td><td className="num"><Amount v={elim.interCompanyRevenue} /></td></tr>
+                <tr><td>Inter-company purchases removed</td><td className="num"><Amount v={elim.interCompanyPurchases} /></td></tr>
+                <tr><td><b>Group revenue (external only)</b></td><td className="num"><b><Amount v={data.net?.income} /></b></td></tr>
+                <tr><td><b>Group net profit (after eliminations)</b></td><td className="num"><b><Amount v={data.net?.netProfit} /></b></td></tr>
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="small muted">Straight sum across entities. No inter-company transactions found — link a customer/vendor to a sibling entity (Entities → edit) to have them eliminated here.</p>
+        )}
         <div className="table-wrap">
           <table className="data">
             <thead>

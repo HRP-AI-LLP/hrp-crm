@@ -89,7 +89,7 @@ async function buildInvoice(tx: Tx, t: string, id: string, inventoryOn: string) 
     lines.push((ro > 0) !== credit ? { accountId: acc, credit: Math.abs(ro) } : { accountId: acc, debit: Math.abs(ro) });
   }
   if (!credit) lines.push(...(await cogsLines(tx, t, id, inventoryOn, r.project_id ?? null)));
-  return { date: d10(r.invoice_date), sourceType: credit ? 'credit_note' : 'invoice', sourceId: id, reference: r.invoice_number, narration: `${credit ? 'Credit note' : 'Invoice'} ${r.invoice_number ?? ''} · ${r.buyer_name ?? ''}`.trim(), currency: r.currency, exchangeRate: rate, lines };
+  return { date: d10(r.invoice_date), sourceType: credit ? 'credit_note' : 'invoice', sourceId: id, reference: r.invoice_number, narration: `${credit ? 'Credit note' : 'Invoice'} ${r.invoice_number ?? ''} · ${r.buyer_name ?? ''}`.trim(), currency: r.currency, exchangeRate: rate, entityId: r.entity_id ?? null, lines };
 }
 
 async function buildPayment(tx: Tx, t: string, id: string) {
@@ -179,7 +179,7 @@ async function buildBill(tx: Tx, t: string, id: string, inventoryOn: string) {
   const tds = r2(Number(b.tds_amount) * rate);
   if (tds) lines.push(cr(await sys(tx, t, 'tds_payable'), tds, { taxKind: 'tds', description: `TDS ${b.tds_section ?? ''}`.trim(), partyType: 'vendor', partyId: b.vendor_id }));
   lines.push(cr(await sys(tx, t, 'ap'), r2(Number(b.grand_total) * rate - tds), { partyType: 'vendor', partyId: b.vendor_id }));
-  return { date: d10(b.bill_date), sourceType: credit ? 'vendor_credit' : 'bill', sourceId: id, reference: b.vendor_ref ?? b.bill_number, narration: `${credit ? 'Vendor credit' : 'Bill'} ${b.bill_number ?? ''}${b.vendor_ref ? ` (${b.vendor_ref})` : ''}`, currency: b.currency, exchangeRate: rate, lines };
+  return { date: d10(b.bill_date), sourceType: credit ? 'vendor_credit' : 'bill', sourceId: id, reference: b.vendor_ref ?? b.bill_number, narration: `${credit ? 'Vendor credit' : 'Bill'} ${b.bill_number ?? ''}${b.vendor_ref ? ` (${b.vendor_ref})` : ''}`, currency: b.currency, exchangeRate: rate, entityId: b.entity_id ?? null, lines };
 }
 
 async function buildVendorPayment(tx: Tx, t: string, id: string) {

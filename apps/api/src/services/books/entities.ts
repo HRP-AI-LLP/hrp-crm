@@ -30,8 +30,8 @@ export async function primaryEntityId(ctx: RecordCtx): Promise<string> {
 
 export async function listEntities(ctx: RecordCtx, opts: { activeOnly?: boolean } = {}) {
   await ensureBooks(ctx.tx, ctx.tenantId);
-  return ctx.tx.query<{ id: string; name: string; legal_name: string | null; gstin: string | null; pan: string | null; is_primary: boolean; is_active: boolean; lines: number }>(
-    `select e.id, e.name, e.legal_name, e.gstin, e.pan, e.is_primary, e.is_active,
+  return ctx.tx.query<{ id: string; name: string; legal_name: string | null; gstin: string | null; pan: string | null; party_account_id: string | null; party_vendor_id: string | null; is_primary: boolean; is_active: boolean; lines: number }>(
+    `select e.id, e.name, e.legal_name, e.gstin, e.pan, e.party_account_id, e.party_vendor_id, e.is_primary, e.is_active,
             (select count(*)::int from journal_lines jl where jl.tenant_id = e.tenant_id and (jl.entity_id = e.id or (jl.entity_id is null and e.is_primary))) as lines
        from entities e
       where e.tenant_id = $1 and ($2::boolean is not true or e.is_active)

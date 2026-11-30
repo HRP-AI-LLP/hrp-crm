@@ -154,7 +154,26 @@ export async function consolidatedProfitAndLoss(ctx: RecordCtx, from: string, to
     entities.push({ id: e.id, name: e.name, isPrimary: e.is_primary, ...pick(pl) });
   }
   const consolidated = pick(await profitAndLoss(ctx, from, to));
-  return { from, to, entities, consolidated, eliminations: false };
+  // inter-company eliminations: revenue billed to a customer that is a sibling entity, and purchases
+  // from a vendor that is a sibling entity (the entity party links set up in 0099).
+  const elim = await ctx.tx.one<{ revenue: string; purchases: string }>(
+    `select
+        (select coalesce(sum(case when i.doc_type = 'credit_note' then -1 else 1 end * i.taxable_total * coalesce(i.exchange_rate, 1)), 0)
+           from invoices i join entities e on e.tenant_id = i.tenant_id and e.party_account_id = i.account_id
+          where i.tenant_id = $1 and i.deleted_at is null and i.doc_type in ('tax_invoice', 'credit_note') and i.status not in ('draft', 'cancelled') and i.invoice_date between $2::date and $3::date) as revenue,
+        (select coalesce(sum(case when b.doc_type = 'vendor_credit' then -1 else 1 end * b.taxable_total * coalesce(b.exchange_rate, 1)), 0)
+           from bills b join entities e on e.tenant_id = b.tenant_id and e.party_vendor_id = b.vendor_id
+          where b.tenant_id = $1 and b.deleted_at is null and b.status not in ('draft', 'void') and b.bill_date between $2::date and $3::date) as purchases`,
+    [ctx.tenantId, from, to],
+  );
+  const interCompanyRevenue = r2(Number(elim?.revenue ?? 0));
+  const interCompanyPurchases = r2(Number(elim?.purchases ?? 0));
+  const net = {
+    income: r2(consolidated.income - interCompanyRevenue),
+    costs: r2(consolidated.cogs + consolidated.expenses - interCompanyPurchases),
+    netProfit: r2(consolidated.netProfit - interCompanyRevenue + interCompanyPurchases),
+  };
+  return { from, to, entities, consolidated, eliminations: { interCompanyRevenue, interCompanyPurchases, applied: interCompanyRevenue !== 0 || interCompanyPurchases !== 0 }, net };
 }
 
 /** Net profit per month for a range (for charts). */
