@@ -3,10 +3,19 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, get, post } from '../lib/api';
+import { assistSignal, useSuggest } from '../lib/assist';
 import { date, dateTime, money, number } from '../lib/format';
 import { stageLookup, useMeta, usePipelines, useUsers } from '../lib/hooks';
 import { type DuplicateMatch, DuplicateWarning } from './RecordData';
 import { Modal, ScoreRing, StageChip, useToast } from './ui';
+
+/** A short, friendly label for a suggested field value. */
+function suggestChipLabel(f: FieldDef, value: string): string {
+  if (f.type === 'picklist' || f.type === 'multipicklist') return f.options?.choices?.find((c) => c.value === value)?.label ?? value;
+  if (f.type === 'boolean') return value === 'true' ? 'Yes' : 'No';
+  if (f.type === 'lookup' || f.type === 'user' || /^[0-9a-f-]{32,36}$/i.test(value)) return 'Use your usual';
+  return value;
+}
 
 /** Read-only rendering of any field value by type. */
 export function FieldValue({ field, record }: { field: FieldDef; record: RecordDto }) {
@@ -318,6 +327,9 @@ const WIDE_TYPES = new Set(['textarea', 'multipicklist', 'lookup']);
 /** Create form generated from metadata. */
 export function RecordFormModal({ object, onClose, onSaved, initial }: { object: ObjectMeta; onClose: () => void; onSaved: (r: RecordDto) => void; initial?: Record<string, unknown> }) {
   const [values, setValues] = useState<Record<string, unknown>>(initial ?? {});
+  // learned "usual value" suggestions for this object's fields
+  const sugList = useSuggest(object.key, 'fields').data?.fields ?? [];
+  const sug = new Map(sugList.map((s) => [s.field, s]));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [dupes, setDupes] = useState<DuplicateMatch[] | null>(null);
@@ -411,6 +423,20 @@ export function RecordFormModal({ object, onClose, onSaved, initial }: { object:
                 />
                 {f.helpText && <span className="muted small">{f.helpText}</span>}
                 {errors[f.key] && <span className="field-error">{errors[f.key]}</span>}
+                {sug.has(f.key) && (values[f.key] === undefined || values[f.key] === '' || values[f.key] === null) && (
+                  <button
+                    type="button"
+                    className="assist-chip"
+                    title={`You usually set this (${Math.round(sug.get(f.key)!.confidence * 100)}% of the time)`}
+                    onClick={() => {
+                      const s = sug.get(f.key)!;
+                      setValue(f, f.type === 'boolean' ? s.value === 'true' : f.type === 'number' ? Number(s.value) : s.value);
+                      assistSignal({ kind: 'accept', object: object.key, field: f.key, value: s.value });
+                    }}
+                  >
+                    ✨ {suggestChipLabel(f, sug.get(f.key)!.value)}
+                  </button>
+                )}
               </label>
             ))}
           </fieldset>

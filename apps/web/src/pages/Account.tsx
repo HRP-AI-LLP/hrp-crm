@@ -6,7 +6,7 @@ import { MeetingAppsPanel } from '../components/MeetingApps';
 import { PushDevices } from '../components/PushDevices';
 import { WorkAlertPrefs } from '../components/projects/WorkPlus';
 import { Modal, Spinner, useToast } from '../components/ui';
-import { ApiError, del, get, post } from '../lib/api';
+import { ApiError, del, get, post, put } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { downloadText } from '../lib/csv';
 import { initials, relative } from '../lib/format';
@@ -298,6 +298,7 @@ export function AccountPage() {
           </details>
         </section>
         <WorkAlertPrefs />
+        <AssistPrefsPanel />
         <PushDevices />
         <section className="panel">
           <div className="panel-head">
@@ -535,5 +536,39 @@ export function MfaOfferGate({ onDone }: { onDone: () => void }) {
         </div>
       </section>
     </div>
+  );
+}
+
+/** Turn the learning-based suggestions on or off for yourself. */
+function AssistPrefsPanel() {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const { data } = useQuery({ queryKey: ['assist-prefs'], queryFn: () => get<{ enabled: boolean }>('/api/v1/assist/prefs') });
+  const enabled = data?.enabled ?? true;
+  const toggle = async () => {
+    try {
+      await put('/api/v1/assist/prefs', { enabled: !enabled });
+      qc.setQueryData(['assist-prefs'], { enabled: !enabled });
+      qc.invalidateQueries({ queryKey: ['assist'] });
+      toast(enabled ? 'Suggestions turned off' : 'Suggestions turned on');
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Smart suggestions</h2>
+        {enabled ? <span className="chip good">On</span> : <span className="chip">Off</span>}
+      </div>
+      <div className="panel-body stack">
+        <p className="muted small" style={{ margin: 0 }}>
+          As you work, SanchalanOS learns the values and follow-ups you usually choose and offers them as optional suggestions when you create or open records. It uses your own activity across the workspace; it never fills anything in without you.
+        </p>
+        <label className="row" style={{ gap: 8 }}>
+          <input type="checkbox" checked={enabled} onChange={toggle} /> Show suggestions for me
+        </label>
+      </div>
+    </section>
   );
 }

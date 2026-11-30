@@ -1786,3 +1786,38 @@ a.rc-ref:hover { border-color: var(--accent); }
   .grid3 { grid-template-columns: 1fr; }
   .modal-body { grid-template-columns: 1fr; }
 }
+
+/* ---------------------------------------------------------------- learning layer (Assist) suggestions */
+.assist-chip {
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 2px 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  border: 1px dashed var(--brand-400, #6366f1);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand-500, #6366f1) 8%, transparent);
+  color: var(--brand-600, #4f46e5);
+  cursor: pointer;
+  transition: background .15s var(--ease, ease);
+}
+.assist-chip:hover { background: color-mix(in srgb, var(--brand-500, #6366f1) 16%, transparent); }
+.assist-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 14px;
+  padding: 8px 12px;
+  border: 1px solid var(--line, #e5e7eb);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--brand-500, #6366f1) 5%, var(--surface, #fff));
+}
+.assist-next-label { font-size: 12.5px; font-weight: 600; color: var(--ink-2, #475569); }
+.assist-next-item { display: inline-flex; align-items: center; gap: 2px; }
+.assist-x {
+  width: 20px; height: 20px; line-height: 1;
+  border: none; background: transparent; color: var(--ink-3, #94a3b8);
+  font-size: 16px; cursor: pointer; border-radius: 6px;
+}
+.assist-x:hover { background: var(--surface-2, #f1f5f9); color: var(--ink, #0f172a); }

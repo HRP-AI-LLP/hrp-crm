@@ -7,13 +7,14 @@ import { WhatsAppButton } from './Inbox';
 import { allowedChoices, fieldVisible, objectPerm, resolveLayout } from '@synapse/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { FieldInput, FieldValue } from '../components/fields';
 import { Empty, Modal, ScoreRing, Spinner, useToast } from '../components/ui';
 import { ApiError, del, get, patch, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { dateTime, relative } from '../lib/format';
-import { useObject, usePipelines } from '../lib/hooks';
+import { useMeta, useObject, usePipelines } from '../lib/hooks';
+import { assistSignal, useSuggest } from '../lib/assist';
 import { TaskList } from './Tasks';
 import { DuplicateBanner, MergeModal, RelatedPanel } from '../components/RecordData';
 import { Customer360 } from '../components/Customer360';
@@ -228,6 +229,7 @@ export function RecordDetailPage() {
         </div>
       </div>
 
+      <NextBestActions object={object} recordId={id} />
       {canEdit && <DuplicateBanner obj={obj} record={rec} />}
       {merging && <MergeModal obj={obj} master={rec} candidates={[]} onClose={() => setMerging(false)} />}
       {object === 'account' && <Customer360 id={id} />}
@@ -767,5 +769,31 @@ function CallButton({ object, id, phone }: { object: string; id: string; phone: 
     >
       {busy ? 'Calling…' : 'Call'}
     </button>
+  );
+}
+
+/** "You usually do next" — the follow-up records this person most often creates from this kind of record. */
+function NextBestActions({ object, recordId }: { object: string; recordId: string }) {
+  const { me } = useAuth();
+  const { data: meta } = useMeta();
+  const q = useSuggest(object, 'next');
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const label = (key: string) => meta?.objects.find((o) => o.key === key)?.label ?? key;
+  const items = (q.data?.next ?? []).filter((s) => !hidden.has(s.object) && !!me && objectPerm(me.permissions, s.object).create && meta?.objects.some((o) => o.key === s.object));
+  if (!items.length) return null;
+  return (
+    <div className="assist-next">
+      <span className="assist-next-label">✨ You usually do next</span>
+      {items.map((s) => (
+        <span key={s.object} className="assist-next-item">
+          <Link className="btn sm" to={`/o/${s.object}?new=1`} onClick={() => assistSignal({ kind: 'action', object, recordId, action: `next:${s.object}` })}>
+            Create {label(s.object).toLowerCase()}
+          </Link>
+          <button type="button" className="assist-x" title="Not useful — hide this" onClick={() => { setHidden((h) => new Set(h).add(s.object)); assistSignal({ kind: 'dismiss', object, sig: `next:${object}:${s.object}` }); }}>
+            ×
+          </button>
+        </span>
+      ))}
+    </div>
   );
 }
