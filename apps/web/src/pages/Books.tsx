@@ -47,10 +47,10 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 const SOURCE_LINK: Record<string, string> = { invoice: 'invoice', credit_note: 'invoice', write_off: 'invoice', payment: 'payment', bill: 'bill', vendor_credit: 'bill', vendor_payment: 'vendor_payment', expense: 'expense', reimbursement: 'expense' };
 
-type Tab = 'overview' | 'desk' | 'compliance' | 'payables' | 'banking' | 'payroll' | 'journals' | 'accounts' | 'cost-centers' | 'reports' | 'recurring' | 'budgets' | 'assets' | 'deposits' | 'gst' | 'tds' | 'audit' | 'settings';
+type Tab = 'overview' | 'desk' | 'compliance' | 'payables' | 'banking' | 'payroll' | 'journals' | 'accounts' | 'cost-centers' | 'entities' | 'reports' | 'recurring' | 'budgets' | 'assets' | 'deposits' | 'gst' | 'tds' | 'audit' | 'settings';
 const TABS: [Tab, string][] = [
   ['overview', 'Overview'], ['desk', 'Accounts desk'], ['compliance', 'Compliance'], ['payables', 'Payables'], ['banking', 'Banking'], ['payroll', 'Payroll'], ['journals', 'Journals'],
-  ['accounts', 'Chart of accounts'], ['cost-centers', 'Cost centres'], ['reports', 'Reports'], ['recurring', 'Recurring'], ['budgets', 'Budgets'], ['assets', 'Fixed assets'], ['deposits', 'Deposits & guarantees'], ['gst', 'GST & TDS'],
+  ['accounts', 'Chart of accounts'], ['cost-centers', 'Cost centres'], ['entities', 'Entities'], ['reports', 'Reports'], ['recurring', 'Recurring'], ['budgets', 'Budgets'], ['assets', 'Fixed assets'], ['deposits', 'Deposits & guarantees'], ['gst', 'GST & TDS'],
   ['tds', 'TDS returns'], ['audit', 'Audit trail'], ['settings', 'Settings'],
 ];
 
@@ -58,13 +58,13 @@ const TABS: [Tab, string][] = [
 const BOOK_GROUPS: { label: string; items: Tab[] }[] = [
   { label: 'Daily work', items: ['overview', 'desk', 'banking', 'payables'] },
   { label: 'Compliance', items: ['compliance', 'gst', 'tds'] },
-  { label: 'Accounting', items: ['journals', 'accounts', 'cost-centers', 'recurring', 'budgets', 'assets', 'deposits', 'payroll'] },
+  { label: 'Accounting', items: ['journals', 'accounts', 'cost-centers', 'entities', 'recurring', 'budgets', 'assets', 'deposits', 'payroll'] },
   { label: 'Reports', items: ['reports', 'audit'] },
   { label: 'Setup', items: ['settings'] },
 ];
 const BOOK_ICON: Record<Tab, string> = {
   overview: 'gauge', desk: 'spark', banking: 'wallet', payables: 'receipt', compliance: 'stamp', gst: 'file', tds: 'rupee', journals: 'book', accounts: 'layers',
-  recurring: 'repeat', budgets: 'target', assets: 'building', deposits: 'folder', payroll: 'users', reports: 'chart', audit: 'clock', settings: 'gear', 'cost-centers': 'layers',
+  recurring: 'repeat', budgets: 'target', assets: 'building', deposits: 'folder', payroll: 'users', reports: 'chart', audit: 'clock', settings: 'gear', 'cost-centers': 'layers', entities: 'building',
 };
 
 export function BooksPage() {
@@ -146,6 +146,7 @@ export function BooksPage() {
           {tab === 'journals' && <Journals />}
           {tab === 'accounts' && <Accounts />}
           {tab === 'cost-centers' && <CostCenters />}
+          {tab === 'entities' && <Entities />}
           {tab === 'reports' && <Reports />}
           {tab === 'recurring' && <Recurring />}
           {tab === 'budgets' && <Budgets />}
@@ -1399,8 +1400,10 @@ const blankLine = (): JLine => ({ accountId: '', debit: '', credit: '', descript
 function JournalForm({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const { data: accts } = useAccounts();
-  const [f, setF] = useState({ date: today(), reference: '', narration: '' });
+  const [f, setF] = useState({ date: today(), reference: '', narration: '', entityId: '' });
   const [lines, setLines] = useState<JLine[]>([blankLine(), blankLine()]);
+  const entities = useQuery({ queryKey: ['books', 'entities', 'active'], queryFn: () => get<Json[]>('/api/v1/books/entities?active=1'), staleTime: 300_000 });
+  const entList = entities.data ?? [];
   const customers = useQuery({ queryKey: ['books', 'parties', 'accounts_receivable'], queryFn: () => get<{ items: Json[] }>('/api/v1/records/account?limit=200&sort=name&dir=asc') });
   const vendors = useQuery({ queryKey: ['books', 'parties', 'accounts_payable'], queryFn: () => get<{ items: Json[] }>('/api/v1/records/vendor?limit=200&sort=name&dir=asc') });
   const costCenters = useQuery({ queryKey: ['books', 'cost-centers', 'active'], queryFn: () => get<Json[]>('/api/v1/books/cost-centers?active=1'), staleTime: 300_000 });
@@ -1423,6 +1426,7 @@ function JournalForm({ onClose }: { onClose: () => void }) {
                 ...f,
                 reference: f.reference || null,
                 narration: f.narration || null,
+                entityId: f.entityId || null,
                 lines: lines
                   .filter((l) => l.accountId && (Number(l.debit) || Number(l.credit)))
                   .map((l) => {
@@ -1452,6 +1456,19 @@ function JournalForm({ onClose }: { onClose: () => void }) {
             Reference
             <input value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} />
           </label>
+          {entList.length > 1 && (
+            <label className="field">
+              Entity
+              <select value={f.entityId} onChange={(e) => setF({ ...f, entityId: e.target.value })}>
+                <option value="">{entList.find((x) => x.is_primary)?.name ?? 'Primary'} (default)</option>
+                {entList.filter((x) => !x.is_primary).map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="field wide">
             Narration
             <input value={f.narration} onChange={(e) => setF({ ...f, narration: e.target.value })} />
@@ -1921,6 +1938,107 @@ function CostCenterForm({ cc, all, onClose }: { cc: Json; all: Json[]; onClose: 
   );
 }
 
+function Entities() {
+  const { data, refetch } = useQuery({ queryKey: ['books', 'entities', 'all'], queryFn: () => get<Json[]>('/api/v1/books/entities') });
+  const [edit, setEdit] = useState<Json | null>(null);
+  if (!data) return <Spinner />;
+  return (
+    <div className="stack">
+      <div className="row">
+        <button className="btn primary" onClick={() => setEdit({})}>New entity</button>
+      </div>
+      <p className="muted small" style={{ maxWidth: 680 }}>
+        Keep the books of several legal entities in one workspace. Tag journals with an entity (existing entries belong to the primary), then run Reports → Consolidated P&amp;L to see each entity and the combined group. Each entity can hold its own GSTIN/PAN.
+      </p>
+      <table className="data" style={{ maxWidth: 760 }}>
+        <thead>
+          <tr>
+            <th>Name</th>
+            <th>GSTIN</th>
+            <th>PAN</th>
+            <th className="num">Entries</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {data.map((e) => (
+            <tr key={e.id} style={e.is_active ? undefined : { opacity: 0.5 }}>
+              <td>
+                {e.name} {e.is_primary && <span className="chip">primary</span>} {!e.is_active && <span className="chip">archived</span>}
+                {e.legal_name && <div className="muted small">{e.legal_name}</div>}
+              </td>
+              <td className="small">{e.gstin ?? '—'}</td>
+              <td className="small">{e.pan ?? '—'}</td>
+              <td className="num">{e.lines}</td>
+              <td>
+                <button className="btn sm ghost" onClick={() => setEdit(e)}>Edit</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {edit && <EntityForm ent={edit} onClose={() => { setEdit(null); refetch(); }} />}
+    </div>
+  );
+}
+
+function EntityForm({ ent, onClose }: { ent: Json; onClose: () => void }) {
+  const editing = !!ent.id;
+  const [f, setF] = useState({ name: String(ent.name ?? ''), legalName: String(ent.legal_name ?? ''), gstin: String(ent.gstin ?? ''), pan: String(ent.pan ?? ''), isActive: ent.is_active ?? true });
+  const toast = useToast();
+  return (
+    <Modal
+      title={editing ? 'Edit entity' : 'New entity'}
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          disabled={!f.name.trim()}
+          onClick={async () => {
+            try {
+              const body = { name: f.name.trim(), legalName: f.legalName.trim() || null, gstin: f.gstin.trim() || null, pan: f.pan.trim() || null, isActive: f.isActive };
+              if (editing) await put(`/api/v1/books/entities/${ent.id}`, body);
+              else await post('/api/v1/books/entities', body);
+              toast(editing ? 'Entity saved' : 'Entity created');
+              onClose();
+            } catch (e) {
+              toast((e as Error).message, true);
+            }
+          }}
+        >
+          Save
+        </button>
+      }
+    >
+      <div className="modal-body stack">
+        <label className="field">
+          Name
+          <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. HRP AI LLP" />
+        </label>
+        <label className="field">
+          Legal name (optional)
+          <input value={f.legalName} onChange={(e) => setF({ ...f, legalName: e.target.value })} />
+        </label>
+        <div className="grid2">
+          <label className="field">
+            GSTIN
+            <input value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} placeholder="15-char GSTIN" />
+          </label>
+          <label className="field">
+            PAN
+            <input value={f.pan} onChange={(e) => setF({ ...f, pan: e.target.value.toUpperCase() })} placeholder="ABCDE1234F" />
+          </label>
+        </div>
+        {editing && !ent.is_primary && (
+          <label className="row small">
+            <input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active (uncheck to archive)
+          </label>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 const REPORTS: [string, string, 'range' | 'asof' | 'month' | 'account' | 'customer' | 'vendor'][] = [
   ['profit-and-loss', 'Profit and loss', 'range'],
   ['balance-sheet', 'Balance sheet', 'asof'],
@@ -1936,6 +2054,7 @@ const REPORTS: [string, string, 'range' | 'asof' | 'month' | 'account' | 'custom
   ['purchases-by-item', 'Purchases by item', 'range'],
   ['expenses-by-category', 'Expenses by category', 'range'],
   ['profit-by-cost-center', 'Profit by cost centre', 'range'],
+  ['consolidated-pl', 'Consolidated P&L (all entities)', 'range'],
 ];
 
 export function Reports() {
@@ -2245,6 +2364,42 @@ function ReportView({ report, data }: { report: string; data: any }) {
           </div>
         ))}
         {!data.journals.length && <Empty title="No entries in this range" />}
+      </div>
+    );
+  }
+  if (report === 'consolidated-pl') {
+    const ents = (data.entities as Json[]) ?? [];
+    const col = (v: number) => <td className="num"><Amount v={v} /></td>;
+    return (
+      <div className="stack">
+        {!data.eliminations && <p className="small muted">Straight sum across entities — inter-company eliminations are not yet applied.</p>}
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Entity</th>
+                <th className="num">Income</th>
+                <th className="num">COGS</th>
+                <th className="num">Expenses</th>
+                <th className="num">Gross profit</th>
+                <th className="num">Operating profit</th>
+                <th className="num">Net profit</th>
+              </tr>
+            </thead>
+            <tbody>
+              {ents.map((e) => (
+                <tr key={e.id}>
+                  <td>{e.name} {e.isPrimary && <span className="chip">primary</span>}</td>
+                  {col(e.income)}{col(e.cogs)}{col(e.expenses)}{col(e.grossProfit)}{col(e.operatingProfit)}{col(e.netProfit)}
+                </tr>
+              ))}
+              <tr>
+                <td><b>Consolidated</b></td>
+                {col(data.consolidated.income)}{col(data.consolidated.cogs)}{col(data.consolidated.expenses)}{col(data.consolidated.grossProfit)}{col(data.consolidated.operatingProfit)}{col(data.consolidated.netProfit)}
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     );
   }

@@ -143,6 +143,13 @@ export async function postingOn(tx: Tx, tenantId: string): Promise<BooksConfig |
 /** Creates the configuration row and the default chart (idempotent). */
 export async function ensureBooks(tx: Tx, tenantId: string) {
   await tx.query(`insert into books_config (tenant_id) values ($1) on conflict do nothing`, [tenantId]);
+  // every workspace has one primary legal entity; existing postings (entity_id null) read as this one
+  await tx.query(
+    `insert into entities (tenant_id, name, is_primary)
+     select $1, coalesce((select name from tenants where id = $1), 'Primary entity'), true
+     where not exists (select 1 from entities where tenant_id = $1 and is_primary)`,
+    [tenantId],
+  );
   const have = await tx.one<{ n: number }>(`select count(*)::int as n from gl_accounts where tenant_id = $1`, [tenantId]);
   if (have?.n) {
     // later versions add system accounts: create any that are missing
@@ -185,6 +192,7 @@ export interface JLine {
   partyId?: string | null;
   projectId?: string | null;
   costCenterId?: string | null;
+  entityId?: string | null;
   description?: string | null;
   taxKind?: 'cgst' | 'sgst' | 'igst' | 'cess' | 'tds' | null;
   fcAmount?: number | null;
@@ -198,6 +206,8 @@ export interface JournalInput {
   narration?: string | null;
   currency?: string;
   exchangeRate?: number;
+  /** the legal entity this document belongs to; applied to every line that doesn't set its own */
+  entityId?: string | null;
   lines: JLine[];
 }
 
@@ -236,8 +246,8 @@ export async function postJournal(tx: Tx, tenantId: string, j: JournalInput): Pr
   );
   for (const l of lines) {
     await tx.query(
-      `insert into journal_lines (tenant_id, journal_id, account_id, debit, credit, party_type, party_id, project_id, cost_center_id, description, tax_kind, fc_amount, entry_date) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-      [tenantId, jr!.id, l.accountId, l.debit, l.credit, l.partyType ?? null, l.partyId ?? null, l.projectId ?? null, l.costCenterId ?? null, l.description?.slice(0, 500) ?? null, l.taxKind ?? null, l.fcAmount ?? null, j.date],
+      `insert into journal_lines (tenant_id, journal_id, account_id, debit, credit, party_type, party_id, project_id, cost_center_id, entity_id, description, tax_kind, fc_amount, entry_date) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [tenantId, jr!.id, l.accountId, l.debit, l.credit, l.partyType ?? null, l.partyId ?? null, l.projectId ?? null, l.costCenterId ?? null, l.entityId ?? j.entityId ?? null, l.description?.slice(0, 500) ?? null, l.taxKind ?? null, l.fcAmount ?? null, j.date],
     );
   }
   return jr!.id;

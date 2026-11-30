@@ -177,6 +177,7 @@ export interface ManualJournalInput {
   date: string;
   reference?: string | null;
   narration?: string | null;
+  entityId?: string | null;
   lines: { accountId: string; debit?: number; credit?: number; description?: string | null; partyType?: 'customer' | 'vendor' | 'employee' | null; partyId?: string | null; projectId?: string | null; costCenterId?: string | null }[];
 }
 
@@ -224,7 +225,8 @@ export async function createManualJournal(ctx: RecordCtx, input: ManualJournalIn
   await assertBooksAdmin(ctx);
   await ensureBooks(ctx.tx, ctx.tenantId);
   await validateManualLines(ctx, input.lines);
-  const id = await postJournal(ctx.tx, ctx.tenantId, { date: input.date, sourceType, reference: input.reference, narration: input.narration, lines: input.lines as JLine[] });
+  if (input.entityId && !(await ctx.tx.one(`select 1 from entities where tenant_id = $1 and id = $2`, [ctx.tenantId, input.entityId]))) throw badRequest('The entity on this entry does not exist');
+  const id = await postJournal(ctx.tx, ctx.tenantId, { date: input.date, sourceType, reference: input.reference, narration: input.narration, entityId: input.entityId ?? null, lines: input.lines as JLine[] });
   if (!id) throw badRequest('The entry is empty');
   return { id };
 }

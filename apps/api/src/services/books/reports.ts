@@ -8,6 +8,7 @@
 import { financialYear } from '@synapse/shared';
 import type { RecordCtx } from '../records';
 import { DEBIT_NORMAL, r2 } from './ledger';
+import { listEntities, primaryEntityId } from './entities';
 
 interface Acc {
   id: string;
@@ -26,13 +27,14 @@ async function accounts(ctx: RecordCtx): Promise<Acc[]> {
 }
 
 /** Net movement per account (debit − credit) between two dates (inclusive; null = open). */
-async function movements(ctx: RecordCtx, from: string | null, to: string | null, projectId?: string | null, costCenterId?: string | null) {
+async function movements(ctx: RecordCtx, from: string | null, to: string | null, projectId?: string | null, costCenterId?: string | null, entity?: { id: string; primaryId: string } | null) {
   const rows = await ctx.tx.query<{ account_id: string; d: string; c: string }>(
     `select account_id, sum(debit) as d, sum(credit) as c from journal_lines
       where tenant_id = $1 and posted and ($2::date is null or entry_date >= $2::date) and ($3::date is null or entry_date <= $3::date) and ($4::uuid is null or project_id = $4)
         and ($5::uuid is null or cost_center_id = $5)
+        and ($6::uuid is null or coalesce(entity_id, $7::uuid) = $6)
       group by account_id`,
-    [ctx.tenantId, from, to, projectId ?? null, costCenterId ?? null],
+    [ctx.tenantId, from, to, projectId ?? null, costCenterId ?? null, entity?.id ?? null, entity?.primaryId ?? null],
   );
   return new Map(rows.map((r) => [r.account_id, { d: Number(r.d), c: Number(r.c) }]));
 }
@@ -82,10 +84,11 @@ function section(key: string, label: string, accs: Acc[], cur: Map<string, { d: 
   return { key, label, accounts: rows, total: r2(rows.reduce((s, r) => s + r.amount, 0)), ...(cmp ? { compare: r2(rows.reduce((s, r) => s + (r.compare ?? 0), 0)) } : {}) };
 }
 
-export async function profitAndLoss(ctx: RecordCtx, from: string, to: string, opts: { compareFrom?: string; compareTo?: string; projectId?: string | null; costCenterId?: string | null } = {}) {
+export async function profitAndLoss(ctx: RecordCtx, from: string, to: string, opts: { compareFrom?: string; compareTo?: string; projectId?: string | null; costCenterId?: string | null; entityId?: string | null } = {}) {
   const accs = await accounts(ctx);
-  const cur = await movements(ctx, from, to, opts.projectId, opts.costCenterId);
-  const cmp = opts.compareFrom && opts.compareTo ? await movements(ctx, opts.compareFrom, opts.compareTo, opts.projectId, opts.costCenterId) : undefined;
+  const entity = opts.entityId ? { id: opts.entityId, primaryId: await primaryEntityId(ctx) } : null;
+  const cur = await movements(ctx, from, to, opts.projectId, opts.costCenterId, entity);
+  const cmp = opts.compareFrom && opts.compareTo ? await movements(ctx, opts.compareFrom, opts.compareTo, opts.projectId, opts.costCenterId, entity) : undefined;
   const by = (f: (a: Acc) => boolean) => accs.filter(f);
   const income = section('income', 'Operating income', by((a) => a.type === 'income' && a.subtype === 'income'), cur, cmp);
   const cogs = section('cogs', 'Cost of goods sold', by((a) => a.subtype === 'cost_of_goods_sold'), cur, cmp);
@@ -132,6 +135,26 @@ export async function profitByCostCenter(ctx: RecordCtx, from: string, to: strin
     centers,
     totals: { income: r2(centers.reduce((s, c) => s + c.income, 0)), expense: r2(centers.reduce((s, c) => s + c.expense, 0)), net: r2(centers.reduce((s, c) => s + c.net, 0)) },
   };
+}
+
+/**
+ * Consolidated profit & loss: one column per legal entity plus a combined total.
+ * v1 is a straight sum across entities (no inter-company eliminations yet — that uses the entity
+ * party links and is the next increment; `eliminations: false` says so to callers).
+ */
+export async function consolidatedProfitAndLoss(ctx: RecordCtx, from: string, to: string) {
+  const ents = await listEntities(ctx, { activeOnly: true });
+  const pick = (pl: Awaited<ReturnType<typeof profitAndLoss>>) => {
+    const t = (k: string) => pl.sections.find((s) => s.key === k)?.total ?? 0;
+    return { income: t('income'), cogs: t('cogs'), expenses: t('expenses'), otherIncome: t('other_income'), otherExpense: t('other_expense'), grossProfit: pl.grossProfit, operatingProfit: pl.operatingProfit, netProfit: pl.netProfit };
+  };
+  const entities: { id: string; name: string; isPrimary: boolean; income: number; cogs: number; expenses: number; otherIncome: number; otherExpense: number; grossProfit: number; operatingProfit: number; netProfit: number }[] = [];
+  for (const e of ents) {
+    const pl = await profitAndLoss(ctx, from, to, { entityId: e.id });
+    entities.push({ id: e.id, name: e.name, isPrimary: e.is_primary, ...pick(pl) });
+  }
+  const consolidated = pick(await profitAndLoss(ctx, from, to));
+  return { from, to, entities, consolidated, eliminations: false };
 }
 
 /** Net profit per month for a range (for charts). */
