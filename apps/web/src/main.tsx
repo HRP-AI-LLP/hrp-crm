@@ -7,6 +7,7 @@ import { App } from './App';
 import { ToastProvider } from './components/ui';
 import { ApiError } from './lib/api';
 import { AuthProvider } from './lib/auth';
+import { LocaleProvider } from './i18n';
 import { registerServiceWorker } from './lib/pwa';
 import { initNativePush } from './lib/native';
 
@@ -34,9 +35,11 @@ createRoot(document.getElementById('root')!).render(
       <BrowserRouter>
         <Pwa />
         <ToastProvider>
-          <AuthProvider>
-            <App />
-          </AuthProvider>
+          <LocaleProvider>
+            <AuthProvider>
+              <App />
+            </AuthProvider>
+          </LocaleProvider>
         </ToastProvider>
       </BrowserRouter>
     </QueryClientProvider>

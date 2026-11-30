@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { get, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { LanguagePicker, useI18n } from '../i18n';
 import { setPdfContext } from '../lib/table-pdf';
 import { startTablePdfButtons } from '../lib/table-pdf-buttons';
 import { initials, relative } from '../lib/format';
@@ -221,6 +222,7 @@ function Notifications() {
 
 export function Shell() {
   const { me, logout, can } = useAuth();
+  const { t } = useI18n();
   // every data table gets an "Export PDF" button; reports say who made them, for which company
   useEffect(() => {
     if (me) setPdfContext({ user: me.user.fullName, workspace: me.tenant.name });
@@ -482,7 +484,7 @@ export function Shell() {
               </div>
             )}
             <button className="btn ghost sm" style={{ color: '#8fb6c0', padding: 0, height: 20 }} onClick={() => logout()}>
-              Sign out
+              {t('nav.signOut')}
             </button>
           </div>
         </div>
@@ -501,6 +503,7 @@ export function Shell() {
             {online ? '' : 'Offline'}
           </span>
           <div className="topbar-actions">
+            <LanguagePicker className="input sm desktop-only" />
             <button className="icon-btn" title={theme === 'dark' ? 'Light theme' : 'Dark theme'} aria-label="Switch theme" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
               <NI name={theme === 'dark' ? 'sun' : 'moon'} size={21} className="" />
             </button>
