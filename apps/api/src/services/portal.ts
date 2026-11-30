@@ -1,0 +1,192 @@
+/**
+ * Customer self-service portal — backend.
+ *
+ * A portal user is an EXTERNAL login attached to exactly one customer account. It is not a staff
+ * user: it signs in on a separate token audience (lib/jwt signPortalToken) and every data query here
+ * filters by the portal user's own account_id, so one customer can never see another's data, and a
+ * portal token can never be used against the staff API.
+ *
+ * Two sides:
+ *   - staff (admin): create / invite / disable portal users for an account — called inside a normal
+ *     staff request transaction, so RLS + the books/billing permission already apply.
+ *   - portal (customer): login, set-password, me, and the read-only data (invoices to start).
+ */
+import { hashPassword, passwordPolicyError, verifyPassword } from '@synapse/shared';
+import { badRequest, forbidden, notFound, unauthorized } from '../lib/errors';
+import { randomToken, sha256Hex } from '../lib/crypto';
+import { REFRESH_TTL_SECONDS, signPortalToken, verifyPortalToken } from '../lib/jwt';
+import type { Env } from '../env';
+import type { Db, Tx } from '../lib/db';
+import { hasAdmin } from '@synapse/shared';
+import type { RecordCtx } from './records';
+
+const MAX_FAILED = 5;
+const LOCK_MINUTES = 15;
+const INVITE_TTL_SECONDS = 7 * 24 * 3600;
+
+export interface PortalPrincipal {
+  portalUserId: string;
+  accountId: string;
+  sessionId: string;
+  tenantId: string;
+}
+
+/* ─────────────────────────── staff (admin) side ─────────────────────────── */
+
+function assertPortalAdmin(ctx: RecordCtx) {
+  const p = ctx.principal.permissions;
+  if (!hasAdmin(p, 'billing') && !hasAdmin(p, 'books') && !hasAdmin(p, 'crm')) throw forbidden('Managing portal access needs the billing, books or CRM permission');
+}
+
+export async function listPortalUsers(ctx: RecordCtx, accountId: string) {
+  assertPortalAdmin(ctx);
+  return ctx.tx.query<{ id: string; email: string; full_name: string | null; status: string; last_login_at: string | null; created_at: string }>(
+    `select id, email, full_name, status, last_login_at, created_at from portal_users where tenant_id = $1 and account_id = $2 order by created_at desc`,
+    [ctx.tenantId, accountId],
+  );
+}
+
+/** Creates a portal user in 'invited' state and returns a one-time token the customer uses to set a password. */
+export async function invitePortalUser(ctx: RecordCtx, accountId: string, input: { email: string; fullName?: string | null }) {
+  assertPortalAdmin(ctx);
+  const acc = await ctx.tx.one(`select 1 from accounts where tenant_id = $1 and id = $2 and deleted_at is null`, [ctx.tenantId, accountId]);
+  if (!acc) throw notFound('Customer account not found');
+  const email = input.email.trim().toLowerCase();
+  if (email.length < 3 || !email.includes('@')) throw badRequest('A valid email is required');
+  const dup = await ctx.tx.one(`select 1 from portal_users where tenant_id = $1 and lower(email) = $2`, [ctx.tenantId, email]);
+  if (dup) throw badRequest('A portal user with this email already exists');
+  const u = await ctx.tx.one<{ id: string }>(
+    `insert into portal_users (tenant_id, account_id, email, full_name, status) values ($1, $2, $3, $4, 'invited') returning id`,
+    [ctx.tenantId, accountId, email, input.fullName?.trim() || null],
+  );
+  const token = await issueToken(ctx.tx, ctx.tenantId, u!.id, 'invite');
+  return { id: u!.id, email, inviteToken: token };
+}
+
+export async function setPortalUserStatus(ctx: RecordCtx, id: string, status: 'active' | 'disabled') {
+  assertPortalAdmin(ctx);
+  const r = await ctx.tx.one<{ id: string }>(`update portal_users set status = $3 where tenant_id = $1 and id = $2 and status <> 'invited' returning id`, [ctx.tenantId, id, status]);
+  if (!r) throw notFound('Portal user not found (or still invited)');
+  // disabling drops every live session at once
+  if (status === 'disabled') await ctx.tx.query(`update portal_sessions set revoked_at = now() where tenant_id = $1 and portal_user_id = $2 and revoked_at is null`, [ctx.tenantId, id]);
+  return { id, status };
+}
+
+/** New one-time reset token for a portal user (staff-initiated password reset). */
+export async function resetPortalUser(ctx: RecordCtx, id: string) {
+  assertPortalAdmin(ctx);
+  const u = await ctx.tx.one<{ id: string }>(`select id from portal_users where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
+  if (!u) throw notFound('Portal user not found');
+  return { id, resetToken: await issueToken(ctx.tx, ctx.tenantId, id, 'reset') };
+}
+
+async function issueToken(tx: Tx, tenantId: string, portalUserId: string, kind: 'invite' | 'reset') {
+  const token = randomToken(32);
+  await tx.query(
+    `insert into portal_tokens (tenant_id, portal_user_id, token_hash, kind, expires_at) values ($1, $2, $3, $4, now() + make_interval(secs => $5))`,
+    [tenantId, portalUserId, await sha256Hex(token), kind, INVITE_TTL_SECONDS],
+  );
+  return token;
+}
+
+/* ─────────────────────────── portal (customer) side ─────────────────────────── */
+
+/** Exchange an invite/reset token for a password; activates the account. */
+export async function portalSetPassword(db: Db, tenantId: string, tokenPlain: string, password: string) {
+  const policy = passwordPolicyError(password);
+  if (policy) throw badRequest(policy);
+  const hash = await sha256Hex(tokenPlain);
+  return db.tx({ tenantId }, async (tx) => {
+    const row = await tx.one<{ id: string; portal_user_id: string }>(
+      `select id, portal_user_id from portal_tokens where tenant_id = $1 and token_hash = $2 and used_at is null and expires_at > now() for update`,
+      [tenantId, hash],
+    );
+    if (!row) throw badRequest('This link is invalid or has expired. Ask for a new one.');
+    await tx.query(`update portal_tokens set used_at = now() where tenant_id = $1 and id = $2`, [tenantId, row.id]);
+    await tx.query(`update portal_users set password_hash = $3, status = 'active', failed_logins = 0, locked_until = null where tenant_id = $1 and id = $2`, [tenantId, row.portal_user_id, await hashPassword(password)]);
+    return { ok: true };
+  });
+}
+
+export async function portalLogin(env: Env, db: Db, tenantId: string, email: string, password: string, meta: { ua?: string | null; ip?: string | null }) {
+  const fail = unauthorized(`Invalid email or password. After ${MAX_FAILED} failed attempts sign-in is paused for ${LOCK_MINUTES} minutes.`);
+  const { token, accountId, userId, name } = await db.tx({ tenantId }, async (tx) => {
+    const u = await tx.one<{ id: string; account_id: string; password_hash: string | null; status: string; full_name: string | null; locked_until: Date | null; failed_logins: number }>(
+      `select id, account_id, password_hash, status, full_name, locked_until, failed_logins from portal_users where tenant_id = $1 and lower(email) = $2 for update`,
+      [tenantId, email.trim().toLowerCase()],
+    );
+    if (u && (u.locked_until && new Date(u.locked_until).getTime() > Date.now())) throw fail;
+    const ok = u && u.status === 'active' && (await verifyPassword(password, u.password_hash));
+    if (!ok) {
+      if (u) {
+        await tx.query(
+          `update portal_users set failed_logins = failed_logins + 1, locked_until = case when failed_logins + 1 >= $3 then now() + make_interval(mins => $4) else locked_until end where tenant_id = $1 and id = $2`,
+          [tenantId, u.id, MAX_FAILED, LOCK_MINUTES],
+        );
+      }
+      throw fail;
+    }
+    await tx.query(`update portal_users set failed_logins = 0, locked_until = null, last_login_at = now() where tenant_id = $1 and id = $2`, [tenantId, u.id]);
+    const refresh = randomToken(32);
+    const s = await tx.one<{ id: string }>(
+      `insert into portal_sessions (tenant_id, portal_user_id, refresh_hash, expires_at, user_agent, ip) values ($1, $2, $3, now() + make_interval(secs => $4), $5, $6) returning id`,
+      [tenantId, u.id, await sha256Hex(refresh), REFRESH_TTL_SECONDS, meta.ua?.slice(0, 300) ?? null, meta.ip ?? null],
+    );
+    const token = await signPortalToken(env.JWT_SECRET, { sub: u.id, tid: tenantId, acc: u.account_id, sid: s!.id });
+    return { token, accountId: u.account_id, userId: u.id, name: u.full_name };
+  });
+  return { accessToken: token, user: { id: userId, name, accountId } };
+}
+
+/** Verify a portal access token and that its session is still live. */
+export async function portalFromToken(env: Env, db: Db, tenantId: string, token: string): Promise<PortalPrincipal> {
+  let claims;
+  try {
+    claims = await verifyPortalToken(env.JWT_SECRET, token, tenantId);
+  } catch {
+    throw unauthorized('Your portal session is invalid or has expired');
+  }
+  const live = await db.tx({ tenantId, readOnly: true }, (tx) =>
+    tx.one<{ id: string }>(`select s.id from portal_sessions s join portal_users u on u.tenant_id = s.tenant_id and u.id = s.portal_user_id
+      where s.tenant_id = $1 and s.id = $2 and s.revoked_at is null and s.expires_at > now() and u.status = 'active'`, [tenantId, claims.sid]),
+  );
+  if (!live) throw unauthorized('Your portal session has ended. Please sign in again.');
+  return { portalUserId: claims.sub, accountId: claims.acc, sessionId: claims.sid, tenantId };
+}
+
+export async function portalLogout(db: Db, p: PortalPrincipal) {
+  await db.tx({ tenantId: p.tenantId }, (tx) => tx.query(`update portal_sessions set revoked_at = now() where tenant_id = $1 and id = $2 and revoked_at is null`, [p.tenantId, p.sessionId]));
+  return { ok: true };
+}
+
+export async function portalMe(tx: Tx, p: PortalPrincipal) {
+  const u = await tx.one<{ id: string; email: string; full_name: string | null; account_id: string }>(`select id, email, full_name, account_id from portal_users where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId]);
+  if (!u) throw notFound('Portal user not found');
+  const acc = await tx.one<{ name: string }>(`select name from accounts where tenant_id = $1 and id = $2`, [p.tenantId, p.accountId]);
+  return { id: u.id, email: u.email, name: u.full_name, account: { id: u.account_id, name: acc?.name ?? null } };
+}
+
+/** The customer's own invoices (issued only — never drafts). Scoped hard to the portal user's account. */
+export async function portalInvoices(tx: Tx, p: PortalPrincipal) {
+  return tx.query<Record<string, unknown>>(
+    `select id, invoice_number, doc_type, invoice_date, due_date, status, grand_total::float8 as grand_total, balance_due::float8 as balance_due, currency
+       from invoices
+      where tenant_id = $1 and account_id = $2 and deleted_at is null and doc_type in ('tax_invoice', 'credit_note') and status <> 'draft' and status <> 'cancelled'
+      order by invoice_date desc, invoice_number desc`,
+    [p.tenantId, p.accountId],
+  );
+}
+
+export async function portalInvoice(tx: Tx, p: PortalPrincipal, id: string) {
+  const inv = await tx.one<Record<string, unknown>>(
+    `select id, invoice_number, doc_type, invoice_date, due_date, status, grand_total::float8 as grand_total, balance_due::float8 as balance_due, currency, buyer_name, notes, terms
+       from invoices where tenant_id = $1 and account_id = $2 and id = $3 and deleted_at is null and status <> 'draft'`,
+    [p.tenantId, p.accountId, id],
+  );
+  if (!inv) throw notFound('Invoice not found');
+  const lines = await tx.query(
+    `select name, hsn_sac, quantity::float8 as quantity, unit_price::float8 as unit_price, line_total::float8 as line_total from invoice_lines where tenant_id = $1 and order_id = $2 order by position`,
+    [p.tenantId, id],
+  );
+  return { ...inv, lines };
+}

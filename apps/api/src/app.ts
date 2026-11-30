@@ -7,6 +7,7 @@ import { areaGuard, authenticate, requestContext, tenantResolver } from './middl
 import { adminRoutes } from './routes/admin';
 import { aiRoutes } from './routes/ai';
 import { authRoutes } from './routes/auth';
+import { portalAdminRoutes, portalAuthedRoutes, portalPublicRoutes } from './routes/portal';
 import { crmRoutes } from './routes/crm';
 import { dataRoutes } from './routes/data';
 import { flowRoutes, rulesAdminRoutes } from './routes/flow';
@@ -103,6 +104,11 @@ export function createApp() {
   app.use('/api/auth/*', tenantResolver);
   app.route('/api/auth', authRoutes);
 
+  // customer self-service portal: tenant resolved by host, then its own token audience (not staff auth)
+  app.use('/api/portal/*', tenantResolver);
+  app.route('/api/portal', portalPublicRoutes);
+  app.route('/api/portal', portalAuthedRoutes);
+
   for (const path of ['/api/v1/*', '/api/ai/*', '/api/admin/*']) {
     app.use(path, tenantResolver, authenticate);
   }
@@ -114,6 +120,7 @@ export function createApp() {
   app.route('/api/v1', opsRoutes);
   app.route('/api/v1', fieldRoutes);
   app.route('/api/v1', billingRoutes);
+  app.route('/api/v1', portalAdminRoutes);
   app.route('/api/v1', organisationRoutes);
   app.route('/api/v1', dealBillingRoutes);
   app.route('/api/v1', booksRoutes);

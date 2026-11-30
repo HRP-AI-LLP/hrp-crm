@@ -163,6 +163,8 @@ export interface AppVariables {
   tenant: TenantInfo;
   principal: Principal;
   meta: TenantMeta;
+  /** set only on authenticated customer-portal requests (/api/portal/*) — an external customer login */
+  portal?: { portalUserId: string; accountId: string; sessionId: string; tenantId: string };
 }
 
 export type AppEnv = { Bindings: Env; Variables: AppVariables };
