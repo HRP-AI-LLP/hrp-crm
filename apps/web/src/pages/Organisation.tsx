@@ -968,6 +968,28 @@ function Dsc({ d }: { d: Json }) {
           )}
         </div>
       )}
+      {d.canManage && billing.data && (
+        <div className="panel" style={{ padding: 12, maxWidth: 560 }}>
+          <b>Generate the GST e-invoice automatically</b>
+          <label className="row small" style={{ marginTop: 6, gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={!!billing.data.autoEinvoice}
+              onChange={async (e) => {
+                try {
+                  await put('/api/admin/billing/settings', { autoEinvoice: e.target.checked });
+                  qc.invalidateQueries({ queryKey: ['billing-settings'] });
+                  toast('Saved');
+                } catch (err) {
+                  toast((err as Error).message, true);
+                }
+              }}
+            />
+            Get the IRN &amp; signed QR the moment an invoice is issued (zero-touch)
+          </label>
+          <small className="muted">Needs a connected GST Suvidha Provider under GST &amp; TDS → e-invoice. If the GSP isn’t set up or a document doesn’t qualify, the invoice still issues and the IRN is skipped (you can generate it by hand later).</small>
+        </div>
+      )}
       <h3 style={{ margin: '8px 0 0' }}>Paired signers</h3>
       {!signers.length ? (
         <span className="muted small">None. A signer is needed only for a certificate on a USB token.</span>

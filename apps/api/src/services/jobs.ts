@@ -26,6 +26,7 @@ export type Job =
   | { type: 'payment.razorpay'; tenantId: string; integrationId: string; event: unknown }
   | { type: 'telephony.incoming'; tenantId: string; integrationId: string; params: Record<string, string> }
   | { type: 'sdlc.advance'; tenantId: string; runId: string }
+  | { type: 'gst.einvoice'; tenantId: string; invoiceId: string }
   /** client documents on a project, read and summarised (services/project-docs.ts) */
   | { type: 'projectdoc.read'; tenantId: string; projectId: string; userId: string | null };
 

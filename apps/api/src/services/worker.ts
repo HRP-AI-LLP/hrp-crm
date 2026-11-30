@@ -20,7 +20,9 @@ import { afterInbound, applyStatuses } from './whatsapp';
 import { canContact, type ConsentState, isSuppressed } from './privacy';
 import { enqueue, eventJobs, type Job, type Waiter } from './jobs';
 import { recomputeRecord } from './computed';
-import { getRecord, readRowSystem, toDto } from './records';
+import { billingSettings } from './billing';
+import { generateIrn } from './gst/einvoice';
+import { getRecord, readRowSystem, type RecordCtx, toDto } from './records';
 import { routeInserted } from './routing';
 import { loadMeta } from './tenancy';
 import { runWorkflows } from './workflows';
@@ -61,6 +63,12 @@ export async function processJob(env: Env, job: Job, waiter: Waiter | null): Pro
         );
         // new leads are scored automatically (cheap rule-based score even without AI keys)
         if (job.event.objectKey === 'lead' && job.event.kind === 'created') followUps.push({ type: 'ai.score_lead', tenantId: tenant.id, leadId: job.event.recordId });
+        // zero-touch e-invoice: when an invoice is issued and the workspace opted in, generate the IRN
+        const statusChange = (job.event.changes as Record<string, unknown> | undefined)?.status;
+        if (job.event.objectKey === 'invoice' && job.event.kind === 'updated' && Array.isArray(statusChange) && statusChange[1] === 'issued') {
+          const auto = await db.tx({ ...sc, readOnly: true }, (tx) => billingSettings({ tx, meta, principal, tenantId: tenant.id })).then((s) => s.autoEinvoice).catch(() => false);
+          if (auto) followUps.push({ type: 'gst.einvoice', tenantId: tenant.id, invoiceId: job.event.recordId });
+        }
         await enqueue(env, waiter, followUps);
         return;
       }
@@ -69,6 +77,13 @@ export async function processJob(env: Env, job: Job, waiter: Waiter | null): Pro
           if (!(e instanceof AiUnavailableError)) throw e;
         });
         return;
+      case 'gst.einvoice': {
+        // best-effort: generateIrn skips invoices that already have an IRN or don't qualify, and a GSP
+        // failure (or no GSP configured) must not fail the job silently retrying forever — it's logged.
+        const deps = { env, ip: '', run: <T,>(fn: (ctx: RecordCtx) => Promise<T>) => db.tx(sc, (tx) => fn({ tx, meta, principal, tenantId: tenant.id })) };
+        await generateIrn(deps, job.invoiceId).catch((e) => console.error(JSON.stringify({ level: 'error', job: 'auto-einvoice', tenant: tenant.id, invoice: job.invoiceId, msg: (e as Error).message })));
+        return;
+      }
       case 'kb.index': {
         const doc = await db.tx({ ...sc, readOnly: true }, (tx) =>
           tx.one<{ id: string; body: string | null }>(`select d.id, d.content as body from kb_documents d where d.tenant_id = $1 and d.id = $2`, [tenant.id, job.documentId]),

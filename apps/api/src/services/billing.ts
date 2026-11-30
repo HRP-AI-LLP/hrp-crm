@@ -41,6 +41,8 @@ export interface BillingSettings {
   autoSignId: string;
   /** a DSC (.pfx) certificate that digitally signs each invoice automatically when it is issued */
   autoDscCertId: string;
+  /** generate the GST e-invoice (IRN + QR) automatically when an invoice is issued — needs a configured GSP */
+  autoEinvoice: boolean;
   ledgers: TallyLedgers;
 }
 
@@ -58,6 +60,7 @@ export async function billingSettings(ctx: RecordCtx): Promise<BillingSettings> 
     upiPayee: b.upiPayee ?? '',
     autoSignId: b.autoSignId ?? '',
     autoDscCertId: b.autoDscCertId ?? '',
+    autoEinvoice: b.autoEinvoice === true,
     ledgers: {
       sales: 'Sales', cgst: 'Output CGST', sgst: 'Output SGST', igst: 'Output IGST', roundOff: 'Round Off', bank: 'Bank',
       tds: 'TDS Receivable', gstTds: 'GST TDS Receivable', ld: 'Liquidated Damages', retention: 'Retention Money Receivable', bankCharges: 'Bank Charges',
