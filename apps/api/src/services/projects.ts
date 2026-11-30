@@ -749,6 +749,17 @@ export async function deleteBaseline(ctx: RecordCtx, projectId: string, baseline
 
 const daysBetween = (from: string | null, to: string | null): number | null => (from && to ? Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) : null);
 
+/** Fraction (0–1) of a baselined task that should be complete by `asOf`: linear across its planned
+ *  window; a task with only a due date is a step at that date; one with neither is treated as due now. */
+function scheduledFraction(pstart: string | null, pdue: string | null, asOf: string): number {
+  const t = Date.parse(`${asOf}T00:00:00Z`);
+  const s = pstart ? Date.parse(`${pstart}T00:00:00Z`) : null;
+  const e = pdue ? Date.parse(`${pdue}T00:00:00Z`) : null;
+  if (s != null && e != null && e > s) return Math.min(1, Math.max(0, (t - s) / (e - s)));
+  const d = e ?? s; // a milestone-like single date
+  return d != null ? (t >= d ? 1 : 0) : 1;
+}
+
 /** Compare a baseline to the live plan: per-task slip plus a project-level summary. */
 export async function baselineVariance(ctx: RecordCtx, projectId: string, baselineId: string) {
   await projectAccess(ctx, projectId);
@@ -757,12 +768,13 @@ export async function baselineVariance(ctx: RecordCtx, projectId: string, baseli
   const rows = await ctx.tx.query<{
     task_id: string | null; name: string; in_base: boolean; in_cur: boolean;
     pstart: string | null; pdue: string | null; pest: number | null;
-    cstart: string | null; cdue: string | null; cest: number | null; status: string | null; progress: number | null;
+    cstart: string | null; cdue: string | null; cest: number | null; status: string | null; progress: number | null; logged: number | null;
   }>(
     `select coalesce(t.id, bt.task_id) as task_id, coalesce(t.name, bt.name) as name,
             (bt.task_id is not null) as in_base, (t.id is not null) as in_cur,
             bt.start_date::text as pstart, bt.due_date::text as pdue, bt.estimate_hours::float8 as pest,
-            t.start_date::text as cstart, t.due_date::text as cdue, t.estimate_hours::float8 as cest, t.status, t.progress
+            t.start_date::text as cstart, t.due_date::text as cdue, t.estimate_hours::float8 as cest, t.status, t.progress,
+            (select coalesce(sum(e.minutes), 0)::float8 / 60 from time_entries e where e.tenant_id = $1 and e.task_id = t.id) as logged
        from (select * from project_baseline_tasks where tenant_id = $1 and baseline_id = $2) bt
        full outer join (select * from project_tasks where tenant_id = $1 and project_id = $3) t on t.id = bt.task_id
       order by coalesce(t.due_date, bt.due_date) nulls last, name`,
@@ -770,7 +782,18 @@ export async function baselineVariance(ctx: RecordCtx, projectId: string, baseli
   );
   let slipped = 0, ahead = 0, added = 0, removed = 0, worstSlip = 0;
   let estimateDelta = 0;
+  // earned-value (effort-based, in hours): BAC budget, EV earned, PV planned-to-date, AC actual spent
+  const asOf = today();
+  let bac = 0, ev = 0, pv = 0, ac = 0;
   const tasks = rows.map((r) => {
+    if (r.in_base && r.pest) {
+      bac += r.pest;
+      if (r.in_cur) {
+        ev += (r.pest * (r.status === 'done' ? 100 : r.progress ?? 0)) / 100;
+        ac += r.logged ?? 0;
+      }
+      pv += r.pest * scheduledFraction(r.pstart, r.pdue, asOf);
+    }
     const isAdded = r.in_cur && !r.in_base;
     const isRemoved = r.in_base && !r.in_cur;
     const finishSlip = daysBetween(r.pdue, r.cdue);
@@ -792,9 +815,22 @@ export async function baselineVariance(ctx: RecordCtx, projectId: string, baseli
       estimateDelta: estDelta, status: r.status, progress: r.progress,
     };
   });
+  const spi = pv > 0 ? r2(ev / pv) : null;
+  const cpi = ac > 0 ? r2(ev / ac) : null;
+  const eac = cpi && cpi > 0 ? r2(bac / cpi) : null;
+  const evm = bac > 0
+    ? {
+        unit: 'hours' as const, asOf,
+        bac: r2(bac), ev: r2(ev), pv: r2(pv), ac: r2(ac),
+        scheduleVarianceHours: r2(ev - pv), costVarianceHours: r2(ev - ac),
+        spi, cpi, eac, varianceAtCompletion: eac != null ? r2(bac - eac) : null,
+        percentComplete: bac > 0 ? r2((ev / bac) * 100) : null,
+      }
+    : null;
   return {
     baseline: { id: base.id, name: base.name, capturedAt: base.captured_at },
     summary: { tasks: tasks.length, slipped, ahead, added, removed, onTrack: tasks.length - slipped - ahead - added - removed, worstSlipDays: worstSlip, estimateDeltaHours: estimateDelta },
+    evm,
     tasks,
   };
 }

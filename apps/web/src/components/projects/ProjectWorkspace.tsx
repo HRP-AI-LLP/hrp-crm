@@ -725,6 +725,14 @@ function Gantt({ id, data, member }: { id: string; data: Json; member: boolean }
             {variance.summary.worstSlipDays ? <span className="muted"> · worst slip {variance.summary.worstSlipDays}d</span> : null}
           </span>
         )}
+        {baselineId && variance?.evm && (
+          <span className="small" style={{ marginLeft: 4 }} title="Earned value against this baseline (effort, in hours)">
+            <span className="muted">EVM:</span>{' '}
+            <span className={`chip${variance.evm.spi != null && variance.evm.spi < 1 ? ' bad' : variance.evm.spi != null ? ' good' : ''}`}>SPI {variance.evm.spi ?? '—'}</span>
+            <span className={`chip${variance.evm.cpi != null && variance.evm.cpi < 1 ? ' bad' : variance.evm.cpi != null ? ' good' : ''}`}>CPI {variance.evm.cpi ?? '—'}</span>
+            <span className="muted">{variance.evm.percentComplete ?? 0}% done · {variance.evm.ev}/{variance.evm.bac}h earned{variance.evm.eac != null ? ` · EAC ${variance.evm.eac}h` : ''}</span>
+          </span>
+        )}
       </div>
       <div style={{ display: 'flex', overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
         <div style={{ minWidth: LABEL, borderRight: '1px solid var(--line)' }}>
