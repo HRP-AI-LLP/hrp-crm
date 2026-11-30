@@ -54,6 +54,9 @@ export function LoginPage() {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const needsWorkspace = !probe.data?.tenant;
+  const ssoError = new URLSearchParams(window.location.search).get('sso_error');
+  const sso = useQuery({ queryKey: ['sso-methods'], queryFn: () => get<{ connections: { id: string; label: string }[] }>('/api/auth/sso'), enabled: !needsWorkspace, retry: false });
+  const ssoConns = sso.data?.connections ?? [];
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -140,10 +143,18 @@ export function LoginPage() {
             Password
             <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
           </label>
-          {err && <div className="field-error" role="alert">{err}</div>}
+          {(err || ssoError) && <div className="field-error" role="alert">{err ?? (ssoError && ssoError !== '1' ? ssoError : 'Single sign-on failed. Please try again.')}</div>}
           <button className="btn primary" disabled={busy}>
             {busy ? 'Signing in…' : 'Sign in'}
           </button>
+          {ssoConns.length > 0 && (
+            <div className="sso-methods">
+              <div className="sso-or"><span>or</span></div>
+              {ssoConns.map((cn) => (
+                <a key={cn.id} className="btn" href={`/api/auth/sso/start/${cn.id}`}>Sign in with {cn.label}</a>
+              ))}
+            </div>
+          )}
           <p className="muted small">
             <Link to={`/forgot-password${ws ? `?workspace=${encodeURIComponent(ws)}` : ''}`}>Forgot your password?</Link>
             {probe.data?.signupEnabled && (

@@ -85,8 +85,111 @@ export function SecurityPolicyTab() {
         </div>
       </section>
       <NetworkPolicy policy={data.policy} you={data.you} />
+      <SsoConnections />
       {me?.user.isOwner && <Backups />}
     </div>
+  );
+}
+
+type SsoConn = { id: string; label: string; issuer: string | null; client_id: string | null; enabled: boolean; auto_provision: boolean; allowed_domains: string[]; has_secret: boolean };
+
+/** Single sign-on (OIDC) — optional per workspace; password + authenticator stays the default. */
+function SsoConnections() {
+  const { data, refetch } = useQuery({ queryKey: ['sso-connections'], queryFn: () => get<{ items: SsoConn[] }>('/api/v1/sso-connections') });
+  const [edit, setEdit] = useState<SsoConn | 'new' | null>(null);
+  const toast = useToast();
+  return (
+    <section className="panel">
+      <div className="panel-head row between">
+        <div>
+          <h3>Single sign-on (SSO)</h3>
+          <p className="muted small">Let your team sign in with your identity provider (Microsoft Entra, Google Workspace, Okta or any OIDC provider). Optional — password + authenticator still works for everyone.</p>
+        </div>
+        <button className="btn sm" onClick={() => setEdit('new')}>Add provider</button>
+      </div>
+      <div className="panel-body stack">
+        {!data ? (
+          <Spinner />
+        ) : data.items.length === 0 ? (
+          <p className="muted small">No SSO providers configured.</p>
+        ) : (
+          <table className="data">
+            <thead><tr><th>Name</th><th>Issuer</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {data.items.map((s) => (
+                <tr key={s.id}>
+                  <td>{s.label}</td>
+                  <td className="small muted">{s.issuer}</td>
+                  <td>{s.enabled ? <span className="chip good">Enabled</span> : <span className="chip">Off</span>}{s.auto_provision && <span className="chip">auto-provision</span>}</td>
+                  <td className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                    <button className="btn sm ghost" onClick={() => setEdit(s)}>Edit</button>
+                    <button className="btn sm ghost" onClick={async () => { if (confirm(`Remove SSO provider "${s.label}"?`)) { try { await del(`/api/v1/sso-connections/${s.id}`); refetch(); } catch (e) { toast((e as Error).message, true); } } }}>Remove</button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {edit && <SsoForm conn={edit === 'new' ? null : edit} onClose={() => { setEdit(null); refetch(); }} />}
+    </section>
+  );
+}
+
+function SsoForm({ conn, onClose }: { conn: SsoConn | null; onClose: () => void }) {
+  const [f, setF] = useState({
+    label: conn?.label ?? '',
+    issuer: conn?.issuer ?? '',
+    clientId: conn?.client_id ?? '',
+    clientSecret: '',
+    enabled: conn?.enabled ?? false,
+    autoProvision: conn?.auto_provision ?? false,
+    allowedDomains: (conn?.allowed_domains ?? []).join(', '),
+  });
+  const toast = useToast();
+  return (
+    <Modal
+      title={conn ? 'Edit SSO provider' : 'Add SSO provider'}
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          disabled={!f.label.trim() || !f.issuer.trim() || !f.clientId.trim()}
+          onClick={async () => {
+            try {
+              const body = {
+                label: f.label.trim(),
+                issuer: f.issuer.trim(),
+                clientId: f.clientId.trim(),
+                clientSecret: f.clientSecret.trim() || undefined,
+                enabled: f.enabled,
+                autoProvision: f.autoProvision,
+                allowedDomains: f.allowedDomains.split(',').map((d) => d.trim()).filter(Boolean),
+              };
+              if (conn) await put(`/api/v1/sso-connections/${conn.id}`, body);
+              else await post('/api/v1/sso-connections', body);
+              toast('Saved');
+              onClose();
+            } catch (e) {
+              toast((e as Error).message, true);
+            }
+          }}
+        >
+          Save
+        </button>
+      }
+    >
+      <div className="modal-body stack">
+        <label className="field">Name<input value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="e.g. Company Microsoft 365" /></label>
+        <label className="field">Issuer URL<input value={f.issuer} onChange={(e) => setF({ ...f, issuer: e.target.value })} placeholder="https://login.microsoftonline.com/<tenant>/v2.0" /><span className="muted small">The OIDC issuer — we read {'{issuer}'}/.well-known/openid-configuration.</span></label>
+        <label className="field">Client ID<input value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })} /></label>
+        <label className="field">Client secret<input type="password" value={f.clientSecret} onChange={(e) => setF({ ...f, clientSecret: e.target.value })} placeholder={conn?.has_secret ? '•••••• (leave blank to keep)' : ''} /></label>
+        <label className="field">Auto-provision domains<input value={f.allowedDomains} onChange={(e) => setF({ ...f, allowedDomains: e.target.value })} placeholder="acme.com, acme.in" /><span className="muted small">When auto-provision is on, a first-time user with a verified email on these domains gets an account automatically.</span></label>
+        <label className="row small"><input type="checkbox" checked={f.autoProvision} onChange={(e) => setF({ ...f, autoProvision: e.target.checked })} /> Create accounts automatically on first sign-in</label>
+        <label className="row small"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Enabled (show on the sign-in page)</label>
+        <p className="muted small">Redirect/callback URL for your provider: <code>{window.location.origin}/api/auth/sso/callback</code></p>
+      </div>
+    </Modal>
   );
 }
 

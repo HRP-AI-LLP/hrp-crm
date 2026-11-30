@@ -8,6 +8,7 @@ import { adminRoutes } from './routes/admin';
 import { aiRoutes } from './routes/ai';
 import { authRoutes } from './routes/auth';
 import { portalAdminRoutes, portalAuthedRoutes, portalPublicRoutes } from './routes/portal';
+import { ssoAdminRoutes } from './routes/sso';
 import { crmRoutes } from './routes/crm';
 import { dataRoutes } from './routes/data';
 import { flowRoutes, rulesAdminRoutes } from './routes/flow';
@@ -121,6 +122,7 @@ export function createApp() {
   app.route('/api/v1', fieldRoutes);
   app.route('/api/v1', billingRoutes);
   app.route('/api/v1', portalAdminRoutes);
+  app.route('/api/v1', ssoAdminRoutes);
   app.route('/api/v1', organisationRoutes);
   app.route('/api/v1', dealBillingRoutes);
   app.route('/api/v1', booksRoutes);

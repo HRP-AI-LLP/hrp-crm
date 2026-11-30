@@ -11,6 +11,7 @@ import { ACCESS_TTL_SECONDS, REFRESH_TTL_SECONDS, signAccessToken } from '../lib
 import { authenticate, scope } from '../middleware';
 import { invalidatePrincipal } from '../services/tenancy';
 import { signedFileUrl } from '../services/files';
+import { publicSsoConnections, ssoCallback, ssoStart } from '../services/sso';
 
 /** One refresh cookie per workspace, so several workspaces can be signed in on the shared app host. */
 const refreshCookie = (slug: string) => `__Host-synapse_rt_${slug}`;
@@ -96,6 +97,30 @@ const sessionResponse = (c: Context<AppEnv>, r: { accessToken: string; user: { i
   });
 
 export const authRoutes = new Hono<AppEnv>()
+  // workforce SSO (optional, per-workspace). These run under tenantResolver only (no session yet).
+  .get('/sso', async (c) => c.json({ connections: await c.var.db.tx(scope(c, true), (tx) => publicSsoConnections(tx, c.var.tenant.id)) }))
+  .get('/sso/start/:connId', async (c) => {
+    const origin = new URL(c.req.url).origin;
+    const url = await c.var.db.tx(scope(c), (tx) => ssoStart(c.env, tx, c.var.tenant.id, origin, c.req.param('connId'), c.req.query('redirect') ?? null));
+    return c.redirect(url);
+  })
+  .get('/sso/callback', async (c) => {
+    const appUrl = appOrigin(c.env, c.req.url);
+    const code = c.req.query('code');
+    const state = c.req.query('state');
+    if (c.req.query('error') || !code || !state) return c.redirect(`${appUrl}/login?sso_error=1`);
+    try {
+      const origin = new URL(c.req.url).origin;
+      const dest = await c.var.db.tx(scope(c), async (tx) => {
+        const res = await ssoCallback(c.env, tx, c.var.tenant.id, origin, code, state);
+        await issueSession(c, tx, c.var.tenant.id, res.userId, null); // sets the refresh cookie
+        return res.redirectTo && res.redirectTo.startsWith('/') ? res.redirectTo : '/';
+      });
+      return c.redirect(`${appUrl}${dest}`);
+    } catch (e) {
+      return c.redirect(`${appUrl}/login?sso_error=${encodeURIComponent(e instanceof ApiError ? e.message : 'failed')}`);
+    }
+  })
   .post('/login', async (c) => {
     const body = loginSchema.parse(await c.req.json());
     const tenant = c.var.tenant;
