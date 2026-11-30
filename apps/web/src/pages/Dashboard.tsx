@@ -6,6 +6,9 @@ import { get } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { moneyShort } from '../lib/format';
 import { useMeta } from '../lib/hooks';
+import { assistSignal } from '../lib/assist';
+import { objectPerm } from '@synapse/shared';
+import { useState } from 'react';
 import { LeadInsights } from '../components/LeadInsights';
 import { RoleView } from '../components/RoleView';
 import { ServiceInsights } from '../components/ops/ServicePanels';
@@ -37,6 +40,7 @@ export function DashboardPage() {
     <>
       <TodayHero name={me?.user.fullName.split(' ')[0] ?? ''} />
       <TodayPanels />
+      <SuggestedForYou />
 
       <RoleView />
 
@@ -112,5 +116,31 @@ export function DashboardPage() {
       {meta?.objects.some((o) => o.key === 'ticket') && <ServiceInsights />}
       {meta?.objects.some((o) => o.key === 'lead') && <LeadInsights />}
     </>
+  );
+}
+
+/** "Suggested for you" — quick-create shortcuts for the records this person makes most often. */
+function SuggestedForYou() {
+  const { me } = useAuth();
+  const { data: meta } = useMeta();
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const { data } = useQuery({ queryKey: ['assist-home'], queryFn: () => get<{ create: { object: string; hits: number }[] }>('/api/v1/assist/home'), retry: false, staleTime: 5 * 60_000 });
+  const label = (key: string) => meta?.objects.find((o) => o.key === key)?.label ?? key;
+  const items = (data?.create ?? []).filter((s) => !hidden.has(s.object) && !!me && objectPerm(me.permissions, s.object).create && meta?.objects.some((o) => o.key === s.object));
+  if (!items.length) return null;
+  return (
+    <div className="assist-next" style={{ marginBottom: 18 }}>
+      <span className="assist-next-label">✨ Suggested for you</span>
+      {items.map((s) => (
+        <span key={s.object} className="assist-next-item">
+          <Link className="btn sm" to={`/o/${s.object}?new=1`} onClick={() => assistSignal({ kind: 'action', object: s.object, action: 'home-create' })}>
+            New {label(s.object).toLowerCase()}
+          </Link>
+          <button type="button" className="assist-x" title="Not useful — hide this" onClick={() => { setHidden((h) => new Set(h).add(s.object)); assistSignal({ kind: 'dismiss', sig: `home:${s.object}` }); }}>
+            ×
+          </button>
+        </span>
+      ))}
+    </div>
   );
 }

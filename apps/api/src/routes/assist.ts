@@ -11,7 +11,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireAdmin, scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { getAssistPrefs, rebuildNow, recordSignal, setAssistPrefs, signalSchema, suggestFields, suggestNext } from '../services/assist';
+import { getAssistPrefs, rebuildNow, recordSignal, setAssistPrefs, signalSchema, suggestFields, suggestHome, suggestNext } from '../services/assist';
 
 function rctx(c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx {
   return { tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id };
@@ -48,6 +48,10 @@ export const assistRoutes = new Hono<AppEnv>()
     if (c.var.principal.apiKey) return c.json({ ok: true });
     const b = signalSchema.parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => recordSignal(rctx(c, tx), b)));
+  })
+  .get('/assist/home', async (c) => {
+    if (c.var.principal.apiKey) return c.json({ create: [] });
+    return c.json({ create: await c.var.db.tx(scope(c, true), (tx) => suggestHome(rctx(c, tx))) });
   })
   .get('/assist/prefs', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => getAssistPrefs(rctx(c, tx)))))
   .put('/assist/prefs', async (c) => {

@@ -309,6 +309,26 @@ export async function suggestNext(ctx: RecordCtx, object: string): Promise<NextS
     .slice(0, 3);
 }
 
+export interface HomeSuggestion {
+  object: string;
+  hits: number;
+}
+
+/** "Suggested for you" on Home: the records this person creates most often, as quick-create shortcuts. */
+export async function suggestHome(ctx: RecordCtx): Promise<HomeSuggestion[]> {
+  if (!(await getAssistPrefs(ctx)).enabled) return [];
+  const rows = await ctx.tx.query<{ object_key: string; n: string }>(
+    `select object_key, count(*)::text n from audit_logs
+       where tenant_id = $1 and actor_id = $2 and action = 'create' and object_key is not null and created_at > now() - interval '90 days'
+       group by object_key order by count(*) desc limit 8`,
+    [ctx.tenantId, ctx.principal.user.id],
+  );
+  const dismissed = new Set(
+    (await ctx.tx.query<{ sig: string }>(`select sig from assist_events where tenant_id = $1 and user_id = $2 and kind = 'dismiss' and sig like 'home:%'`, [ctx.tenantId, ctx.principal.user.id])).map((r) => r.sig),
+  );
+  return rows.filter((r) => Number(r.n) >= 2 && !dismissed.has(`home:${r.object_key}`)).map((r) => ({ object: r.object_key, hits: Number(r.n) }));
+}
+
 /* ───────────────────────── signals from the UI ───────────────────────── */
 
 export const signalSchema = z.object({
