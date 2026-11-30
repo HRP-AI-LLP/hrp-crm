@@ -17,13 +17,29 @@ import type { AppEnv } from '../env';
 import { notFound, unauthorized } from '../lib/errors';
 import { scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { invitePortalUser, listPortalUsers, portalFromToken, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalRefresh, portalSetPassword, resetPortalUser, setPortalUserStatus } from '../services/portal';
+import { invitePortalUser, listPortalUsers, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalRefresh, portalSetPassword, portalTicket, portalTickets, resetPortalUser, setPortalUserStatus } from '../services/portal';
+import { actionEmail, appOrigin, mailerConfigured, sendPlatformMail } from '../services/mailer';
 
 const uuid = z.string().uuid();
 const clientIp = (c: { req: { header(n: string): string | undefined } }) => c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
 const portalCookie = (c: Context<AppEnv>) => `portal_rt_${c.var.tenant.slug}`;
 const setPortalRefresh = (c: Context<AppEnv>, token: string) => setCookie(c, portalCookie(c), token, { path: '/api/portal', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: REFRESH_TTL_SECONDS });
 const requireCsrf = (c: Context<AppEnv>) => { if (c.req.header('x-requested-with') !== 'synapse') throw new ApiError(403, 'csrf', 'Missing X-Requested-With header'); };
+
+/** Email the customer their one-time portal link, if the workspace has email configured. Returns whether it was sent. */
+async function sendPortalLink(c: Context<AppEnv>, email: string, token: string, kind: 'invite' | 'reset'): Promise<boolean> {
+  if (!mailerConfigured(c.env)) return false;
+  const url = `${appOrigin(c.env, c.req.url)}/customer-portal?token=${token}`;
+  const invite = kind === 'invite';
+  const mail = actionEmail({
+    heading: invite ? `Your ${c.var.tenant.name} portal access` : 'Reset your portal password',
+    intro: invite ? `${c.var.tenant.name} has set up a self-service portal where you can view your invoices, orders and raise support requests. Set a password to get started.` : `A password reset was requested for your ${c.var.tenant.name} portal account.`,
+    cta: invite ? 'Set your password' : 'Reset password',
+    url,
+    footer: 'This link expires in 7 days and can be used once.',
+  });
+  return sendPlatformMail(c.env, { to: email, subject: invite ? `Set up your ${c.var.tenant.name} portal access` : 'Reset your portal password', html: mail.html, text: mail.text }).catch(() => false);
+}
 const rctx = (c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id });
 const portalOf = (c: { var: AppEnv['Variables'] }) => {
   const p = c.var.portal;
@@ -78,6 +94,34 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
     const id = c.req.param('id');
     if (!uuid.safeParse(id).success) throw notFound();
     return c.json(await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalInvoice(tx, portalOf(c), id)));
+  })
+  .use('/portal/orders', portalAuth)
+  .use('/portal/orders/*', portalAuth)
+  .use('/portal/tickets', portalAuth)
+  .use('/portal/tickets/*', portalAuth)
+  .use('/portal/documents', portalAuth)
+  .use('/portal/documents/*', portalAuth)
+  .get('/portal/orders', async (c) => c.json({ items: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalOrders(tx, portalOf(c))) }))
+  .get('/portal/orders/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!uuid.safeParse(id).success) throw notFound();
+    return c.json(await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalOrder(tx, portalOf(c), id)));
+  })
+  .get('/portal/tickets', async (c) => c.json({ items: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalTickets(tx, portalOf(c))) }))
+  .post('/portal/tickets', async (c) => {
+    const b = z.object({ subject: z.string().trim().min(1).max(200), description: z.string().max(10000).nullish(), priority: z.enum(['low', 'normal', 'high', 'urgent']).nullish() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => portalCreateTicket(tx, portalOf(c), b)), 201);
+  })
+  .get('/portal/tickets/:id', async (c) => {
+    const id = c.req.param('id');
+    if (!uuid.safeParse(id).success) throw notFound();
+    return c.json(await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalTicket(tx, portalOf(c), id)));
+  })
+  .get('/portal/documents', async (c) => c.json({ items: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalDocuments(tx, portalOf(c))) }))
+  .get('/portal/documents/:id/url', async (c) => {
+    const id = c.req.param('id');
+    if (!uuid.safeParse(id).success) throw notFound();
+    return c.json({ url: await portalFileUrl(c.env, c.var.db, portalOf(c), id) });
   });
 
 const qUuid = (c: { req: { param: (k: string) => string } }, k = 'id') => {
@@ -91,9 +135,16 @@ export const portalAdminRoutes = new Hono<AppEnv>()
   .get('/accounts/:id/portal-users', async (c) => c.json({ items: await c.var.db.tx(scope(c, true), (tx) => listPortalUsers(rctx(c, tx), qUuid(c))) }))
   .post('/accounts/:id/portal-users', async (c) => {
     const b = z.object({ email: z.string().trim().min(3).max(254), fullName: z.string().trim().max(160).nullish() }).parse(await c.req.json());
-    return c.json(await c.var.db.tx(scope(c), (tx) => invitePortalUser(rctx(c, tx), qUuid(c), b)), 201);
+    const r = await c.var.db.tx(scope(c), (tx) => invitePortalUser(rctx(c, tx), qUuid(c), b));
+    const emailed = await sendPortalLink(c, b.email, r.inviteToken, 'invite');
+    return c.json({ ...r, emailed }, 201);
   })
-  .post('/portal-users/:id/reset', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => resetPortalUser(rctx(c, tx), qUuid(c)))))
+  .post('/portal-users/:id/reset', async (c) => {
+    const r = await c.var.db.tx(scope(c), (tx) => resetPortalUser(rctx(c, tx), qUuid(c)));
+    const email = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ email: string }>(`select email from portal_users where tenant_id = $1 and id = $2`, [c.var.tenant.id, r.id]));
+    const emailed = email ? await sendPortalLink(c, email.email, r.resetToken, 'reset') : false;
+    return c.json({ ...r, emailed });
+  })
   .put('/portal-users/:id/status', async (c) => {
     const b = z.object({ status: z.enum(['active', 'disabled']) }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => setPortalUserStatus(rctx(c, tx), qUuid(c), b.status)));

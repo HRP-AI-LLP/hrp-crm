@@ -152,17 +152,18 @@ function ActivateForm({ token }: { token: string }) {
   );
 }
 
+type Order = { id: string; order_number: string | null; status: string; fulfilment_status: string; payment_status: string; order_date: string; expected_delivery_date: string | null; grand_total: number; currency: string };
+type Ticket = { id: string; ticket_number: string | null; name: string; status: string; priority: string; created_at: string };
+type Doc = { id: string; name: string; content_type: string; size: number; kind: string; object_key: string; created_at: string };
+type Tab = 'invoices' | 'orders' | 'tickets' | 'documents';
+
 function PortalHome({ me, onOut }: { me: Me; onOut: () => void }) {
-  const [invoices, setInvoices] = useState<Invoice[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    pfetch<{ items: Invoice[] }>('/api/portal/invoices').then((r) => setInvoices(r.items)).catch((e) => setErr((e as Error).message));
-  }, []);
+  const [tab, setTab] = useState<Tab>('invoices');
   const logout = async () => {
     await pfetch('/api/portal/logout', { method: 'POST' }).catch(() => {});
     onOut();
   };
-  const outstanding = (invoices ?? []).reduce((s, i) => s + (i.doc_type === 'credit_note' ? 0 : i.balance_due), 0);
+  const TABS: [Tab, string][] = [['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['documents', 'Documents']];
   return (
     <div>
       <div className="portal-top">
@@ -172,37 +173,153 @@ function PortalHome({ me, onOut }: { me: Me; onOut: () => void }) {
         </div>
         <button className="portal-link" onClick={() => void logout()}>Sign out</button>
       </div>
-      {err && <div className="portal-err">{err}</div>}
-      <div className="portal-kpi">
-        <div><span>Outstanding</span><b>{money(outstanding)}</b></div>
-        <div><span>Invoices</span><b>{invoices?.length ?? '—'}</b></div>
+      <div className="portal-tabs">
+        {TABS.map(([k, l]) => (
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
+        ))}
       </div>
-      <h2>Invoices</h2>
-      {!invoices ? (
-        <p className="muted">Loading…</p>
-      ) : invoices.length === 0 ? (
-        <p className="muted">No invoices yet.</p>
-      ) : (
+      {tab === 'invoices' && <Invoices />}
+      {tab === 'orders' && <Orders />}
+      {tab === 'tickets' && <Tickets />}
+      {tab === 'documents' && <Documents />}
+    </div>
+  );
+}
+
+function useList<T>(path: string) {
+  const [data, setData] = useState<T[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const load = useCallback(() => { pfetch<{ items: T[] }>(path).then((r) => setData(r.items)).catch((e) => setErr((e as Error).message)); }, [path]);
+  useEffect(() => { load(); }, [load]);
+  return { data, err, reload: load };
+}
+
+function Invoices() {
+  const { data, err } = useList<Invoice>('/api/portal/invoices');
+  const outstanding = (data ?? []).reduce((s, i) => s + (i.doc_type === 'credit_note' ? 0 : i.balance_due), 0);
+  return (
+    <>
+      {err && <div className="portal-err">{err}</div>}
+      <div className="portal-kpi"><div><span>Outstanding</span><b>{money(outstanding)}</b></div><div><span>Invoices</span><b>{data?.length ?? '—'}</b></div></div>
+      {!data ? <p className="muted">Loading…</p> : data.length === 0 ? <p className="muted">No invoices yet.</p> : (
         <table className="portal-table">
-          <thead>
-            <tr><th>Number</th><th>Date</th><th>Due</th><th>Status</th><th style={{ textAlign: 'right' }}>Total</th><th style={{ textAlign: 'right' }}>Balance</th></tr>
-          </thead>
+          <thead><tr><th>Number</th><th>Date</th><th>Due</th><th>Status</th><th style={{ textAlign: 'right' }}>Total</th><th style={{ textAlign: 'right' }}>Balance</th></tr></thead>
           <tbody>
-            {invoices.map((i) => (
+            {data.map((i) => (
               <tr key={i.id}>
                 <td>{i.invoice_number ?? '—'}{i.doc_type === 'credit_note' && <span className="portal-tag">credit note</span>}</td>
-                <td>{i.invoice_date}</td>
-                <td>{i.due_date ?? '—'}</td>
-                <td>{STATUS[i.status] ?? i.status}</td>
-                <td style={{ textAlign: 'right' }}>{money(i.grand_total, i.currency)}</td>
-                <td style={{ textAlign: 'right' }}>{money(i.balance_due, i.currency)}</td>
+                <td>{i.invoice_date}</td><td>{i.due_date ?? '—'}</td><td>{STATUS[i.status] ?? i.status}</td>
+                <td style={{ textAlign: 'right' }}>{money(i.grand_total, i.currency)}</td><td style={{ textAlign: 'right' }}>{money(i.balance_due, i.currency)}</td>
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      <p className="muted portal-foot">Orders, support tickets and document downloads are coming to this portal soon.</p>
+    </>
+  );
+}
+
+function Orders() {
+  const { data, err } = useList<Order>('/api/portal/orders');
+  return (
+    <>
+      {err && <div className="portal-err">{err}</div>}
+      {!data ? <p className="muted">Loading…</p> : data.length === 0 ? <p className="muted">No orders yet.</p> : (
+        <table className="portal-table">
+          <thead><tr><th>Order</th><th>Date</th><th>Delivery</th><th>Status</th><th>Fulfilment</th><th style={{ textAlign: 'right' }}>Total</th></tr></thead>
+          <tbody>
+            {data.map((o) => (
+              <tr key={o.id}>
+                <td>{o.order_number ?? '—'}</td><td>{o.order_date}</td><td>{o.expected_delivery_date ?? '—'}</td>
+                <td>{o.status.replace(/_/g, ' ')}</td><td>{o.fulfilment_status.replace(/_/g, ' ')}</td>
+                <td style={{ textAlign: 'right' }}>{money(o.grand_total, o.currency)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+function Tickets() {
+  const { data, err, reload } = useList<Ticket>('/api/portal/tickets');
+  const [raise, setRaise] = useState(false);
+  return (
+    <>
+      <div className="portal-row"><h2>Support requests</h2><button className="portal-btn sm" onClick={() => setRaise(true)}>Raise a request</button></div>
+      {err && <div className="portal-err">{err}</div>}
+      {raise && <RaiseTicket onDone={() => { setRaise(false); reload(); }} onCancel={() => setRaise(false)} />}
+      {!data ? <p className="muted">Loading…</p> : data.length === 0 ? <p className="muted">No support requests yet.</p> : (
+        <table className="portal-table">
+          <thead><tr><th>Ref</th><th>Subject</th><th>Priority</th><th>Status</th><th>Raised</th></tr></thead>
+          <tbody>
+            {data.map((t) => (
+              <tr key={t.id}><td>{t.ticket_number ?? '—'}</td><td>{t.name}</td><td>{t.priority}</td><td>{t.status.replace(/_/g, ' ')}</td><td>{t.created_at.slice(0, 10)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
+  );
+}
+
+function RaiseTicket({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [subject, setSubject] = useState('');
+  const [description, setDescription] = useState('');
+  const [priority, setPriority] = useState('normal');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await pfetch('/api/portal/tickets', { method: 'POST', body: { subject, description: description || null, priority } });
+      onDone();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="portal-panel">
+      {err && <div className="portal-err">{err}</div>}
+      <label>Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
+      <label>Details<textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+      <label>Priority<select value={priority} onChange={(e) => setPriority(e.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+      <div className="portal-row">
+        <button className="portal-btn" disabled={busy || !subject.trim()} onClick={() => void submit()}>{busy ? 'Sending…' : 'Submit request'}</button>
+        <button className="portal-link" onClick={onCancel}>Cancel</button>
+      </div>
     </div>
+  );
+}
+
+function Documents() {
+  const { data, err } = useList<Doc>('/api/portal/documents');
+  const open = async (id: string) => {
+    try {
+      const r = await pfetch<{ url: string }>(`/api/portal/documents/${id}/url`);
+      window.open(r.url, '_blank', 'noopener');
+    } catch (e) {
+      alert((e as Error).message);
+    }
+  };
+  return (
+    <>
+      {err && <div className="portal-err">{err}</div>}
+      {!data ? <p className="muted">Loading…</p> : data.length === 0 ? <p className="muted">No documents available.</p> : (
+        <table className="portal-table">
+          <thead><tr><th>Name</th><th>Type</th><th>Added</th><th /></tr></thead>
+          <tbody>
+            {data.map((d) => (
+              <tr key={d.id}><td>{d.name}</td><td>{d.object_key}</td><td>{d.created_at.slice(0, 10)}</td><td style={{ textAlign: 'right' }}><button className="portal-link" onClick={() => void open(d.id)}>Download</button></td></tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </>
   );
 }
 
@@ -227,6 +344,14 @@ const portalCss = `
 .portal-table td{border-bottom:1px solid #f1f5f9;padding:10px 8px}
 .portal-tag{margin-left:6px;font-size:11px;background:#eef2ff;color:#4f46e5;border-radius:6px;padding:1px 6px}
 .portal-foot{margin-top:20px;font-size:13px}
+.portal-tabs{display:flex;gap:4px;border-bottom:1px solid #e2e8f0;margin:4px 0 16px;flex-wrap:wrap}
+.portal-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;font-size:14px;font-weight:600;color:#64748b;cursor:pointer}
+.portal-tabs button.on{color:#4f46e5;border-bottom-color:#4f46e5}
+.portal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0}
+.portal-panel{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
+.portal-panel label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#475569}
+.portal-panel input,.portal-panel select,.portal-panel textarea{padding:9px 11px;border:1px solid #cbd5e1;border-radius:9px;font-size:14px;font-family:inherit}
+.portal-btn.sm{padding:7px 12px;font-size:13px}
 .muted{color:#64748b}
-@media (prefers-color-scheme:dark){.portal-wrap{background:#0b1120;color:#e2e8f0}.portal-card{background:#111827;border-color:#1f2937}.portal-kpi>div,.portal-form input{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-table th{color:#94a3b8}}
+@media (prefers-color-scheme:dark){.portal-wrap{background:#0b1120;color:#e2e8f0}.portal-card{background:#111827;border-color:#1f2937}.portal-kpi>div,.portal-form input,.portal-panel,.portal-panel input,.portal-panel select,.portal-panel textarea{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-table th{color:#94a3b8}.portal-tabs{border-color:#1f2937}}
 `;

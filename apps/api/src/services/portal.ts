@@ -18,6 +18,8 @@ import { REFRESH_TTL_SECONDS, signPortalToken, verifyPortalToken } from '../lib/
 import type { Env } from '../env';
 import type { Db, Tx } from '../lib/db';
 import { hasAdmin } from '@synapse/shared';
+import { nextDocumentNumber } from './numbering';
+import { signedFileUrl } from './files';
 import type { RecordCtx } from './records';
 
 const MAX_FAILED = 5;
@@ -193,6 +195,79 @@ export async function portalInvoices(tx: Tx, p: PortalPrincipal) {
       order by invoice_date desc, invoice_number desc`,
     [p.tenantId, p.accountId],
   );
+}
+
+/* orders & delivery */
+export async function portalOrders(tx: Tx, p: PortalPrincipal) {
+  return tx.query<Record<string, unknown>>(
+    `select id, order_number, status, fulfilment_status, payment_status, order_date, expected_delivery_date, grand_total::float8 as grand_total, currency
+       from sales_orders where tenant_id = $1 and account_id = $2 and deleted_at is null and status <> 'draft'
+      order by order_date desc, order_number desc`,
+    [p.tenantId, p.accountId],
+  );
+}
+export async function portalOrder(tx: Tx, p: PortalPrincipal, id: string) {
+  const o = await tx.one<Record<string, unknown>>(
+    `select id, order_number, status, fulfilment_status, payment_status, order_date, expected_delivery_date, grand_total::float8 as grand_total, currency, notes
+       from sales_orders where tenant_id = $1 and account_id = $2 and id = $3 and deleted_at is null and status <> 'draft'`,
+    [p.tenantId, p.accountId, id],
+  );
+  if (!o) throw notFound('Order not found');
+  const lines = await tx.query(`select name, quantity::float8 as quantity, unit_price::float8 as unit_price, line_total::float8 as line_total from sales_order_lines where tenant_id = $1 and order_id = $2 order by position`, [p.tenantId, id]);
+  return { ...o, lines };
+}
+
+/* support tickets */
+export async function portalTickets(tx: Tx, p: PortalPrincipal) {
+  return tx.query<Record<string, unknown>>(
+    `select id, ticket_number, name, status, priority, created_at from tickets where tenant_id = $1 and account_id = $2 and deleted_at is null order by created_at desc`,
+    [p.tenantId, p.accountId],
+  );
+}
+export async function portalTicket(tx: Tx, p: PortalPrincipal, id: string) {
+  const t = await tx.one<Record<string, unknown>>(`select id, ticket_number, name, status, priority, description, created_at from tickets where tenant_id = $1 and account_id = $2 and id = $3 and deleted_at is null`, [p.tenantId, p.accountId, id]);
+  if (!t) throw notFound('Ticket not found');
+  return t;
+}
+export async function portalCreateTicket(tx: Tx, p: PortalPrincipal, input: { subject: string; description?: string | null; priority?: string | null }) {
+  const subject = input.subject.trim();
+  if (!subject) throw badRequest('A subject is required');
+  const priority = ['low', 'normal', 'high', 'urgent'].includes(input.priority ?? '') ? input.priority : 'normal';
+  const number = await nextDocumentNumber({ tx, tenantId: p.tenantId }, 'ticket');
+  const r = await tx.one<{ id: string }>(
+    `insert into tickets (tenant_id, ticket_number, name, description, priority, status, channel, account_id)
+     values ($1, $2, $3, $4, $5, 'new', 'web', $6) returning id`,
+    [p.tenantId, number, subject.slice(0, 200), (input.description ?? '').slice(0, 10000) || null, priority, p.accountId],
+  );
+  return { id: r!.id, ticketNumber: number };
+}
+
+/* documents — files attached to the customer's own account, invoices and orders */
+export async function portalDocuments(tx: Tx, p: PortalPrincipal) {
+  return tx.query<Record<string, unknown>>(
+    `select f.id, f.name, f.content_type, f.size_bytes::float8 as size, f.kind, f.object_key, f.created_at
+       from files f
+      where f.tenant_id = $1 and f.deleted_at is null
+        and ( (f.object_key = 'account' and f.record_id = $2)
+           or (f.object_key = 'invoice' and f.record_id in (select id from invoices where tenant_id = $1 and account_id = $2 and deleted_at is null and status <> 'draft'))
+           or (f.object_key = 'sales_order' and f.record_id in (select id from sales_orders where tenant_id = $1 and account_id = $2 and deleted_at is null and status <> 'draft')) )
+      order by f.created_at desc`,
+    [p.tenantId, p.accountId],
+  );
+}
+/** Verify a file is within this customer's scope before handing back a short-lived download URL. */
+export async function portalFileUrl(env: Env, db: Db, p: PortalPrincipal, fileId: string): Promise<string> {
+  const ok = await db.tx({ tenantId: p.tenantId, readOnly: true }, (tx) =>
+    tx.one<{ id: string }>(
+      `select f.id from files f where f.tenant_id = $1 and f.id = $3 and f.deleted_at is null
+        and ( (f.object_key = 'account' and f.record_id = $2)
+           or (f.object_key = 'invoice' and f.record_id in (select id from invoices where tenant_id = $1 and account_id = $2))
+           or (f.object_key = 'sales_order' and f.record_id in (select id from sales_orders where tenant_id = $1 and account_id = $2)) )`,
+      [p.tenantId, p.accountId, fileId],
+    ),
+  );
+  if (!ok) throw notFound('Document not found');
+  return signedFileUrl(env, p.tenantId, fileId, false);
 }
 
 export async function portalInvoice(tx: Tx, p: PortalPrincipal, id: string) {
