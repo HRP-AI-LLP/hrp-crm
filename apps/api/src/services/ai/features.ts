@@ -19,6 +19,9 @@ export interface AiCtx {
   userId: string | null;
   requestId?: string;
   meta: TenantMeta;
+  /** Background/automated runs (e.g. AI delivery) are metered but exempt from the per-person daily cap,
+   *  which is meant for interactive chat — a single multi-step run can legitimately far exceed it. */
+  uncapped?: boolean;
 }
 
 const scope = (ctx: AiCtx, readOnly = false) => ({ tenantId: ctx.tenantId, userId: ctx.userId, requestId: ctx.requestId ?? null, readOnly });
@@ -54,8 +57,8 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
         )
       : null,
   }));
-  // owners are never capped; otherwise a person's own cap, or the org default
-  const cap = userCap?.owner ? 0 : Number(userCap?.lim ?? ctx.env.AI_DAILY_TOKENS_PER_USER ?? 0);
+  // owners and background runs are never capped; otherwise a person's own cap, or the org default
+  const cap = userCap?.owner || ctx.uncapped ? 0 : Number(userCap?.lim ?? ctx.env.AI_DAILY_TOKENS_PER_USER ?? 0);
   if (cap > 0 && Number(userCap?.usedtok ?? 0) >= cap)
     throw tooMany(`You have reached your daily AI limit of ${cap.toLocaleString()} tokens. It resets in 24 hours; an admin can change it in Settings → AI models.`);
   const platformQuotaLeft = Number(used?.n ?? 0) < limit;

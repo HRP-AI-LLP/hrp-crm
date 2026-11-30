@@ -1133,7 +1133,8 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   sc.userId = run.created_by;
   const meta = await db.tx({ ...sc, readOnly: true }, async (tx) => (await actAs(env, tx, tenantId, run.created_by!, 'sdlc'))?.meta ?? null);
   if (!meta) return;
-  const ai: AiCtx = { env, db, tenantId, userId: run.created_by, meta };
+  // an autonomous delivery run is metered against its creator but not throttled by their interactive chat cap
+  const ai: AiCtx = { env, db, tenantId, userId: run.created_by, meta, uncapped: true };
   const again = () => enqueue(env, waiter, [{ type: 'sdlc.advance', tenantId, runId }]);
 
   if (run.status === 'planning') {
