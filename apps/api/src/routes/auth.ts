@@ -11,7 +11,7 @@ import { ACCESS_TTL_SECONDS, REFRESH_TTL_SECONDS, signAccessToken } from '../lib
 import { authenticate, scope } from '../middleware';
 import { invalidatePrincipal } from '../services/tenancy';
 import { signedFileUrl } from '../services/files';
-import { publicSsoConnections, ssoCallback, ssoStart } from '../services/sso';
+import { publicSsoConnections, samlAcs, samlSpMetadata, ssoCallback, ssoStart } from '../services/sso';
 
 /** One refresh cookie per workspace, so several workspaces can be signed in on the shared app host. */
 const refreshCookie = (slug: string) => `__Host-synapse_rt_${slug}`;
@@ -113,6 +113,32 @@ export const authRoutes = new Hono<AppEnv>()
       const origin = new URL(c.req.url).origin;
       const dest = await c.var.db.tx(scope(c), async (tx) => {
         const res = await ssoCallback(c.env, tx, c.var.tenant.id, origin, code, state);
+        await issueSession(c, tx, c.var.tenant.id, res.userId, null); // sets the refresh cookie
+        return res.redirectTo && res.redirectTo.startsWith('/') ? res.redirectTo : '/';
+      });
+      return c.redirect(`${appUrl}${dest}`);
+    } catch (e) {
+      return c.redirect(`${appUrl}/login?sso_error=${encodeURIComponent(e instanceof ApiError ? e.message : 'failed')}`);
+    }
+  })
+  // SAML SP metadata (public) — admins hand this to their IdP during setup.
+  .get('/sso/saml/metadata', (c) => c.body(samlSpMetadata(new URL(c.req.url).origin), 200, { 'content-type': 'application/samlmetadata+xml' }))
+  // SAML Assertion Consumer Service — the IdP POSTs the signed response here (HTTP-POST binding).
+  .post('/sso/saml/acs', async (c) => {
+    const appUrl = appOrigin(c.env, c.req.url);
+    let form: FormData;
+    try {
+      form = await c.req.formData();
+    } catch {
+      return c.redirect(`${appUrl}/login?sso_error=1`);
+    }
+    const samlResponse = form.get('SAMLResponse');
+    const relayState = form.get('RelayState');
+    if (typeof samlResponse !== 'string') return c.redirect(`${appUrl}/login?sso_error=1`);
+    try {
+      const origin = new URL(c.req.url).origin;
+      const dest = await c.var.db.tx(scope(c), async (tx) => {
+        const res = await samlAcs(c.env, tx, c.var.tenant.id, origin, samlResponse, typeof relayState === 'string' ? relayState : null);
         await issueSession(c, tx, c.var.tenant.id, res.userId, null); // sets the refresh cookie
         return res.redirectTo && res.redirectTo.startsWith('/') ? res.redirectTo : '/';
       });

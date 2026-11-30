@@ -14,6 +14,44 @@ import { decryptSecret, encryptSecret, randomToken } from '../lib/crypto';
 import type { Env } from '../env';
 import type { Tx } from '../lib/db';
 import type { RecordCtx } from './records';
+import { buildAuthnRedirect, type SamlSpConfig, spMetadata, validateSamlResponse } from './saml';
+
+/** This SP's SAML identifiers, derived from the app origin (one per workspace host). */
+function samlSp(origin: string, conn: { saml_entity_id: string | null; saml_sso_url: string | null; saml_cert: string | null }): SamlSpConfig {
+  return {
+    idpEntityId: conn.saml_entity_id ?? '',
+    ssoUrl: conn.saml_sso_url ?? '',
+    cert: conn.saml_cert ?? '',
+    spEntityId: `${origin}/api/auth/sso/saml/metadata`,
+    acsUrl: `${origin}/api/auth/sso/saml/acs`,
+  };
+}
+
+/** SP metadata XML for a workspace host (handed to the IdP during setup). */
+export function samlSpMetadata(origin: string): string {
+  return spMetadata({ spEntityId: `${origin}/api/auth/sso/saml/metadata`, acsUrl: `${origin}/api/auth/sso/saml/acs` });
+}
+
+/** Resolve an SSO identity to a user, provisioning just-in-time when the workspace allows it. */
+async function resolveOrProvision(
+  tx: Tx,
+  tenantId: string,
+  email: string,
+  name: string,
+  conn: { auto_provision: boolean; default_role_id: string | null; allowed_domains: string[] },
+): Promise<string> {
+  const existing = await tx.one<{ id: string; status: string }>(`select id, status from users where tenant_id = $1 and lower(email) = $2`, [tenantId, email]);
+  if (existing) {
+    if (existing.status === 'disabled') throw forbidden('This account is disabled. Contact your administrator.');
+    return existing.id;
+  }
+  if (!conn.auto_provision) throw forbidden('No SanchalanOS account exists for this email. Ask your administrator to invite you.');
+  const domain = email.split('@')[1] ?? '';
+  if (conn.allowed_domains.length && !conn.allowed_domains.includes(domain)) throw forbidden('Your email domain is not allowed to sign in automatically. Ask your administrator to invite you.');
+  const u = await tx.one<{ id: string }>(`insert into users (tenant_id, email, full_name, status) values ($1, $2, $3, 'active') returning id`, [tenantId, email, name]);
+  if (conn.default_role_id) await tx.query(`insert into user_roles (tenant_id, user_id, role_id) values ($1, $2, $3) on conflict do nothing`, [tenantId, u!.id, conn.default_role_id]);
+  return u!.id;
+}
 
 function assertAdmin(ctx: RecordCtx) {
   if (!hasAdmin(ctx.principal.permissions, 'settings')) throw forbidden('Managing SSO needs the settings admin permission');
@@ -52,8 +90,9 @@ async function discover(issuer: string): Promise<Discovery> {
 
 export async function listSsoConnections(ctx: RecordCtx) {
   assertAdmin(ctx);
-  return ctx.tx.query<{ id: string; label: string; protocol: string; issuer: string | null; client_id: string | null; enabled: boolean; auto_provision: boolean; default_role_id: string | null; allowed_domains: string[]; has_secret: boolean }>(
-    `select id, label, protocol, issuer, client_id, enabled, auto_provision, default_role_id, allowed_domains, client_secret_ciphertext is not null as has_secret
+  return ctx.tx.query<{ id: string; label: string; protocol: string; issuer: string | null; client_id: string | null; saml_entity_id: string | null; saml_sso_url: string | null; enabled: boolean; auto_provision: boolean; default_role_id: string | null; allowed_domains: string[]; has_secret: boolean; has_cert: boolean }>(
+    `select id, label, protocol, issuer, client_id, saml_entity_id, saml_sso_url, enabled, auto_provision, default_role_id, allowed_domains,
+            client_secret_ciphertext is not null as has_secret, saml_cert is not null as has_cert
        from sso_connections where tenant_id = $1 order by created_at`,
     [ctx.tenantId],
   );
@@ -61,9 +100,13 @@ export async function listSsoConnections(ctx: RecordCtx) {
 
 export interface SsoConnectionInput {
   label: string;
+  protocol?: 'oidc' | 'saml';
   issuer?: string | null;
   clientId?: string | null;
   clientSecret?: string | null;
+  samlEntityId?: string | null;
+  samlSsoUrl?: string | null;
+  samlCert?: string | null;
   enabled?: boolean;
   autoProvision?: boolean;
   defaultRoleId?: string | null;
@@ -73,12 +116,14 @@ export interface SsoConnectionInput {
 export async function createSsoConnection(ctx: RecordCtx, env: Env, input: SsoConnectionInput) {
   assertAdmin(ctx);
   if (!input.label.trim()) throw badRequest('A name is required');
-  if (!input.issuer || !input.clientId) throw badRequest('OIDC needs an issuer URL and a client ID');
+  const protocol = input.protocol ?? 'oidc';
+  if (protocol === 'oidc' && (!input.issuer || !input.clientId)) throw badRequest('OIDC needs an issuer URL and a client ID');
+  if (protocol === 'saml' && (!input.samlEntityId || !input.samlSsoUrl || !input.samlCert)) throw badRequest('SAML needs the IdP entity ID, sign-on URL and signing certificate');
   const secret = input.clientSecret ? await encryptSecret(encKey(env), input.clientSecret, ctx.tenantId) : null;
   const r = await ctx.tx.one<{ id: string }>(
-    `insert into sso_connections (tenant_id, label, protocol, issuer, client_id, client_secret_ciphertext, enabled, auto_provision, default_role_id, allowed_domains)
-     values ($1, $2, 'oidc', $3, $4, $5, $6, $7, $8, $9) returning id`,
-    [ctx.tenantId, input.label.trim(), input.issuer.trim(), input.clientId.trim(), secret, input.enabled ?? false, input.autoProvision ?? false, input.defaultRoleId ?? null, normDomains(input.allowedDomains)],
+    `insert into sso_connections (tenant_id, label, protocol, issuer, client_id, client_secret_ciphertext, saml_entity_id, saml_sso_url, saml_cert, enabled, auto_provision, default_role_id, allowed_domains)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) returning id`,
+    [ctx.tenantId, input.label.trim(), protocol, input.issuer?.trim() ?? null, input.clientId?.trim() ?? null, secret, input.samlEntityId?.trim() ?? null, input.samlSsoUrl?.trim() ?? null, input.samlCert?.trim() ?? null, input.enabled ?? false, input.autoProvision ?? false, input.defaultRoleId ?? null, normDomains(input.allowedDomains)],
   );
   return { id: r!.id };
 }
@@ -87,7 +132,7 @@ export async function updateSsoConnection(ctx: RecordCtx, env: Env, id: string, 
   assertAdmin(ctx);
   const cur = await ctx.tx.one<{ id: string }>(`select id from sso_connections where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!cur) throw notFound('SSO connection not found');
-  // only replace the secret when a new one is supplied
+  // only replace the secret/cert when a new one is supplied
   const secret = input.clientSecret ? await encryptSecret(encKey(env), input.clientSecret, ctx.tenantId) : null;
   await ctx.tx.query(
     `update sso_connections set
@@ -98,9 +143,12 @@ export async function updateSsoConnection(ctx: RecordCtx, env: Env, id: string, 
        enabled = coalesce($8, enabled),
        auto_provision = coalesce($9, auto_provision),
        default_role_id = case when $10 then $11 else default_role_id end,
-       allowed_domains = coalesce($12, allowed_domains)
+       allowed_domains = coalesce($12, allowed_domains),
+       saml_entity_id = coalesce($13, saml_entity_id),
+       saml_sso_url = coalesce($14, saml_sso_url),
+       saml_cert = case when $15 then $16 else saml_cert end
      where tenant_id = $1 and id = $2`,
-    [ctx.tenantId, id, input.label?.trim() ?? null, input.issuer?.trim() ?? null, input.clientId?.trim() ?? null, !!input.clientSecret, secret, input.enabled ?? null, input.autoProvision ?? null, input.defaultRoleId !== undefined, input.defaultRoleId ?? null, input.allowedDomains ? normDomains(input.allowedDomains) : null],
+    [ctx.tenantId, id, input.label?.trim() ?? null, input.issuer?.trim() ?? null, input.clientId?.trim() ?? null, !!input.clientSecret, secret, input.enabled ?? null, input.autoProvision ?? null, input.defaultRoleId !== undefined, input.defaultRoleId ?? null, input.allowedDomains ? normDomains(input.allowedDomains) : null, input.samlEntityId?.trim() ?? null, input.samlSsoUrl?.trim() ?? null, !!input.samlCert, input.samlCert?.trim() ?? null],
   );
   return { id };
 }
@@ -122,9 +170,21 @@ export async function publicSsoConnections(tx: Tx, tenantId: string) {
 
 /** Build the IdP authorize URL and stash the per-attempt state. `origin` is this app's own origin. */
 export async function ssoStart(env: Env, tx: Tx, tenantId: string, origin: string, connId: string, redirectTo: string | null): Promise<string> {
-  const conn = await tx.one<{ id: string; protocol: string; issuer: string; client_id: string }>(`select id, protocol, issuer, client_id from sso_connections where tenant_id = $1 and id = $2 and enabled`, [tenantId, connId]);
+  const conn = await tx.one<{ id: string; protocol: string; issuer: string; client_id: string; saml_entity_id: string | null; saml_sso_url: string | null; saml_cert: string | null }>(
+    `select id, protocol, issuer, client_id, saml_entity_id, saml_sso_url, saml_cert from sso_connections where tenant_id = $1 and id = $2 and enabled`,
+    [tenantId, connId],
+  );
   if (!conn) throw notFound('That sign-in method is not available');
-  if (conn.protocol !== 'oidc') throw badRequest('Only OIDC sign-in is available right now');
+  const redir = (redirectTo ?? '').slice(0, 300) || null;
+  if (conn.protocol === 'saml') {
+    const state = randomToken(24);
+    const requestId = `_${randomToken(20)}`;
+    await tx.query(
+      `insert into sso_login_states (tenant_id, connection_id, state, request_id, redirect_to, expires_at) values ($1, $2, $3, $4, $5, now() + interval '10 minutes')`,
+      [tenantId, conn.id, state, requestId, redir],
+    );
+    return buildAuthnRedirect(samlSp(origin, conn), requestId, state);
+  }
   const d = await discover(conn.issuer);
   const { verifier, challenge } = await pkce();
   const state = randomToken(24);
@@ -173,17 +233,27 @@ export async function ssoCallback(env: Env, tx: Tx, tenantId: string, origin: st
   const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : null;
   if (!email || (claims.email_verified === false)) throw unauthorized('The provider did not supply a verified email');
   const name = typeof claims.name === 'string' ? claims.name : email;
+  const userId = await resolveOrProvision(tx, tenantId, email, name, conn);
+  return { userId, redirectTo: st.redirect_to };
+}
 
-  const existing = await tx.one<{ id: string; status: string }>(`select id, status from users where tenant_id = $1 and lower(email) = $2`, [tenantId, email]);
-  if (existing) {
-    if (existing.status === 'disabled') throw forbidden('This account is disabled. Contact your administrator.');
-    return { userId: existing.id, redirectTo: st.redirect_to };
-  }
-  // just-in-time provisioning, only if enabled and the domain is allow-listed
-  if (!conn.auto_provision) throw forbidden('No SanchalanOS account exists for this email. Ask your administrator to invite you.');
-  const domain = email.split('@')[1] ?? '';
-  if (conn.allowed_domains.length && !conn.allowed_domains.includes(domain)) throw forbidden('Your email domain is not allowed to sign in automatically. Ask your administrator to invite you.');
-  const u = await tx.one<{ id: string }>(`insert into users (tenant_id, email, full_name, status) values ($1, $2, $3, 'active') returning id`, [tenantId, email, name]);
-  if (conn.default_role_id) await tx.query(`insert into user_roles (tenant_id, user_id, role_id) values ($1, $2, $3) on conflict do nothing`, [tenantId, u!.id, conn.default_role_id]);
-  return { userId: u!.id, redirectTo: st.redirect_to };
+/**
+ * Handle a SAML HTTP-POST at the ACS: match the RelayState to our attempt, verify the signed
+ * response against the IdP cert, then resolve/provision the user. Returns the user id.
+ */
+export async function samlAcs(env: Env, tx: Tx, tenantId: string, origin: string, samlResponseB64: string, relayState: string | null): Promise<{ userId: string; redirectTo: string | null }> {
+  if (!relayState) throw unauthorized('This sign-in attempt is invalid. Please try again.');
+  const st = await tx.one<{ connection_id: string; request_id: string | null; redirect_to: string | null }>(
+    `delete from sso_login_states where tenant_id = $1 and state = $2 and expires_at > now() returning connection_id, request_id, redirect_to`,
+    [tenantId, relayState],
+  );
+  if (!st) throw unauthorized('This sign-in attempt has expired or is invalid. Please try again.');
+  const conn = await tx.one<{ protocol: string; saml_entity_id: string | null; saml_sso_url: string | null; saml_cert: string | null; auto_provision: boolean; default_role_id: string | null; allowed_domains: string[] }>(
+    `select protocol, saml_entity_id, saml_sso_url, saml_cert, auto_provision, default_role_id, allowed_domains from sso_connections where tenant_id = $1 and id = $2 and enabled`,
+    [tenantId, st.connection_id],
+  );
+  if (!conn || conn.protocol !== 'saml') throw unauthorized('That sign-in method is no longer available');
+  const profile = validateSamlResponse(samlResponseB64, samlSp(origin, conn), st.request_id);
+  const userId = await resolveOrProvision(tx, tenantId, profile.email, profile.name, conn);
+  return { userId, redirectTo: st.redirect_to };
 }

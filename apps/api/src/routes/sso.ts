@@ -16,9 +16,13 @@ const qUuid = (c: { req: { param: (k: string) => string } }) => {
 };
 const body = z.object({
   label: z.string().trim().min(1).max(80),
+  protocol: z.enum(['oidc', 'saml']).optional(),
   issuer: z.string().trim().url().max(300).nullish(),
   clientId: z.string().trim().max(200).nullish(),
   clientSecret: z.string().trim().max(400).nullish(),
+  samlEntityId: z.string().trim().max(300).nullish(),
+  samlSsoUrl: z.string().trim().url().max(500).nullish(),
+  samlCert: z.string().trim().max(10000).nullish(),
   enabled: z.boolean().optional(),
   autoProvision: z.boolean().optional(),
   defaultRoleId: uuid.nullish(),

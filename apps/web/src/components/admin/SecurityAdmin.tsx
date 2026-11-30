@@ -92,9 +92,9 @@ export function SecurityPolicyTab() {
   );
 }
 
-type SsoConn = { id: string; label: string; issuer: string | null; client_id: string | null; enabled: boolean; auto_provision: boolean; allowed_domains: string[]; has_secret: boolean };
+type SsoConn = { id: string; label: string; protocol: 'oidc' | 'saml'; issuer: string | null; client_id: string | null; saml_entity_id: string | null; saml_sso_url: string | null; enabled: boolean; auto_provision: boolean; allowed_domains: string[]; has_secret: boolean; has_cert: boolean };
 
-/** Single sign-on (OIDC) — optional per workspace; password + authenticator stays the default. */
+/** Single sign-on (OIDC or SAML) — optional per workspace; password + authenticator stays the default. */
 function SsoConnections() {
   const { data, refetch } = useQuery({ queryKey: ['sso-connections'], queryFn: () => get<{ items: SsoConn[] }>('/api/v1/sso-connections') });
   const [edit, setEdit] = useState<SsoConn | 'new' | null>(null);
@@ -104,7 +104,7 @@ function SsoConnections() {
       <div className="panel-head row between">
         <div>
           <h3>Single sign-on (SSO)</h3>
-          <p className="muted small">Let your team sign in with your identity provider (Microsoft Entra, Google Workspace, Okta or any OIDC provider). Optional — password + authenticator still works for everyone.</p>
+          <p className="muted small">Let your team sign in with your identity provider — OIDC (Microsoft Entra, Google Workspace, Okta or any OIDC provider) or SAML 2.0. Optional — password + authenticator still works for everyone.</p>
         </div>
         <button className="btn sm" onClick={() => setEdit('new')}>Add provider</button>
       </div>
@@ -115,12 +115,13 @@ function SsoConnections() {
           <p className="muted small">No SSO providers configured.</p>
         ) : (
           <table className="data">
-            <thead><tr><th>Name</th><th>Issuer</th><th>Status</th><th /></tr></thead>
+            <thead><tr><th>Name</th><th>Type</th><th>Issuer / Entity ID</th><th>Status</th><th /></tr></thead>
             <tbody>
               {data.items.map((s) => (
                 <tr key={s.id}>
                   <td>{s.label}</td>
-                  <td className="small muted">{s.issuer}</td>
+                  <td className="small">{s.protocol === 'saml' ? 'SAML 2.0' : 'OIDC'}</td>
+                  <td className="small muted">{s.protocol === 'saml' ? s.saml_entity_id : s.issuer}</td>
                   <td>{s.enabled ? <span className="chip good">Enabled</span> : <span className="chip">Off</span>}{s.auto_provision && <span className="chip">auto-provision</span>}</td>
                   <td className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
                     <button className="btn sm ghost" onClick={() => setEdit(s)}>Edit</button>
@@ -140,14 +141,23 @@ function SsoConnections() {
 function SsoForm({ conn, onClose }: { conn: SsoConn | null; onClose: () => void }) {
   const [f, setF] = useState({
     label: conn?.label ?? '',
+    protocol: conn?.protocol ?? ('oidc' as 'oidc' | 'saml'),
     issuer: conn?.issuer ?? '',
     clientId: conn?.client_id ?? '',
     clientSecret: '',
+    samlEntityId: conn?.saml_entity_id ?? '',
+    samlSsoUrl: conn?.saml_sso_url ?? '',
+    samlCert: '',
     enabled: conn?.enabled ?? false,
     autoProvision: conn?.auto_provision ?? false,
     allowedDomains: (conn?.allowed_domains ?? []).join(', '),
   });
   const toast = useToast();
+  const origin = window.location.origin;
+  const isSaml = f.protocol === 'saml';
+  const ready = isSaml
+    ? !!f.label.trim() && !!f.samlEntityId.trim() && !!f.samlSsoUrl.trim() && (!!f.samlCert.trim() || !!conn?.has_cert)
+    : !!f.label.trim() && !!f.issuer.trim() && !!f.clientId.trim();
   return (
     <Modal
       title={conn ? 'Edit SSO provider' : 'Add SSO provider'}
@@ -155,18 +165,30 @@ function SsoForm({ conn, onClose }: { conn: SsoConn | null; onClose: () => void 
       footer={
         <button
           className="btn primary"
-          disabled={!f.label.trim() || !f.issuer.trim() || !f.clientId.trim()}
+          disabled={!ready}
           onClick={async () => {
             try {
-              const body = {
-                label: f.label.trim(),
-                issuer: f.issuer.trim(),
-                clientId: f.clientId.trim(),
-                clientSecret: f.clientSecret.trim() || undefined,
-                enabled: f.enabled,
-                autoProvision: f.autoProvision,
-                allowedDomains: f.allowedDomains.split(',').map((d) => d.trim()).filter(Boolean),
-              };
+              const body = isSaml
+                ? {
+                    label: f.label.trim(),
+                    protocol: 'saml' as const,
+                    samlEntityId: f.samlEntityId.trim(),
+                    samlSsoUrl: f.samlSsoUrl.trim(),
+                    samlCert: f.samlCert.trim() || undefined,
+                    enabled: f.enabled,
+                    autoProvision: f.autoProvision,
+                    allowedDomains: f.allowedDomains.split(',').map((d) => d.trim()).filter(Boolean),
+                  }
+                : {
+                    label: f.label.trim(),
+                    protocol: 'oidc' as const,
+                    issuer: f.issuer.trim(),
+                    clientId: f.clientId.trim(),
+                    clientSecret: f.clientSecret.trim() || undefined,
+                    enabled: f.enabled,
+                    autoProvision: f.autoProvision,
+                    allowedDomains: f.allowedDomains.split(',').map((d) => d.trim()).filter(Boolean),
+                  };
               if (conn) await put(`/api/v1/sso-connections/${conn.id}`, body);
               else await post('/api/v1/sso-connections', body);
               toast('Saved');
@@ -182,13 +204,38 @@ function SsoForm({ conn, onClose }: { conn: SsoConn | null; onClose: () => void 
     >
       <div className="modal-body stack">
         <label className="field">Name<input value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} placeholder="e.g. Company Microsoft 365" /></label>
-        <label className="field">Issuer URL<input value={f.issuer} onChange={(e) => setF({ ...f, issuer: e.target.value })} placeholder="https://login.microsoftonline.com/<tenant>/v2.0" /><span className="muted small">The OIDC issuer — we read {'{issuer}'}/.well-known/openid-configuration.</span></label>
-        <label className="field">Client ID<input value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })} /></label>
-        <label className="field">Client secret<input type="password" value={f.clientSecret} onChange={(e) => setF({ ...f, clientSecret: e.target.value })} placeholder={conn?.has_secret ? '•••••• (leave blank to keep)' : ''} /></label>
+        <label className="field">Protocol
+          <select value={f.protocol} onChange={(e) => setF({ ...f, protocol: e.target.value as 'oidc' | 'saml' })} disabled={!!conn}>
+            <option value="oidc">OIDC (recommended)</option>
+            <option value="saml">SAML 2.0</option>
+          </select>
+          {conn && <span className="muted small">The protocol can't be changed on an existing provider — remove and re-add to switch.</span>}
+        </label>
+        {isSaml ? (
+          <>
+            <label className="field">IdP Entity ID (Issuer)<input value={f.samlEntityId} onChange={(e) => setF({ ...f, samlEntityId: e.target.value })} placeholder="https://sts.windows.net/<tenant>/" /><span className="muted small">The EntityID your IdP uses as the SAML Issuer.</span></label>
+            <label className="field">IdP Sign-on URL<input value={f.samlSsoUrl} onChange={(e) => setF({ ...f, samlSsoUrl: e.target.value })} placeholder="https://login.microsoftonline.com/<tenant>/saml2" /></label>
+            <label className="field">IdP signing certificate (PEM or base64)<textarea rows={4} value={f.samlCert} onChange={(e) => setF({ ...f, samlCert: e.target.value })} placeholder={conn?.has_cert ? '•••••• (leave blank to keep the current certificate)' : '-----BEGIN CERTIFICATE-----\n…'} spellCheck={false} /></label>
+            <div className="panel" style={{ padding: '8px 12px' }}>
+              <p className="muted small" style={{ margin: 0 }}>Give your IdP these values:</p>
+              <ul className="muted small" style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                <li>ACS / Reply URL: <code>{origin}/api/auth/sso/saml/acs</code></li>
+                <li>SP Entity ID / Audience: <code>{origin}/api/auth/sso/saml/metadata</code></li>
+                <li>Name ID format: EmailAddress · SP metadata: <code>{origin}/api/auth/sso/saml/metadata</code></li>
+              </ul>
+            </div>
+          </>
+        ) : (
+          <>
+            <label className="field">Issuer URL<input value={f.issuer} onChange={(e) => setF({ ...f, issuer: e.target.value })} placeholder="https://login.microsoftonline.com/<tenant>/v2.0" /><span className="muted small">The OIDC issuer — we read {'{issuer}'}/.well-known/openid-configuration.</span></label>
+            <label className="field">Client ID<input value={f.clientId} onChange={(e) => setF({ ...f, clientId: e.target.value })} /></label>
+            <label className="field">Client secret<input type="password" value={f.clientSecret} onChange={(e) => setF({ ...f, clientSecret: e.target.value })} placeholder={conn?.has_secret ? '•••••• (leave blank to keep)' : ''} /></label>
+            <p className="muted small">Redirect/callback URL for your provider: <code>{origin}/api/auth/sso/callback</code></p>
+          </>
+        )}
         <label className="field">Auto-provision domains<input value={f.allowedDomains} onChange={(e) => setF({ ...f, allowedDomains: e.target.value })} placeholder="acme.com, acme.in" /><span className="muted small">When auto-provision is on, a first-time user with a verified email on these domains gets an account automatically.</span></label>
         <label className="row small"><input type="checkbox" checked={f.autoProvision} onChange={(e) => setF({ ...f, autoProvision: e.target.checked })} /> Create accounts automatically on first sign-in</label>
         <label className="row small"><input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Enabled (show on the sign-in page)</label>
-        <p className="muted small">Redirect/callback URL for your provider: <code>{window.location.origin}/api/auth/sso/callback</code></p>
       </div>
     </Modal>
   );
