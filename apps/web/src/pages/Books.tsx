@@ -47,10 +47,10 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 const SOURCE_LINK: Record<string, string> = { invoice: 'invoice', credit_note: 'invoice', write_off: 'invoice', payment: 'payment', bill: 'bill', vendor_credit: 'bill', vendor_payment: 'vendor_payment', expense: 'expense', reimbursement: 'expense' };
 
-type Tab = 'overview' | 'desk' | 'compliance' | 'payables' | 'banking' | 'payroll' | 'journals' | 'accounts' | 'reports' | 'recurring' | 'budgets' | 'assets' | 'deposits' | 'gst' | 'tds' | 'audit' | 'settings';
+type Tab = 'overview' | 'desk' | 'compliance' | 'payables' | 'banking' | 'payroll' | 'journals' | 'accounts' | 'cost-centers' | 'reports' | 'recurring' | 'budgets' | 'assets' | 'deposits' | 'gst' | 'tds' | 'audit' | 'settings';
 const TABS: [Tab, string][] = [
   ['overview', 'Overview'], ['desk', 'Accounts desk'], ['compliance', 'Compliance'], ['payables', 'Payables'], ['banking', 'Banking'], ['payroll', 'Payroll'], ['journals', 'Journals'],
-  ['accounts', 'Chart of accounts'], ['reports', 'Reports'], ['recurring', 'Recurring'], ['budgets', 'Budgets'], ['assets', 'Fixed assets'], ['deposits', 'Deposits & guarantees'], ['gst', 'GST & TDS'],
+  ['accounts', 'Chart of accounts'], ['cost-centers', 'Cost centres'], ['reports', 'Reports'], ['recurring', 'Recurring'], ['budgets', 'Budgets'], ['assets', 'Fixed assets'], ['deposits', 'Deposits & guarantees'], ['gst', 'GST & TDS'],
   ['tds', 'TDS returns'], ['audit', 'Audit trail'], ['settings', 'Settings'],
 ];
 
@@ -58,13 +58,13 @@ const TABS: [Tab, string][] = [
 const BOOK_GROUPS: { label: string; items: Tab[] }[] = [
   { label: 'Daily work', items: ['overview', 'desk', 'banking', 'payables'] },
   { label: 'Compliance', items: ['compliance', 'gst', 'tds'] },
-  { label: 'Accounting', items: ['journals', 'accounts', 'recurring', 'budgets', 'assets', 'deposits', 'payroll'] },
+  { label: 'Accounting', items: ['journals', 'accounts', 'cost-centers', 'recurring', 'budgets', 'assets', 'deposits', 'payroll'] },
   { label: 'Reports', items: ['reports', 'audit'] },
   { label: 'Setup', items: ['settings'] },
 ];
 const BOOK_ICON: Record<Tab, string> = {
   overview: 'gauge', desk: 'spark', banking: 'wallet', payables: 'receipt', compliance: 'stamp', gst: 'file', tds: 'rupee', journals: 'book', accounts: 'layers',
-  recurring: 'repeat', budgets: 'target', assets: 'building', deposits: 'folder', payroll: 'users', reports: 'chart', audit: 'clock', settings: 'gear',
+  recurring: 'repeat', budgets: 'target', assets: 'building', deposits: 'folder', payroll: 'users', reports: 'chart', audit: 'clock', settings: 'gear', 'cost-centers': 'layers',
 };
 
 export function BooksPage() {
@@ -145,6 +145,7 @@ export function BooksPage() {
           {tab === 'banking' && <Banking />}
           {tab === 'journals' && <Journals />}
           {tab === 'accounts' && <Accounts />}
+          {tab === 'cost-centers' && <CostCenters />}
           {tab === 'reports' && <Reports />}
           {tab === 'recurring' && <Recurring />}
           {tab === 'budgets' && <Budgets />}
@@ -1391,8 +1392,9 @@ interface JLine {
   credit: string;
   description: string;
   partyId: string;
+  costCenterId: string;
 }
-const blankLine = (): JLine => ({ accountId: '', debit: '', credit: '', description: '', partyId: '' });
+const blankLine = (): JLine => ({ accountId: '', debit: '', credit: '', description: '', partyId: '', costCenterId: '' });
 
 function JournalForm({ onClose }: { onClose: () => void }) {
   const toast = useToast();
@@ -1401,6 +1403,8 @@ function JournalForm({ onClose }: { onClose: () => void }) {
   const [lines, setLines] = useState<JLine[]>([blankLine(), blankLine()]);
   const customers = useQuery({ queryKey: ['books', 'parties', 'accounts_receivable'], queryFn: () => get<{ items: Json[] }>('/api/v1/records/account?limit=200&sort=name&dir=asc') });
   const vendors = useQuery({ queryKey: ['books', 'parties', 'accounts_payable'], queryFn: () => get<{ items: Json[] }>('/api/v1/records/vendor?limit=200&sort=name&dir=asc') });
+  const costCenters = useQuery({ queryKey: ['books', 'cost-centers', 'active'], queryFn: () => get<Json[]>('/api/v1/books/cost-centers?active=1'), staleTime: 300_000 });
+  const ccList = costCenters.data ?? [];
   const d = lines.reduce((s, l) => s + (Number(l.debit) || 0), 0);
   const c = lines.reduce((s, l) => s + (Number(l.credit) || 0), 0);
   const subtypeOf = (id: string) => (accts ?? []).find((a) => a.id === id)?.subtype;
@@ -1424,7 +1428,7 @@ function JournalForm({ onClose }: { onClose: () => void }) {
                   .map((l) => {
                     const st = subtypeOf(l.accountId);
                     const partyType = st === 'accounts_receivable' ? 'customer' : st === 'accounts_payable' ? 'vendor' : null;
-                    return { accountId: l.accountId, debit: Number(l.debit) || undefined, credit: Number(l.credit) || undefined, description: l.description || null, partyType, partyId: partyType ? l.partyId || null : null };
+                    return { accountId: l.accountId, debit: Number(l.debit) || undefined, credit: Number(l.credit) || undefined, description: l.description || null, partyType, partyId: partyType ? l.partyId || null : null, costCenterId: l.costCenterId || null };
                   }),
               });
               toast('Journal posted');
@@ -1458,6 +1462,7 @@ function JournalForm({ onClose }: { onClose: () => void }) {
             <tr>
               <th>Account</th>
               <th>Customer / vendor</th>
+              {ccList.length > 0 && <th>Cost centre</th>}
               <th>Note</th>
               <th className="num">Debit</th>
               <th className="num">Credit</th>
@@ -1488,6 +1493,18 @@ function JournalForm({ onClose }: { onClose: () => void }) {
                       <span className="muted">—</span>
                     )}
                   </td>
+                  {ccList.length > 0 && (
+                    <td>
+                      <select value={l.costCenterId} onChange={(e) => set({ costCenterId: e.target.value })}>
+                        <option value="">—</option>
+                        {ccList.map((cc) => (
+                          <option key={cc.id} value={cc.id}>
+                            {cc.code} · {cc.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  )}
                   <td>
                     <input value={l.description} onChange={(e) => set({ description: e.target.value })} />
                   </td>
@@ -1508,7 +1525,7 @@ function JournalForm({ onClose }: { onClose: () => void }) {
               );
             })}
             <tr>
-              <td colSpan={3}>
+              <td colSpan={ccList.length > 0 ? 4 : 3}>
                 <button className="btn sm" onClick={() => setLines([...lines, blankLine()])}>
                   Add line
                 </button>
@@ -1800,6 +1817,110 @@ function AccountForm({ acc, accounts, onClose, onSave }: { acc: Json; accounts: 
 
 /* ───────────────────────── reports ───────────────────────── */
 
+function CostCenters() {
+  const { data, refetch } = useQuery({ queryKey: ['books', 'cost-centers', 'all'], queryFn: () => get<Json[]>('/api/v1/books/cost-centers') });
+  const [edit, setEdit] = useState<Json | null>(null);
+  if (!data) return <Spinner />;
+  return (
+    <div className="stack">
+      <div className="row">
+        <button className="btn primary" onClick={() => setEdit({})}>New cost centre</button>
+      </div>
+      <p className="muted small" style={{ maxWidth: 640 }}>
+        Tag journal lines with a cost centre to segment your P&amp;L by department, branch or cost centre — see it under Reports → Profit by cost centre. (Bills, expenses and invoices will carry cost centres in a later update.)
+      </p>
+      {!data.length ? (
+        <Empty title="No cost centres yet" />
+      ) : (
+        <table className="data" style={{ maxWidth: 640 }}>
+          <thead>
+            <tr>
+              <th style={{ width: 130 }}>Code</th>
+              <th>Name</th>
+              <th className="num">Entries</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((cc) => (
+              <tr key={cc.id} style={cc.is_active ? undefined : { opacity: 0.5 }}>
+                <td>{cc.code}</td>
+                <td>
+                  {cc.parent_id && <span className="muted">↳ </span>}
+                  {cc.name} {!cc.is_active && <span className="chip">archived</span>}
+                </td>
+                <td className="num">{cc.lines}</td>
+                <td>
+                  <button className="btn sm ghost" onClick={() => setEdit(cc)}>Edit</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {edit && <CostCenterForm cc={edit} all={data} onClose={() => { setEdit(null); refetch(); }} />}
+    </div>
+  );
+}
+
+function CostCenterForm({ cc, all, onClose }: { cc: Json; all: Json[]; onClose: () => void }) {
+  const editing = !!cc.id;
+  const [f, setF] = useState({ code: String(cc.code ?? ''), name: String(cc.name ?? ''), parentId: String(cc.parent_id ?? ''), isActive: cc.is_active ?? true });
+  const toast = useToast();
+  return (
+    <Modal
+      title={editing ? 'Edit cost centre' : 'New cost centre'}
+      onClose={onClose}
+      footer={
+        <button
+          className="btn primary"
+          disabled={!f.code.trim() || !f.name.trim()}
+          onClick={async () => {
+            try {
+              const body = { code: f.code.trim(), name: f.name.trim(), parentId: f.parentId || null, isActive: f.isActive };
+              if (editing) await put(`/api/v1/books/cost-centers/${cc.id}`, body);
+              else await post('/api/v1/books/cost-centers', body);
+              toast(editing ? 'Cost centre saved' : 'Cost centre created');
+              onClose();
+            } catch (e) {
+              toast((e as Error).message, true);
+            }
+          }}
+        >
+          Save
+        </button>
+      }
+    >
+      <div className="modal-body stack">
+        <label className="field">
+          Code
+          <input value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} placeholder="e.g. DELHI" />
+        </label>
+        <label className="field">
+          Name
+          <input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="e.g. Delhi branch" />
+        </label>
+        <label className="field">
+          Parent (optional)
+          <select value={f.parentId} onChange={(e) => setF({ ...f, parentId: e.target.value })}>
+            <option value="">— none —</option>
+            {all.filter((x) => x.id !== cc.id).map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.code} · {x.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {editing && (
+          <label className="row small">
+            <input type="checkbox" checked={f.isActive} onChange={(e) => setF({ ...f, isActive: e.target.checked })} /> Active (uncheck to archive)
+          </label>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 const REPORTS: [string, string, 'range' | 'asof' | 'month' | 'account' | 'customer' | 'vendor'][] = [
   ['profit-and-loss', 'Profit and loss', 'range'],
   ['balance-sheet', 'Balance sheet', 'asof'],
@@ -1814,6 +1935,7 @@ const REPORTS: [string, string, 'range' | 'asof' | 'month' | 'account' | 'custom
   ['purchases-by-vendor', 'Purchases by vendor', 'range'],
   ['purchases-by-item', 'Purchases by item', 'range'],
   ['expenses-by-category', 'Expenses by category', 'range'],
+  ['profit-by-cost-center', 'Profit by cost centre', 'range'],
 ];
 
 export function Reports() {
@@ -2124,6 +2246,38 @@ function ReportView({ report, data }: { report: string; data: any }) {
         ))}
         {!data.journals.length && <Empty title="No entries in this range" />}
       </div>
+    );
+  }
+  if (report === 'profit-by-cost-center') {
+    const centers = (data.centers as Json[]) ?? [];
+    if (!centers.length) return <Empty title="No tagged entries in this range" />;
+    return (
+      <table className="data" style={{ maxWidth: 760 }}>
+        <thead>
+          <tr>
+            <th>Cost centre</th>
+            <th className="num">Income</th>
+            <th className="num">Expense</th>
+            <th className="num">Net profit</th>
+          </tr>
+        </thead>
+        <tbody>
+          {centers.map((cc, i) => (
+            <tr key={cc.id ?? `none-${i}`}>
+              <td>{cc.code ? `${cc.code} · ${cc.name}` : cc.name}</td>
+              <td className="num"><Amount v={cc.income} /></td>
+              <td className="num"><Amount v={cc.expense} /></td>
+              <td className="num"><b><Amount v={cc.net} /></b></td>
+            </tr>
+          ))}
+          <tr>
+            <td><b>Total</b></td>
+            <td className="num"><b><Amount v={data.totals?.income} /></b></td>
+            <td className="num"><b><Amount v={data.totals?.expense} /></b></td>
+            <td className="num"><b><Amount v={data.totals?.net} /></b></td>
+          </tr>
+        </tbody>
+      </table>
     );
   }
   // tabular reports

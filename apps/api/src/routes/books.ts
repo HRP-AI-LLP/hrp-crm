@@ -45,6 +45,7 @@ import * as tdsr from '../services/books/tds-returns';
 import * as feeds from '../services/books/feeds';
 import * as g2b from '../services/books/gstr2b';
 import * as setup from '../services/books/setup';
+import { archiveCostCenter, createCostCenter, listCostCenters, updateCostCenter } from '../services/books/cost-centers';
 import { enqueue, eventJobs } from '../services/jobs';
 import type { RecordCtx, RecordEvent } from '../services/records';
 import { safeCtx } from './public';
@@ -132,6 +133,7 @@ const journalLine = z.object({
   partyType: z.enum(['customer', 'vendor', 'employee']).nullish(),
   partyId: uuid.nullish(),
   projectId: uuid.nullish(),
+  costCenterId: uuid.nullish(),
 });
 const journalSchema = z.object({ date: dateStr, reference: z.string().max(120).nullish(), narration: z.string().max(2000).nullish(), lines: z.array(journalLine).min(2).max(200) });
 
@@ -328,6 +330,26 @@ export const booksRoutes = new Hono<AppEnv>()
     requireAdmin(c);
     const b = z.object({ date: dateStr }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => setup.reverseJournal(rctx(c, tx), qUuid(c), b.date)), 201);
+  })
+  /* ───── cost centres (accounting dimension) ───── */
+  .get('/books/cost-centers', async (c) => {
+    requireCompliance(c);
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => listCostCenters(rctx(c, tx), { activeOnly: c.req.query('active') === '1' })));
+  })
+  .post('/books/cost-centers', async (c) => {
+    requireAdmin(c);
+    const b = z.object({ code: z.string().trim().min(1).max(40), name: z.string().trim().min(1).max(160), parentId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => createCostCenter(rctx(c, tx), b)), 201);
+  })
+  .put('/books/cost-centers/:id', async (c) => {
+    requireAdmin(c);
+    const b = z.object({ code: z.string().trim().min(1).max(40).optional(), name: z.string().trim().min(1).max(160).optional(), parentId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => updateCostCenter(rctx(c, tx), qUuid(c), b)));
+  })
+  .post('/books/cost-centers/:id/archive', async (c) => {
+    requireAdmin(c);
+    const b = z.object({ isActive: z.boolean() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => archiveCostCenter(rctx(c, tx), qUuid(c), b.isActive)));
   })
   .get('/books/opening-balances', async (c) => {
     requireAdmin(c);
@@ -710,8 +732,10 @@ export const booksRoutes = new Hono<AppEnv>()
         case 'profit-and-loss': {
           const cf = c.req.query('compareFrom');
           const ct = c.req.query('compareTo');
-          return rep.profitAndLoss(ctx, from, to, { compareFrom: cf && dateStr.parse(cf), compareTo: ct && dateStr.parse(ct), projectId: c.req.query('projectId') ? uuid.parse(c.req.query('projectId')) : null });
+          return rep.profitAndLoss(ctx, from, to, { compareFrom: cf && dateStr.parse(cf), compareTo: ct && dateStr.parse(ct), projectId: c.req.query('projectId') ? uuid.parse(c.req.query('projectId')) : null, costCenterId: c.req.query('costCenterId') ? uuid.parse(c.req.query('costCenterId')) : null });
         }
+        case 'profit-by-cost-center':
+          return rep.profitByCostCenter(ctx, from, to);
         case 'monthly-profit':
           return rep.monthlyProfit(ctx, from, to);
         case 'balance-sheet':
@@ -1163,6 +1187,8 @@ function flatten(report: string, data: any): Record<string, unknown>[] {
         { account: 'Operating profit', amount: data.operatingProfit },
         { account: 'Net profit', amount: data.netProfit },
       ];
+    case 'profit-by-cost-center':
+      return [...data.centers.map((cc: any) => ({ code: cc.code, cost_center: cc.name, income: cc.income, expense: cc.expense, net: cc.net })), { cost_center: 'Total', income: data.totals.income, expense: data.totals.expense, net: data.totals.net }];
     case 'balance-sheet':
       return data.groups.flatMap((g: any) => [...g.accounts.map((a: any) => ({ group: g.label, code: a.code, account: a.name, amount: a.amount })), { group: g.label, account: `Total ${g.label}`, amount: g.total }]);
     case 'cash-flow':

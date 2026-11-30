@@ -184,6 +184,7 @@ export interface JLine {
   partyType?: 'customer' | 'vendor' | 'employee' | null;
   partyId?: string | null;
   projectId?: string | null;
+  costCenterId?: string | null;
   description?: string | null;
   taxKind?: 'cgst' | 'sgst' | 'igst' | 'cess' | 'tds' | null;
   fcAmount?: number | null;
@@ -235,8 +236,8 @@ export async function postJournal(tx: Tx, tenantId: string, j: JournalInput): Pr
   );
   for (const l of lines) {
     await tx.query(
-      `insert into journal_lines (tenant_id, journal_id, account_id, debit, credit, party_type, party_id, project_id, description, tax_kind, fc_amount, entry_date) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-      [tenantId, jr!.id, l.accountId, l.debit, l.credit, l.partyType ?? null, l.partyId ?? null, l.projectId ?? null, l.description?.slice(0, 500) ?? null, l.taxKind ?? null, l.fcAmount ?? null, j.date],
+      `insert into journal_lines (tenant_id, journal_id, account_id, debit, credit, party_type, party_id, project_id, cost_center_id, description, tax_kind, fc_amount, entry_date) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [tenantId, jr!.id, l.accountId, l.debit, l.credit, l.partyType ?? null, l.partyId ?? null, l.projectId ?? null, l.costCenterId ?? null, l.description?.slice(0, 500) ?? null, l.taxKind ?? null, l.fcAmount ?? null, j.date],
     );
   }
   return jr!.id;
@@ -261,12 +262,13 @@ export async function assertBooksAdmin(ctx: RecordCtx) {
 }
 
 /** Balance of each account (debit − credit) over a date range, posted lines only. */
-export async function balances(tx: Tx, tenantId: string, opts: { from?: string | null; to?: string | null; projectId?: string | null } = {}) {
+export async function balances(tx: Tx, tenantId: string, opts: { from?: string | null; to?: string | null; projectId?: string | null; costCenterId?: string | null } = {}) {
   return tx.query<{ account_id: string; debit: string; credit: string }>(
     `select account_id, sum(debit) as debit, sum(credit) as credit from journal_lines
       where tenant_id = $1 and posted and ($2::date is null or entry_date >= $2::date) and ($3::date is null or entry_date <= $3::date) and ($4::uuid is null or project_id = $4)
+        and ($5::uuid is null or cost_center_id = $5)
       group by account_id`,
-    [tenantId, opts.from ?? null, opts.to ?? null, opts.projectId ?? null],
+    [tenantId, opts.from ?? null, opts.to ?? null, opts.projectId ?? null, opts.costCenterId ?? null],
   );
 }
 

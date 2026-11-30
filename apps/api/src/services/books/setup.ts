@@ -177,7 +177,7 @@ export interface ManualJournalInput {
   date: string;
   reference?: string | null;
   narration?: string | null;
-  lines: { accountId: string; debit?: number; credit?: number; description?: string | null; partyType?: 'customer' | 'vendor' | 'employee' | null; partyId?: string | null; projectId?: string | null }[];
+  lines: { accountId: string; debit?: number; credit?: number; description?: string | null; partyType?: 'customer' | 'vendor' | 'employee' | null; partyId?: string | null; projectId?: string | null; costCenterId?: string | null }[];
 }
 
 async function checkParties(ctx: RecordCtx, lines: ManualJournalInput['lines']) {
@@ -212,6 +212,12 @@ async function validateManualLines(ctx: RecordCtx, lines: ManualJournalInput['li
     const a = accts.find((x) => x.id === l.accountId);
     if (a && ['accounts_receivable', 'accounts_payable'].includes(a.subtype) && !l.partyId) throw badRequest('Lines on receivable or payable accounts need a customer or vendor');
   }
+  // any cost centre tagged on a line must exist in this workspace
+  const centerIds = [...new Set(input.lines.map((l) => l.costCenterId).filter((x): x is string => !!x))];
+  if (centerIds.length) {
+    const found = await ctx.tx.query<{ id: string }>(`select id from cost_centers where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, centerIds]);
+    if (found.length !== centerIds.length) throw badRequest('A cost centre on this entry does not exist');
+  }
 }
 
 export async function createManualJournal(ctx: RecordCtx, input: ManualJournalInput, sourceType: 'manual' | 'opening' = 'manual') {
@@ -238,9 +244,11 @@ export async function getJournal(ctx: RecordCtx, id: string) {
   const j = await ctx.tx.one<Record<string, any>>(`select id, number, entry_date, source_type, source_id, reference, narration, status, total::float8 as total, currency, exchange_rate::float8 as exchange_rate, void_reason, voided_at, created_at from journals where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!j) throw notFound('Journal not found');
   j.lines = await ctx.tx.query(
-    `select l.id, l.account_id, a.code, a.name as account, l.debit::float8 as debit, l.credit::float8 as credit, l.party_type, l.party_id, l.project_id, l.description, l.tax_kind, l.reconciliation_id is not null as reconciled,
+    `select l.id, l.account_id, a.code, a.name as account, l.debit::float8 as debit, l.credit::float8 as credit, l.party_type, l.party_id, l.project_id, l.cost_center_id, cc.code as cost_center_code, cc.name as cost_center, l.description, l.tax_kind, l.reconciliation_id is not null as reconciled,
             coalesce((select name from accounts where tenant_id = l.tenant_id and id = l.party_id), (select name from vendors where tenant_id = l.tenant_id and id = l.party_id), (select full_name from users where tenant_id = l.tenant_id and id = l.party_id)) as party
-       from journal_lines l join gl_accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = $1 and l.journal_id = $2 order by l.debit desc, l.credit desc`,
+       from journal_lines l join gl_accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id
+       left join cost_centers cc on cc.tenant_id = l.tenant_id and cc.id = l.cost_center_id
+      where l.tenant_id = $1 and l.journal_id = $2 order by l.debit desc, l.credit desc`,
     [ctx.tenantId, id],
   );
   return j;
@@ -288,7 +296,7 @@ export async function reverseJournal(ctx: RecordCtx, id: string, date: string) {
     date,
     reference: j.number ? `Reversal of ${j.number}` : 'Reversal',
     narration: `Reverses ${j.number ?? j.source_type} dated ${d10(j.entry_date)}`,
-    lines: (j.lines as any[]).map((l) => ({ accountId: l.account_id, debit: l.credit, credit: l.debit, description: l.description, partyType: l.party_type, partyId: l.party_id, projectId: l.project_id })),
+    lines: (j.lines as any[]).map((l) => ({ accountId: l.account_id, debit: l.credit, credit: l.debit, description: l.description, partyType: l.party_type, partyId: l.party_id, projectId: l.project_id, costCenterId: l.cost_center_id })),
   });
 }
 

@@ -26,12 +26,13 @@ async function accounts(ctx: RecordCtx): Promise<Acc[]> {
 }
 
 /** Net movement per account (debit − credit) between two dates (inclusive; null = open). */
-async function movements(ctx: RecordCtx, from: string | null, to: string | null, projectId?: string | null) {
+async function movements(ctx: RecordCtx, from: string | null, to: string | null, projectId?: string | null, costCenterId?: string | null) {
   const rows = await ctx.tx.query<{ account_id: string; d: string; c: string }>(
     `select account_id, sum(debit) as d, sum(credit) as c from journal_lines
       where tenant_id = $1 and posted and ($2::date is null or entry_date >= $2::date) and ($3::date is null or entry_date <= $3::date) and ($4::uuid is null or project_id = $4)
+        and ($5::uuid is null or cost_center_id = $5)
       group by account_id`,
-    [ctx.tenantId, from, to, projectId ?? null],
+    [ctx.tenantId, from, to, projectId ?? null, costCenterId ?? null],
   );
   return new Map(rows.map((r) => [r.account_id, { d: Number(r.d), c: Number(r.c) }]));
 }
@@ -81,10 +82,10 @@ function section(key: string, label: string, accs: Acc[], cur: Map<string, { d: 
   return { key, label, accounts: rows, total: r2(rows.reduce((s, r) => s + r.amount, 0)), ...(cmp ? { compare: r2(rows.reduce((s, r) => s + (r.compare ?? 0), 0)) } : {}) };
 }
 
-export async function profitAndLoss(ctx: RecordCtx, from: string, to: string, opts: { compareFrom?: string; compareTo?: string; projectId?: string | null } = {}) {
+export async function profitAndLoss(ctx: RecordCtx, from: string, to: string, opts: { compareFrom?: string; compareTo?: string; projectId?: string | null; costCenterId?: string | null } = {}) {
   const accs = await accounts(ctx);
-  const cur = await movements(ctx, from, to, opts.projectId);
-  const cmp = opts.compareFrom && opts.compareTo ? await movements(ctx, opts.compareFrom, opts.compareTo, opts.projectId) : undefined;
+  const cur = await movements(ctx, from, to, opts.projectId, opts.costCenterId);
+  const cmp = opts.compareFrom && opts.compareTo ? await movements(ctx, opts.compareFrom, opts.compareTo, opts.projectId, opts.costCenterId) : undefined;
   const by = (f: (a: Acc) => boolean) => accs.filter(f);
   const income = section('income', 'Operating income', by((a) => a.type === 'income' && a.subtype === 'income'), cur, cmp);
   const cogs = section('cogs', 'Cost of goods sold', by((a) => a.subtype === 'cost_of_goods_sold'), cur, cmp);
@@ -102,6 +103,35 @@ export async function profitAndLoss(ctx: RecordCtx, from: string, to: string, op
       }
     : undefined;
   return { from, to, sections: [income, cogs, expenses, otherIncome, otherExpense], grossProfit: gross, operatingProfit: operating, netProfit: net, grossMargin: income.total ? r2((gross / income.total) * 100) : null, compare: c };
+}
+
+/** Income, expense and net profit for each cost centre over a range (unassigned lines grouped as a null id). */
+export async function profitByCostCenter(ctx: RecordCtx, from: string, to: string) {
+  const rows = await ctx.tx.query<{ cost_center_id: string | null; code: string | null; name: string | null; income: string; expense: string }>(
+    `select jl.cost_center_id, cc.code, cc.name,
+            coalesce(sum(case when a.type = 'income'  then jl.credit - jl.debit else 0 end), 0) as income,
+            coalesce(sum(case when a.type = 'expense' then jl.debit - jl.credit else 0 end), 0) as expense
+       from journal_lines jl
+       join gl_accounts a on a.tenant_id = jl.tenant_id and a.id = jl.account_id
+       left join cost_centers cc on cc.tenant_id = jl.tenant_id and cc.id = jl.cost_center_id
+      where jl.tenant_id = $1 and jl.posted and jl.entry_date >= $2::date and jl.entry_date <= $3::date and a.type in ('income', 'expense')
+      group by jl.cost_center_id, cc.code, cc.name
+      having coalesce(sum(case when a.type = 'income' then jl.credit - jl.debit else 0 end), 0) <> 0
+          or coalesce(sum(case when a.type = 'expense' then jl.debit - jl.credit else 0 end), 0) <> 0
+      order by cc.code nulls last`,
+    [ctx.tenantId, from, to],
+  );
+  const centers = rows.map((r) => {
+    const income = r2(Number(r.income));
+    const expense = r2(Number(r.expense));
+    return { id: r.cost_center_id, code: r.code, name: r.name ?? (r.cost_center_id ? '(deleted cost centre)' : 'Unassigned'), income, expense, net: r2(income - expense) };
+  });
+  return {
+    from,
+    to,
+    centers,
+    totals: { income: r2(centers.reduce((s, c) => s + c.income, 0)), expense: r2(centers.reduce((s, c) => s + c.expense, 0)), net: r2(centers.reduce((s, c) => s + c.net, 0)) },
+  };
 }
 
 /** Net profit per month for a range (for charts). */
