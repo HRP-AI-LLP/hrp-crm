@@ -42,6 +42,7 @@ import { withPlatformKeys } from './services/connection-keys';
 import { Db } from './lib/db';
 import { projectChatRoutes } from './routes/project-chats';
 import { assistantRoutes } from './routes/assistant';
+import { assistRoutes } from './routes/assist';
 import { sdlcRoutes } from './routes/sdlc';
 import { reconcileRoutes } from './routes/reconcile';
 import { setAssistantApp } from './services/assistant';
@@ -135,6 +136,7 @@ export function createApp() {
   app.route('/api/v1', privacyRoutes);
   app.route('/api/v1', whatsappRoutes);
   app.route('/api/v1', insightsRoutes);
+  app.route('/api/v1', assistRoutes);
   app.route('/api/v1', digestRoutes);
   app.route('/api/v1', developerRoutes);
   app.route('/api/v1/intel', intelRoutes);

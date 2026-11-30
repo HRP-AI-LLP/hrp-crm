@@ -33,6 +33,7 @@ import { withPlatformKeys, withTenantKeys } from './services/connection-keys';
 import { cronPlan } from './services/cron-plan';
 import { chatSweep } from './services/project-chats';
 import { autoTimeSweep } from './services/autotime';
+import { assistLearnSweep } from './services/assist';
 import { flushMeter, installMeter, meter, metered, takeCounts } from './lib/meter';
 import { storageGauges } from './services/usage';
 
@@ -121,6 +122,8 @@ export default {
       await workMailSweep(env, db).catch(log('work-mail'));
       await campaignSweep(env, db).catch(log('campaign-sweep'));
       await chatSweep(env, db).catch(log('project-chats'));
+      // learning layer: roll the day's actions (the audit trail) into suggestions
+      await assistLearnSweep(env, db).catch(log('assist-learn'));
       // database cleanup is weekly (Sundays), not daily — it only trims old rows, so once a week is enough
       const weekly = new Date(controller.scheduledTime).getUTCDay() === 0;
       const tenants = await db.platform<{ tenant_id: string }>(`select t as tenant_id from app.list_active_tenant_ids() t`);
