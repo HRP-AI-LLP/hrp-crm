@@ -381,6 +381,13 @@ export const projectRoutes = new Hono<AppEnv>()
     await c.var.db.tx(scope(c), (tx) => pj.removeDependency(rctx(c, tx), id(c), id(c, 'tid'), id(c, 'did')));
     return c.json({ ok: true });
   })
+  .get('/projects/:id/baselines', async (c) => c.json({ items: await c.var.db.tx(scope(c, true), (tx) => pj.listBaselines(rctx(c, tx), id(c))) }))
+  .post('/projects/:id/baselines', async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(120), note: z.string().max(2000).nullish() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => pj.captureBaseline(rctx(c, tx), id(c), b)), 201);
+  })
+  .get('/projects/:id/baselines/:bid/variance', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pj.baselineVariance(rctx(c, tx), id(c), id(c, 'bid')))))
+  .delete('/projects/:id/baselines/:bid', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => pj.deleteBaseline(rctx(c, tx), id(c), id(c, 'bid')))))
   .get('/projects/:id/tasks/:tid/comments', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pj.listComments(rctx(c, tx), id(c), { taskId: id(c, 'tid') }))))
   .post('/projects/:id/tasks/:tid/comments', async (c) => {
     const b = z.object({ body: z.string().trim().min(1).max(10000) }).parse(await c.req.json());

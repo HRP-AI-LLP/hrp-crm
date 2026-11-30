@@ -710,6 +710,95 @@ async function reschedule(tx: Tx, tenantId: string, fromTask: string) {
   }
 }
 
+/* ───────── schedule baselines (plan snapshot + variance) ───────── */
+
+/** Save the current schedule (each task's start/due/estimate) as a named baseline. */
+export async function captureBaseline(ctx: RecordCtx, projectId: string, input: { name: string; note?: string | null }) {
+  await projectAccess(ctx, projectId, 'manage');
+  const name = input.name.trim();
+  if (!name) throw badRequest('A baseline name is required');
+  const b = await ctx.tx.one<{ id: string }>(
+    `insert into project_baselines (tenant_id, project_id, name, note) values ($1, $2, $3, $4) returning id`,
+    [ctx.tenantId, projectId, name.slice(0, 120), input.note?.slice(0, 2000) ?? null],
+  );
+  await ctx.tx.query(
+    `insert into project_baseline_tasks (tenant_id, baseline_id, task_id, name, start_date, due_date, estimate_hours)
+       select tenant_id, $3, id, name, start_date, due_date, estimate_hours from project_tasks where tenant_id = $1 and project_id = $2`,
+    [ctx.tenantId, projectId, b!.id],
+  );
+  return { id: b!.id };
+}
+
+export async function listBaselines(ctx: RecordCtx, projectId: string) {
+  await projectAccess(ctx, projectId);
+  return ctx.tx.query(
+    `select b.id, b.name, b.note, b.captured_at, u.full_name as captured_by,
+            (select count(*)::int from project_baseline_tasks t where t.tenant_id = b.tenant_id and t.baseline_id = b.id) as task_count
+       from project_baselines b left join users u on u.tenant_id = b.tenant_id and u.id = b.captured_by
+      where b.tenant_id = $1 and b.project_id = $2 order by b.captured_at desc`,
+    [ctx.tenantId, projectId],
+  );
+}
+
+export async function deleteBaseline(ctx: RecordCtx, projectId: string, baselineId: string) {
+  await projectAccess(ctx, projectId, 'manage');
+  const r = await ctx.tx.one<{ id: string }>(`delete from project_baselines where tenant_id = $1 and project_id = $2 and id = $3 returning id`, [ctx.tenantId, projectId, baselineId]);
+  if (!r) throw notFound('Baseline not found');
+  return { id: baselineId };
+}
+
+const daysBetween = (from: string | null, to: string | null): number | null => (from && to ? Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) : null);
+
+/** Compare a baseline to the live plan: per-task slip plus a project-level summary. */
+export async function baselineVariance(ctx: RecordCtx, projectId: string, baselineId: string) {
+  await projectAccess(ctx, projectId);
+  const base = await ctx.tx.one<{ id: string; name: string; captured_at: string }>(`select id, name, captured_at from project_baselines where tenant_id = $1 and project_id = $2 and id = $3`, [ctx.tenantId, projectId, baselineId]);
+  if (!base) throw notFound('Baseline not found');
+  const rows = await ctx.tx.query<{
+    task_id: string | null; name: string; in_base: boolean; in_cur: boolean;
+    pstart: string | null; pdue: string | null; pest: number | null;
+    cstart: string | null; cdue: string | null; cest: number | null; status: string | null; progress: number | null;
+  }>(
+    `select coalesce(t.id, bt.task_id) as task_id, coalesce(t.name, bt.name) as name,
+            (bt.task_id is not null) as in_base, (t.id is not null) as in_cur,
+            bt.start_date::text as pstart, bt.due_date::text as pdue, bt.estimate_hours::float8 as pest,
+            t.start_date::text as cstart, t.due_date::text as cdue, t.estimate_hours::float8 as cest, t.status, t.progress
+       from (select * from project_baseline_tasks where tenant_id = $1 and baseline_id = $2) bt
+       full outer join (select * from project_tasks where tenant_id = $1 and project_id = $3) t on t.id = bt.task_id
+      order by coalesce(t.due_date, bt.due_date) nulls last, name`,
+    [ctx.tenantId, baselineId, projectId],
+  );
+  let slipped = 0, ahead = 0, added = 0, removed = 0, worstSlip = 0;
+  let estimateDelta = 0;
+  const tasks = rows.map((r) => {
+    const isAdded = r.in_cur && !r.in_base;
+    const isRemoved = r.in_base && !r.in_cur;
+    const finishSlip = daysBetween(r.pdue, r.cdue);
+    const startSlip = daysBetween(r.pstart, r.cstart);
+    const estDelta = r.cest != null && r.pest != null ? Number((r.cest - r.pest).toFixed(2)) : null;
+    if (isAdded) added++;
+    else if (isRemoved) removed++;
+    else {
+      if (finishSlip != null && finishSlip > 0) { slipped++; worstSlip = Math.max(worstSlip, finishSlip); }
+      else if (finishSlip != null && finishSlip < 0) ahead++;
+    }
+    if (estDelta) estimateDelta = Number((estimateDelta + estDelta).toFixed(2));
+    const state = isAdded ? 'added' : isRemoved ? 'removed' : finishSlip != null && finishSlip > 0 ? 'slipped' : finishSlip != null && finishSlip < 0 ? 'ahead' : 'on_track';
+    return {
+      taskId: r.task_id, name: r.name, state,
+      plannedStart: r.pstart, plannedDue: r.pdue, plannedEstimate: r.pest,
+      currentStart: r.cstart, currentDue: r.cdue, currentEstimate: r.cest,
+      startSlipDays: isAdded || isRemoved ? null : startSlip, finishSlipDays: isAdded || isRemoved ? null : finishSlip,
+      estimateDelta: estDelta, status: r.status, progress: r.progress,
+    };
+  });
+  return {
+    baseline: { id: base.id, name: base.name, capturedAt: base.captured_at },
+    summary: { tasks: tasks.length, slipped, ahead, added, removed, onTrack: tasks.length - slipped - ahead - added - removed, worstSlipDays: worstSlip, estimateDeltaHours: estimateDelta },
+    tasks,
+  };
+}
+
 export async function listComments(ctx: RecordCtx, projectId: string, target: { taskId?: string; issueId?: string }) {
   await projectAccess(ctx, projectId);
   return ctx.tx.query(

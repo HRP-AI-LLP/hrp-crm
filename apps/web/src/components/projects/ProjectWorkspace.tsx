@@ -648,6 +648,28 @@ function Gantt({ id, data, member }: { id: string; data: Json; member: boolean }
   const { data: t } = useTasks(id);
   const [open, setOpen] = useState<Json | null>(null);
   const [zoom, setZoom] = useState(18);
+  const qc = useQueryClient();
+  const toast = useToast();
+  const canManage = data.level === 'manage';
+  const [baselineId, setBaselineId] = useState<string | null>(null);
+  const { data: baselines } = useQuery({ queryKey: ['project', id, 'baselines'], queryFn: () => get<{ items: Json[] }>(`/api/v1/projects/${id}/baselines`) });
+  const { data: variance } = useQuery({ queryKey: ['project', id, 'baseline-var', baselineId], queryFn: () => get<Json>(`/api/v1/projects/${id}/baselines/${baselineId}/variance`), enabled: !!baselineId });
+  const planned = useMemo(() => {
+    const m = new Map<string, { start: string | null; due: string | null }>();
+    for (const v of (variance?.tasks ?? []) as Json[]) if (v.taskId && (v.plannedStart || v.plannedDue)) m.set(v.taskId, { start: v.plannedStart, due: v.plannedDue });
+    return m;
+  }, [variance]);
+  const captureBaseline = async () => {
+    const name = window.prompt('Name this baseline (e.g. "Approved plan v1")');
+    if (!name?.trim()) return;
+    try {
+      await post(`/api/v1/projects/${id}/baselines`, { name: name.trim() });
+      toast('Baseline captured');
+      qc.invalidateQueries({ queryKey: ['project', id, 'baselines'] });
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
   const rows = useMemo(() => (t?.tasks ?? []).filter((x) => x.start_date || x.due_date).sort((a, b) => (d10(a.start_date || a.due_date) < d10(b.start_date || b.due_date) ? -1 : 1)), [t]);
   if (!t) return <Spinner />;
   const ms = (data.milestones as Json[]).filter((m) => m.due_date);
@@ -672,6 +694,37 @@ function Gantt({ id, data, member }: { id: string; data: Json; member: boolean }
           </button>
         ))}
         <span className="small muted">Moving a task's dates pushes the tasks that wait for it.</span>
+      </div>
+      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span className="small muted">Baseline</span>
+        <select className="input sm" value={baselineId ?? ''} onChange={(e) => setBaselineId(e.target.value || null)} style={{ maxWidth: 240 }}>
+          <option value="">None (live plan only)</option>
+          {(baselines?.items ?? []).map((b) => (
+            <option key={b.id} value={b.id}>{b.name} · {date(b.captured_at)}</option>
+          ))}
+        </select>
+        {canManage && <button className="btn sm ghost" onClick={captureBaseline}>Capture baseline</button>}
+        {canManage && baselineId && (
+          <button
+            className="btn sm ghost"
+            onClick={async () => {
+              if (!window.confirm('Delete this baseline?')) return;
+              try { await del(`/api/v1/projects/${id}/baselines/${baselineId}`); setBaselineId(null); qc.invalidateQueries({ queryKey: ['project', id, 'baselines'] }); } catch (e) { toast((e as Error).message, true); }
+            }}
+          >
+            Delete
+          </button>
+        )}
+        {baselineId && variance?.summary && (
+          <span className="small" style={{ marginLeft: 4 }}>
+            <span className="chip bad">{variance.summary.slipped} slipped</span>
+            <span className="chip good">{variance.summary.ahead} ahead</span>
+            <span className="chip">{variance.summary.onTrack} on track</span>
+            {variance.summary.added ? <span className="chip">+{variance.summary.added} added</span> : null}
+            {variance.summary.removed ? <span className="chip">−{variance.summary.removed} removed</span> : null}
+            {variance.summary.worstSlipDays ? <span className="muted"> · worst slip {variance.summary.worstSlipDays}d</span> : null}
+          </span>
+        )}
       </div>
       <div style={{ display: 'flex', overflowX: 'auto', border: '1px solid var(--line)', borderRadius: 8 }}>
         <div style={{ minWidth: LABEL, borderRight: '1px solid var(--line)' }}>
@@ -722,10 +775,18 @@ function Gantt({ id, data, member }: { id: string; data: Json; member: boolean }
             const w = Math.max(zoom, x(e) - x(s) + zoom);
             const late = e < today() && !['done', 'cancelled'].includes(r.status);
             const color = r.status === 'done' ? '#059669' : late ? '#dc2626' : '#0f8dde';
+            const pb = planned.get(r.id);
+            const ps = pb && (pb.start || pb.due);
+            const pe = pb && (pb.due || pb.start);
             return (
               <g key={r.id} onClick={() => setOpen(r)} style={{ cursor: 'pointer' }}>
                 <rect x={x(s)} y={ROW + i * ROW + 6} width={w} height={ROW - 12} rx={4} fill={color} opacity={0.25} />
                 <rect x={x(s)} y={ROW + i * ROW + 6} width={(w * (r.status === 'done' ? 100 : r.progress)) / 100} height={ROW - 12} rx={4} fill={color} />
+                {ps && pe && (
+                  <rect x={x(ps)} y={ROW + i * ROW + ROW - 6} width={Math.max(2, x(pe) - x(ps) + zoom)} height={3} rx={1} fill="#64748b">
+                    <title>{`Baseline: ${ps} → ${pe}`}</title>
+                  </rect>
+                )}
                 <title>{`#${r.task_number} ${r.name}: ${s} → ${e}${r.progress ? ` (${r.progress}%)` : ''}`}</title>
               </g>
             );
