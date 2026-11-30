@@ -39,7 +39,7 @@ import { JobWorkPanel, WorkOrderPanel } from '../components/mfg/MfgPanels';
 import { RecordDeposits } from '../components/books/Deposits';
 import { DealCharges } from '../components/deals/DealCharges';
 import { SignaturesPanel } from '../components/SignaturesPanel';
-import { AccountPanels, DealActions, LossModal, OrderPanels, PortalAccess, ProjectTracker, QuotePanels, TicketPanels } from '../components/industry/RecordPanels';
+import { AccountPanels, DealActions, DocumentEntity, LossModal, OrderPanels, PortalAccess, ProjectTracker, QuotePanels, TicketPanels } from '../components/industry/RecordPanels';
 import { EnrolButton } from './SalesOps';
 
 /** Mirrors the API: documents that drive stock, tax or customer commitments are deleted only in these states. */
@@ -235,6 +235,7 @@ export function RecordDetailPage() {
       {object === 'account' && <Customer360 id={id} />}
       {object === 'account' && <AccountPanels id={id} rec={rec} apps={apps} />}
       {object === 'account' && <PortalAccess id={id} />}
+      {(object === 'invoice' || object === 'bill') && <DocumentEntity object={object} id={id} />}
       {losing && <LossModal dealId={id} onClose={() => setLosing(false)} onDone={() => qc.invalidateQueries({ queryKey: ['record', object, id] })} />}
       {object === 'quote' && (
         <div style={{ marginBottom: 20 }}>

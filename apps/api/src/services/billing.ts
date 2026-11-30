@@ -308,6 +308,15 @@ export async function invoiceFromOrder(ctx: RecordCtx, orderId: string, opts: { 
  * Issues a draft. `imported`: an invoice raised and reported elsewhere (Zoho, Tally…) keeps its own number
  * and is marked imported, so SanchalanOS never reports it to GSTR-1 or e-invoicing again.
  */
+/** Assign a draft invoice to a legal entity (null = primary). Only before issue, since it drives the series + posting. */
+export async function setInvoiceEntity(ctx: RecordCtx, id: string, entityId: string | null): Promise<void> {
+  const row = await ctx.tx.one<{ status: string }>(`select status from invoices where tenant_id = $1 and id = $2 and deleted_at is null`, [ctx.tenantId, id]);
+  if (!row) throw notFound('Invoice not found');
+  if (row.status !== 'draft') throw badRequest('The entity can only be changed while the invoice is a draft');
+  if (entityId && !(await ctx.tx.one(`select 1 from entities where tenant_id = $1 and id = $2`, [ctx.tenantId, entityId]))) throw badRequest('That entity does not exist');
+  await ctx.tx.query(`update invoices set entity_id = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, id, entityId]);
+}
+
 export async function issueInvoice(ctx: RecordCtx, id: string, imported: { number: string; source?: string | null } | null = null): Promise<RecordEvent[]> {
   const { row } = await loadRow(ctx, 'invoice', id, 'update', true);
   if (row.status !== 'draft') throw badRequest('This invoice was already issued');
@@ -332,9 +341,20 @@ export async function issueInvoice(ctx: RecordCtx, id: string, imported: { numbe
   const settings = await billingSettings(ctx);
   const date = row.invoice_date instanceof Date ? (row.invoice_date as Date).toISOString().slice(0, 10) : String(row.invoice_date).slice(0, 10);
   const series = row.doc_type === 'credit_note' ? 'credit_note' : row.doc_type === 'proforma' ? 'proforma' : 'invoice';
+  let prefix = series === 'credit_note' ? settings.creditNotePrefix : series === 'proforma' ? 'PI' : settings.invoicePrefix;
+  // a non-primary legal entity bills under its own prefix + its own counter (its own GST series)
+  let entityKey: string | null = null;
+  if (row.entity_id) {
+    const ent = await ctx.tx.one<{ is_primary: boolean; invoice_prefix: string | null }>(`select is_primary, invoice_prefix from entities where tenant_id = $1 and id = $2`, [ctx.tenantId, row.entity_id]);
+    if (ent && !ent.is_primary) {
+      if (!ent.invoice_prefix) throw badRequest('Set an invoice prefix for this entity (Books → Entities → edit) before issuing its invoices — each entity needs its own number series.');
+      prefix = ent.invoice_prefix;
+      entityKey = String(row.entity_id);
+    }
+  }
   const n = imported
     ? { number: imported.number.trim().slice(0, 60), fy: financialYear(date) }
-    : await nextFyNumber(ctx, series, date, series === 'credit_note' ? settings.creditNotePrefix : series === 'proforma' ? 'PI' : settings.invoicePrefix);
+    : await nextFyNumber(ctx, series, date, prefix, entityKey);
   if (imported && (await ctx.tx.one(`select 1 from invoices where tenant_id = $1 and doc_type = $2 and invoice_number = $3 and id <> $4`, [ctx.tenantId, row.doc_type, n.number, id])))
     throw badRequest(`Invoice ${n.number} is already in SanchalanOS`);
   // terms (other than custom) date the invoice from the day it is issued

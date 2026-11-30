@@ -18,6 +18,7 @@ import {
   applyVendorCredit,
   allocateVendorPayment,
   billFromPo,
+  setBillEntity,
   billLineSchema,
   getBill,
   getVendorPayment,
@@ -165,6 +166,25 @@ export const booksRoutes = new Hono<AppEnv>()
     requireBooks(c);
     await emit(c, await c.var.db.tx(scope(c), (tx) => postBill(rctx(c, tx), qUuid(c))));
     return c.json(await c.var.db.tx(scope(c, true), (tx) => getBill(rctx(c, tx), qUuid(c))));
+  })
+  .get('/books/doc-entity/:object/:id', async (c) => {
+    const object = c.req.param('object');
+    if (object !== 'invoice' && object !== 'bill') throw notFound();
+    const table = object === 'invoice' ? 'invoices' : 'bills';
+    const id = qUuid(c);
+    return c.json(
+      await c.var.db.tx(scope(c, true), async (tx) => {
+        const r = await tx.one<{ entity_id: string | null; entity_name: string | null; status: string }>(
+          `select e.id as entity_id, e.name as entity_name, i.status from ${table} i left join entities e on e.tenant_id = i.tenant_id and e.id = i.entity_id where i.tenant_id = $1 and i.id = $2`,
+          [c.var.tenant.id, id],
+        );
+        return { entityId: r?.entity_id ?? null, entityName: r?.entity_name ?? null, status: r?.status ?? null };
+      }),
+    );
+  })
+  .put('/books/bills/:id/entity', async (c) => {
+    const b = z.object({ entityId: uuid.nullish() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => setBillEntity(rctx(c, tx), qUuid(c), b.entityId ?? null)));
   })
   .post('/books/bills/:id/void', async (c) => {
     requireBooks(c);
@@ -359,12 +379,12 @@ export const booksRoutes = new Hono<AppEnv>()
   })
   .post('/books/entities', async (c) => {
     requireAdmin(c);
-    const b = z.object({ name: z.string().trim().min(1).max(160), legalName: z.string().trim().max(200).nullish(), gstin: z.string().trim().max(15).nullish(), pan: z.string().trim().max(10).nullish(), partyAccountId: uuid.nullish(), partyVendorId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
+    const b = z.object({ name: z.string().trim().min(1).max(160), legalName: z.string().trim().max(200).nullish(), gstin: z.string().trim().max(15).nullish(), pan: z.string().trim().max(10).nullish(), invoicePrefix: z.string().trim().max(5).nullish(), partyAccountId: uuid.nullish(), partyVendorId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => createEntity(rctx(c, tx), b)), 201);
   })
   .put('/books/entities/:id', async (c) => {
     requireAdmin(c);
-    const b = z.object({ name: z.string().trim().min(1).max(160).optional(), legalName: z.string().trim().max(200).nullish(), gstin: z.string().trim().max(15).nullish(), pan: z.string().trim().max(10).nullish(), partyAccountId: uuid.nullish(), partyVendorId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
+    const b = z.object({ name: z.string().trim().min(1).max(160).optional(), legalName: z.string().trim().max(200).nullish(), gstin: z.string().trim().max(15).nullish(), pan: z.string().trim().max(10).nullish(), invoicePrefix: z.string().trim().max(5).nullish(), partyAccountId: uuid.nullish(), partyVendorId: uuid.nullish(), isActive: z.boolean().optional() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => updateEntity(rctx(c, tx), qUuid(c), b)));
   })
   .post('/books/entities/:id/archive', async (c) => {

@@ -18,6 +18,38 @@ import { d, fyStart, inr, inrShort, type Json, Kpis, label, NoRows, pct, today, 
 
 type AccSec = 'group' | 'credit' | 'profit' | 'assets' | 'vault' | 'docs' | 'dealer';
 
+/** Assign a draft invoice/bill to a legal entity (only shown when the workspace has more than one). */
+export function DocumentEntity({ object, id }: { object: 'invoice' | 'bill'; id: string }) {
+  const ents = useQuery({ queryKey: ['books', 'entities', 'active'], queryFn: () => get<Json[]>('/api/v1/books/entities?active=1'), staleTime: 300_000 });
+  const cur = useQuery({ queryKey: ['doc-entity', object, id], queryFn: () => get<{ entityId: string | null; status: string | null }>(`/api/v1/books/doc-entity/${object}/${id}`) });
+  const toast = useToast();
+  const list = ents.data ?? [];
+  if (list.length <= 1 || !cur.data) return null;
+  const draft = cur.data.status === 'draft';
+  const putPath = object === 'invoice' ? `/api/v1/invoices/${id}/entity` : `/api/v1/books/bills/${id}/entity`;
+  const save = async (entityId: string) => {
+    try {
+      await put(putPath, { entityId: entityId || null });
+      cur.refetch();
+      toast('Entity updated');
+    } catch (e) {
+      toast((e as Error).message, true);
+    }
+  };
+  return (
+    <section className="card">
+      <h3>Legal entity</h3>
+      <p className="muted small">Which of your entities issues this {object}. {draft ? 'Changeable until it is issued/posted.' : 'Locked — the document is no longer a draft.'}</p>
+      <select value={cur.data.entityId ?? ''} disabled={!draft} onChange={(e) => void save(e.target.value)} style={{ maxWidth: 320 }}>
+        <option value="">{list.find((x) => x.is_primary)?.name ?? 'Primary'} (default)</option>
+        {list.filter((x) => !x.is_primary).map((x) => (
+          <option key={x.id} value={x.id}>{x.name}</option>
+        ))}
+      </select>
+    </section>
+  );
+}
+
 /** Staff-side management of a customer's self-service portal logins. */
 export function PortalAccess({ id }: { id: string }) {
   const { me } = useAuth();

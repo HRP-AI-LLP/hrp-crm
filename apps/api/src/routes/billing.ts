@@ -19,6 +19,7 @@ import {
   getPayment,
   invoiceFromOrder,
   issueInvoice,
+  setInvoiceEntity,
   milestoneReceipt,
   receivables,
   recordPayment,
@@ -64,6 +65,11 @@ export const billingRoutes = new Hono<AppEnv>()
   })
   .post('/invoices/:id/issue', async (c) => {
     await emit(c, await c.var.db.tx(scope(c), (tx) => issueInvoice(rctx(c, tx), c.req.param('id'))));
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => getInvoice(rctx(c, tx), c.req.param('id'))));
+  })
+  .put('/invoices/:id/entity', async (c) => {
+    const b = z.object({ entityId: uuid.nullish() }).parse(await c.req.json());
+    await c.var.db.tx(scope(c), (tx) => setInvoiceEntity(rctx(c, tx), c.req.param('id'), b.entityId ?? null));
     return c.json(await c.var.db.tx(scope(c, true), (tx) => getInvoice(rctx(c, tx), c.req.param('id'))));
   })
   .post('/invoices/:id/cancel', async (c) => {

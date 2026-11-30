@@ -29,6 +29,15 @@ export const billLineSchema = lineSchema.extend({
 export type BillLineInput = z.infer<typeof billLineSchema>;
 
 
+/** Assign a draft bill to a legal entity (null = primary). Only before posting, since it drives posting. */
+export async function setBillEntity(ctx: RecordCtx, id: string, entityId: string | null): Promise<void> {
+  const row = await ctx.tx.one<{ status: string }>(`select status from bills where tenant_id = $1 and id = $2 and deleted_at is null`, [ctx.tenantId, id]);
+  if (!row) throw notFound('Bill not found');
+  if (row.status !== 'draft') throw badRequest('The entity can only be changed while the bill is a draft');
+  if (entityId && !(await ctx.tx.one(`select 1 from entities where tenant_id = $1 and id = $2`, [ctx.tenantId, entityId]))) throw badRequest('That entity does not exist');
+  await ctx.tx.query(`update bills set entity_id = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, id, entityId]);
+}
+
 export async function billLines(ctx: RecordCtx, id: string) {
   return ctx.tx.query<Record<string, any>>(
     `select l.*, a.name as account_name from bill_lines l left join gl_accounts a on a.tenant_id = l.tenant_id and a.id = l.account_id where l.tenant_id = $1 and l.order_id = $2 order by l.position`,
