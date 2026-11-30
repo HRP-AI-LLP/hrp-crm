@@ -11,6 +11,7 @@ export interface FieldSuggestion {
   confidence: number;
   hits: number;
   basis: 'you' | 'team';
+  because?: { field: string; value: string };
 }
 export interface NextSuggestion {
   object: string;
@@ -18,13 +19,23 @@ export interface NextSuggestion {
   hits: number;
 }
 
-export function useSuggest(object: string | undefined, kinds: 'fields' | 'next' | 'fields,next') {
+/** `where` holds the values already on the form, so conditional suggestions can key off them. */
+export function useSuggest(object: string | undefined, kinds: 'fields' | 'next' | 'fields,next', where?: Record<string, unknown>) {
+  // only simple, non-empty values are worth sending, and sorted so the query key is stable
+  const simple = where
+    ? Object.fromEntries(
+        Object.entries(where)
+          .filter(([, v]) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') && v !== '')
+          .sort(([a], [b]) => a.localeCompare(b)),
+      )
+    : {};
+  const whereStr = Object.keys(simple).length ? JSON.stringify(simple) : '';
   return useQuery({
-    queryKey: ['assist', object, kinds],
+    queryKey: ['assist', object, kinds, whereStr],
     enabled: !!object,
     retry: false,
     staleTime: 5 * 60_000,
-    queryFn: () => get<{ fields: FieldSuggestion[]; next: NextSuggestion[] }>(`/api/v1/assist/suggest?object=${encodeURIComponent(object!)}&kinds=${kinds}`),
+    queryFn: () => get<{ fields: FieldSuggestion[]; next: NextSuggestion[] }>(`/api/v1/assist/suggest?object=${encodeURIComponent(object!)}&kinds=${kinds}${whereStr ? `&where=${encodeURIComponent(whereStr)}` : ''}`),
   });
 }
 

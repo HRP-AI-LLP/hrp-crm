@@ -22,12 +22,23 @@ export const assistRoutes = new Hono<AppEnv>()
     if (c.var.principal.apiKey) return c.json({ fields: [], next: [] });
     const object = z.string().min(1).max(80).parse(c.req.query('object'));
     const want = (c.req.query('kinds') ?? 'fields,next').split(',');
+    // the values already on the form (for conditional field suggestions), as a JSON object of field → value
+    let where: Record<string, string> = {};
+    try {
+      const raw = c.req.query('where');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        where = Object.fromEntries(Object.entries(parsed).filter(([, v]) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean').map(([k, v]) => [k, String(v)]));
+      }
+    } catch {
+      /* ignore a malformed where */
+    }
     return c.json(
       await c.var.db.tx(scope(c, true), async (tx) => {
         const ctx = rctx(c, tx);
         if (!(await getAssistPrefs(ctx)).enabled) return { fields: [], next: [] };
         return {
-          fields: want.includes('fields') ? await suggestFields(ctx, object) : [],
+          fields: want.includes('fields') ? await suggestFields(ctx, object, where) : [],
           next: want.includes('next') ? await suggestNext(ctx, object) : [],
         };
       }),

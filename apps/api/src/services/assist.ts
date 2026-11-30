@@ -75,7 +75,10 @@ function chosenValues(action: string, changes: Record<string, unknown> | null): 
 
 /* ───────────────────────── the progressive roll-up ───────────────────────── */
 
-type Inc = { kind: 'field' | 'next'; object: string; field: string; value: string; w: number; at: string };
+type Inc = { kind: 'field' | 'next'; object: string; context: string; field: string; value: string; w: number; at: string };
+
+/** Fields that make good "conditions" — low-cardinality drivers people set first (source, type, status…). */
+const DRIVER = /(^|_)(source|type|kind|category|stage|status|priority|channel|segment|industry|plan|tier|mode|method|currency|state|region|reason|severity|rating)(_|$)/i;
 
 /** Fold the audit trail since the last run into the learned patterns, per workspace. Incremental. */
 export async function assistLearnSweep(env: Env, db: Db) {
@@ -136,20 +139,26 @@ async function absorb(tx: Tx, tenantId: string, rows: AuditRow[]) {
   if (!rows.length) return;
   // accumulate increments in memory, then upsert once per distinct pattern (per person and workspace)
   const incs = new Map<string, Inc & { users: Set<string> }>();
-  const bump = (kind: 'field' | 'next', object: string, field: string, value: string, at: string, user: string | null) => {
-    const key = `${kind}\u0001${object}\u0001${field}\u0001${value}`;
+  const bump = (kind: 'field' | 'next', object: string, context: string, field: string, value: string, at: string, user: string | null) => {
+    const key = `${kind}\u0001${object}\u0001${context}\u0001${field}\u0001${value}`;
     let e = incs.get(key);
-    if (!e) incs.set(key, (e = { kind, object, field, value, w: 0, at, users: new Set() }));
+    if (!e) incs.set(key, (e = { kind, object, context, field, value, w: 0, at, users: new Set() }));
     e.w += 1;
     if (at > e.at) e.at = at;
     e.users.add(user ?? WORKSPACE);
     e.users.add(WORKSPACE);
   };
 
-  // 1. field → usual value
+  // 1. field → usual value (unconditional), and — from a created record where the whole row is known —
+  //    conditional "when <driver> = <v>, <field> is usually <value>"
   for (const r of rows) {
     const obj = r.object_key!;
-    for (const [field, value] of chosenValues(r.action, r.changes)) bump('field', obj, field, value, r.created_at, r.actor_id);
+    const cats = [...chosenValues(r.action, r.changes)];
+    for (const [field, value] of cats) bump('field', obj, '', field, value, r.created_at, r.actor_id);
+    if (r.action === 'create') {
+      const drivers = cats.filter(([f]) => DRIVER.test(f)).slice(0, 6);
+      for (const [df, dv] of drivers) for (const [tf, tv] of cats) if (tf !== df) bump('field', obj, `${df}=${dv}`, tf, tv, r.created_at, r.actor_id);
+    }
   }
 
   // 2. after creating an A, the person creates a B (consecutive creates, same person, within the gap)
@@ -166,7 +175,7 @@ async function absorb(tx: Tx, tenantId: string, rows: AuditRow[]) {
       const b = list[i]!;
       if (a.object_key === b.object_key) continue;
       if (new Date(b.created_at).getTime() - new Date(a.created_at).getTime() > SEQ_GAP_MIN * 60_000) continue;
-      bump('next', a.object_key!, '', b.object_key!, b.created_at, user);
+      bump('next', a.object_key!, '', '', b.object_key!, b.created_at, user);
     }
   }
 
@@ -175,23 +184,23 @@ async function absorb(tx: Tx, tenantId: string, rows: AuditRow[]) {
     for (const uid of e.users) {
       await tx.query(
         `insert into assist_patterns (tenant_id, user_id, kind, object_key, context, field, value, weight, hits, last_seen)
-           values ($1,$2,$3,$4,'',$5,$6,$7,$7,$8)
+           values ($1,$2,$3,$4,$5,$6,$7,$8,$8,$9)
          on conflict (tenant_id, user_id, kind, object_key, context, field, value)
            do update set weight = assist_patterns.weight + excluded.weight, hits = assist_patterns.hits + excluded.hits, last_seen = greatest(assist_patterns.last_seen, excluded.last_seen), updated_at = now()`,
-        [tenantId, uid, e.kind, e.object, e.field, e.value, e.w, e.at],
+        [tenantId, uid, e.kind, e.object, e.context, e.field, e.value, e.w, e.at],
       );
     }
   }
 
-  // keep the memory bounded: at most 40 values per (scope, object, field); drop the faintest
+  // keep the memory bounded: at most 40 values per (scope, object, context, field); drop the faintest
   await tx.query(
     `delete from assist_patterns p using (
-        select tenant_id, user_id, kind, object_key, field, value,
-               row_number() over (partition by tenant_id, user_id, kind, object_key, field order by weight desc, last_seen desc) rn
+        select tenant_id, user_id, kind, object_key, context, field, value,
+               row_number() over (partition by tenant_id, user_id, kind, object_key, context, field order by weight desc, last_seen desc) rn
           from assist_patterns where tenant_id = $1 and kind = 'field'
       ) r
       where p.tenant_id = r.tenant_id and p.user_id = r.user_id and p.kind = r.kind and p.object_key = r.object_key
-        and p.field = r.field and p.value = r.value and r.rn > 40`,
+        and p.context = r.context and p.field = r.field and p.value = r.value and r.rn > 40`,
     [tenantId],
   );
 }
@@ -204,34 +213,64 @@ export interface FieldSuggestion {
   confidence: number; // 0..1 share of the time this value is chosen
   hits: number;
   basis: 'you' | 'team';
+  /** set when the suggestion is conditional on another field the person has already filled */
+  because?: { field: string; value: string };
 }
 
-/** The values a person usually picks for this object's fields, best per field. For prefilling a new record. */
-export async function suggestFields(ctx: RecordCtx, object: string): Promise<FieldSuggestion[]> {
-  const rows = await ctx.tx.query<{ field: string; value: string; weight: number; hits: number; user_id: string }>(
-    `select field, value, weight, hits, user_id from assist_patterns
-       where tenant_id = $1 and kind = 'field' and object_key = $2 and context = '' and (user_id = $3 or user_id = $4) and last_seen > now() - ${FRESH}`,
-    [ctx.tenantId, object, ctx.principal.user.id, WORKSPACE],
+type Pat = { context: string; field: string; value: string; weight: number; hits: number; user_id: string };
+
+/**
+ * The values a person usually picks for this object's fields, best per field. `where` is the values
+ * already on the form: when a driver (source, type, status…) is set, a conditional pattern that matches
+ * it ("when source = Referral, priority is usually High") is preferred over the plain default.
+ */
+export async function suggestFields(ctx: RecordCtx, object: string, where: Record<string, string> = {}): Promise<FieldSuggestion[]> {
+  const contexts = Object.entries(where)
+    .filter(([f, v]) => DRIVER.test(f) && v)
+    .map(([f, v]) => `${f}=${v}`);
+  const rows = await ctx.tx.query<Pat>(
+    `select context, field, value, weight, hits, user_id from assist_patterns
+       where tenant_id = $1 and kind = 'field' and object_key = $2 and (context = '' or context = any($5::text[])) and (user_id = $3 or user_id = $4) and last_seen > now() - ${FRESH}`,
+    [ctx.tenantId, object, ctx.principal.user.id, WORKSPACE, contexts],
   );
-  const byField = new Map<string, { you: typeof rows; team: typeof rows }>();
+  // field → context → { you, team }
+  const byField = new Map<string, Map<string, { you: Pat[]; team: Pat[] }>>();
   for (const r of rows) {
-    const g = byField.get(r.field) ?? { you: [], team: [] };
+    const ctxMap = byField.get(r.field) ?? new Map();
+    const g = ctxMap.get(r.context) ?? { you: [], team: [] };
     (r.user_id === WORKSPACE ? g.team : g.you).push(r);
-    byField.set(r.field, g);
+    ctxMap.set(r.context, g);
+    byField.set(r.field, ctxMap);
   }
+  const pick = (list: Pat[], minHits: number, minShare: number): { value: string; confidence: number; hits: number } | null => {
+    if (!list.length) return null;
+    const total = list.reduce((s, r) => s + Number(r.weight), 0);
+    const top = list.reduce((a, b) => (Number(a.weight) >= Number(b.weight) ? a : b));
+    const share = total > 0 ? Number(top.weight) / total : 0;
+    const hits = list.reduce((s, r) => s + Number(r.hits), 0);
+    if (hits < minHits || share < minShare) return null;
+    return { value: top.value, confidence: Math.round(share * 100) / 100, hits };
+  };
   const out: FieldSuggestion[] = [];
-  for (const [field, g] of byField) {
-    const pick = (list: typeof rows, minHits: number, minShare: number, basis: 'you' | 'team'): FieldSuggestion | null => {
-      if (!list.length) return null;
-      const total = list.reduce((s, r) => s + Number(r.weight), 0);
-      const top = list.reduce((a, b) => (Number(a.weight) >= Number(b.weight) ? a : b));
-      const share = total > 0 ? Number(top.weight) / total : 0;
-      const hits = list.reduce((s, r) => s + Number(r.hits), 0);
-      if (hits < minHits || share < minShare) return null;
-      return { field, value: top.value, confidence: Math.round(share * 100) / 100, hits, basis };
-    };
-    const s = pick(g.you, 3, 0.34, 'you') ?? pick(g.team, 5, 0.4, 'team');
-    if (s) out.push(s);
+  for (const [field, ctxMap] of byField) {
+    if (where[field]) continue; // already set on the form
+    // a conditional match (stricter bar) wins over the plain default
+    let best: FieldSuggestion | null = null;
+    for (const context of contexts) {
+      const g = ctxMap.get(context);
+      if (!g) continue;
+      const p = pick(g.you, 2, 0.5) ?? pick(g.team, 3, 0.55);
+      if (p && (!best || p.confidence > best.confidence)) {
+        const [cf, cv] = context.split('=');
+        best = { field, ...p, basis: g.you.length ? 'you' : 'team', because: { field: cf!, value: cv! } };
+      }
+    }
+    if (!best) {
+      const g = ctxMap.get('');
+      const p = g && (pick(g.you, 3, 0.34) ?? pick(g.team, 5, 0.4));
+      if (p && g) best = { field, ...p, basis: g.you.length ? 'you' : 'team' };
+    }
+    if (best) out.push(best);
   }
   return out.sort((a, b) => b.confidence - a.confidence).slice(0, 8);
 }

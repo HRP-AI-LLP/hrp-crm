@@ -327,9 +327,15 @@ const WIDE_TYPES = new Set(['textarea', 'multipicklist', 'lookup']);
 /** Create form generated from metadata. */
 export function RecordFormModal({ object, onClose, onSaved, initial }: { object: ObjectMeta; onClose: () => void; onSaved: (r: RecordDto) => void; initial?: Record<string, unknown> }) {
   const [values, setValues] = useState<Record<string, unknown>>(initial ?? {});
-  // learned "usual value" suggestions for this object's fields
-  const sugList = useSuggest(object.key, 'fields').data?.fields ?? [];
+  // learned "usual value" suggestions for this object's fields — conditioned on what's filled so far
+  const sugList = useSuggest(object.key, 'fields', values).data?.fields ?? [];
   const sug = new Map(sugList.map((s) => [s.field, s]));
+  const byKeyAll = new Map(object.fields.map((f) => [f.key, f]));
+  const becauseText = (b: { field: string; value: string }) => {
+    const bf = byKeyAll.get(b.field);
+    const label = bf?.type === 'picklist' ? (bf.options?.choices?.find((c) => c.value === b.value)?.label ?? b.value) : b.value;
+    return `${bf?.label ?? b.field} is ${label}`;
+  };
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [dupes, setDupes] = useState<DuplicateMatch[] | null>(null);
@@ -427,7 +433,7 @@ export function RecordFormModal({ object, onClose, onSaved, initial }: { object:
                   <button
                     type="button"
                     className="assist-chip"
-                    title={`You usually set this (${Math.round(sug.get(f.key)!.confidence * 100)}% of the time)`}
+                    title={sug.get(f.key)!.because ? `Because ${becauseText(sug.get(f.key)!.because!)}, you usually set this (${Math.round(sug.get(f.key)!.confidence * 100)}%)` : `You usually set this (${Math.round(sug.get(f.key)!.confidence * 100)}% of the time)`}
                     onClick={() => {
                       const s = sug.get(f.key)!;
                       setValue(f, f.type === 'boolean' ? s.value === 'true' : f.type === 'number' ? Number(s.value) : s.value);
