@@ -87,20 +87,53 @@ export async function assistLearnSweep(env: Env, db: Db) {
   }
 }
 
+type AuditRow = { actor_id: string | null; action: string; object_key: string | null; changes: Record<string, unknown> | null; created_at: string };
+
 async function rollUp(tx: Tx, tenantId: string) {
   const state = await tx.one<{ last_audit_at: string | null }>(`select last_audit_at from assist_sweep_state where tenant_id = $1`, [tenantId]);
   const since = state?.last_audit_at ?? '2000-01-01';
-  const rows = await tx.query<{ actor_id: string | null; action: string; object_key: string | null; changes: Record<string, unknown> | null; created_at: string }>(
+  const rows = await tx.query<AuditRow>(
     `select actor_id, action, object_key, changes, created_at from audit_logs
        where tenant_id = $1 and created_at > $2 and object_key is not null and action in ('create','update')
        order by created_at asc limit $3`,
     [tenantId, since, BATCH],
   );
-  if (!rows.length) {
-    await tx.query(`insert into assist_sweep_state (tenant_id, last_run_at) values ($1, now()) on conflict (tenant_id) do update set last_run_at = now()`, [tenantId]);
-    return;
-  }
+  await absorb(tx, tenantId, rows);
+  const lastAt = rows.length ? rows[rows.length - 1]!.created_at : null;
+  await tx.query(
+    `insert into assist_sweep_state (tenant_id, last_audit_at, last_run_at) values ($1,$2, now())
+       on conflict (tenant_id) do update set last_audit_at = coalesce(excluded.last_audit_at, assist_sweep_state.last_audit_at), last_run_at = now()`,
+    [tenantId, lastAt],
+  );
+}
 
+/**
+ * Rebuild this workspace's suggestions now, from the recent audit history, instead of waiting for the
+ * nightly roll-up. Deterministic: it clears the learned patterns and rebuilds them from the window, then
+ * leaves the cursor at the newest row so the nightly sweep carries on from there.
+ */
+export async function rebuildNow(ctx: RecordCtx) {
+  const rows = await ctx.tx.query<AuditRow>(
+    `select actor_id, action, object_key, changes, created_at from audit_logs
+       where tenant_id = $1 and created_at > now() - interval '180 days' and object_key is not null and action in ('create','update')
+       order by created_at asc limit 80000`,
+    [ctx.tenantId],
+  );
+  await ctx.tx.query(`delete from assist_patterns where tenant_id = $1`, [ctx.tenantId]);
+  await absorb(ctx.tx, ctx.tenantId, rows);
+  const lastAt = rows.length ? rows[rows.length - 1]!.created_at : null;
+  await ctx.tx.query(
+    `insert into assist_sweep_state (tenant_id, last_audit_at, last_run_at) values ($1,$2, now())
+       on conflict (tenant_id) do update set last_audit_at = greatest(assist_sweep_state.last_audit_at, excluded.last_audit_at), last_run_at = now()`,
+    [ctx.tenantId, lastAt],
+  );
+  const total = await ctx.tx.one<{ n: string }>(`select count(*)::text n from assist_patterns where tenant_id = $1`, [ctx.tenantId]);
+  return { events: rows.length, patterns: Number(total?.n ?? 0) };
+}
+
+/** Fold a batch of audit rows into the learned patterns (usual field values + next-action sequences). */
+async function absorb(tx: Tx, tenantId: string, rows: AuditRow[]) {
+  if (!rows.length) return;
   // accumulate increments in memory, then upsert once per distinct pattern (per person and workspace)
   const incs = new Map<string, Inc & { users: Set<string> }>();
   const bump = (kind: 'field' | 'next', object: string, field: string, value: string, at: string, user: string | null) => {
@@ -149,13 +182,6 @@ async function rollUp(tx: Tx, tenantId: string) {
       );
     }
   }
-
-  const lastAt = rows[rows.length - 1]!.created_at;
-  await tx.query(
-    `insert into assist_sweep_state (tenant_id, last_audit_at, last_run_at) values ($1,$2, now())
-       on conflict (tenant_id) do update set last_audit_at = excluded.last_audit_at, last_run_at = now()`,
-    [tenantId, lastAt],
-  );
 
   // keep the memory bounded: at most 40 values per (scope, object, field); drop the faintest
   await tx.query(

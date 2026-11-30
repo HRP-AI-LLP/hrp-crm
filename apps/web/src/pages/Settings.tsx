@@ -1297,6 +1297,38 @@ function ModelRouting({ providers, routes }: { providers: Json[]; routes: Record
   );
 }
 
+/** Admin: rebuild the workspace's learned suggestions now, instead of waiting for the nightly roll-up. */
+function SmartSuggestionsAdmin() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const rebuild = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ events: number; patterns: number }>('/api/v1/assist/rebuild', {});
+      toast(`Rebuilt from ${r.events.toLocaleString('en-IN')} recent actions · ${r.patterns.toLocaleString('en-IN')} patterns learned`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="panel" style={{ padding: 12 }}>
+      <summary>
+        <b>Smart suggestions</b> <span className="small muted">— the workspace learns the values and follow-ups people usually choose and offers them across every module.</span>
+      </summary>
+      <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+        <p className="muted small" style={{ margin: 0 }}>Suggestions refresh automatically every night from everyone's activity. Rebuild now to apply the last 180 days of history immediately — for example right after turning the feature on.</p>
+        <div>
+          <button className="btn primary" disabled={busy} onClick={rebuild}>
+            {busy ? 'Rebuilding…' : 'Rebuild suggestions now'}
+          </button>
+        </div>
+      </div>
+    </details>
+  );
+}
+
 function AiModelsTab() {
   const run = useRun();
   const toast = useToast();
@@ -1418,6 +1450,7 @@ function AiModelsTab() {
       )}
 
       {(data?.items.length ?? 0) > 0 && <ModelRouting providers={data!.items} routes={data!.settings.routes ?? {}} />}
+      <SmartSuggestionsAdmin />
 
       {adding && (
         <Modal

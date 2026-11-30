@@ -9,9 +9,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
-import { scope } from '../middleware';
+import { requireAdmin, scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { getAssistPrefs, recordSignal, setAssistPrefs, signalSchema, suggestFields, suggestNext } from '../services/assist';
+import { getAssistPrefs, rebuildNow, recordSignal, setAssistPrefs, signalSchema, suggestFields, suggestNext } from '../services/assist';
 
 function rctx(c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx {
   return { tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id };
@@ -42,4 +42,6 @@ export const assistRoutes = new Hono<AppEnv>()
   .put('/assist/prefs', async (c) => {
     const b = z.object({ enabled: z.boolean() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => setAssistPrefs(rctx(c, tx), b.enabled)));
-  });
+  })
+  // admin: rebuild the workspace's suggestions now from recent history, instead of waiting for the nightly roll-up
+  .post('/assist/rebuild', requireAdmin('ai'), async (c) => c.json(await c.var.db.tx(scope(c), (tx) => rebuildNow(rctx(c, tx)))));
