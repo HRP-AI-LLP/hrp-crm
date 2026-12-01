@@ -1050,6 +1050,12 @@ async function reviewContextFor(tx: Tx, tenantId: string, run: Run, before: numb
 }
 
 const MAX_REVIEW_ROUNDS = 2;
+// Runaway guardrails — a run auto-stops when it crosses any of these. Overridable per workspace via env.
+const GUARDRAILS = { advances: 150, hours: 6, revisions: 6 };
+const limit = (env: Env, key: 'SDLC_MAX_ADVANCES' | 'SDLC_MAX_RUN_HOURS' | 'SDLC_MAX_REVISIONS', def: number) => {
+  const n = Number(env[key] ?? '');
+  return Number.isFinite(n) && n > 0 ? n : def;
+};
 
 async function aiPlan(ai: AiCtx, goal: string, hasProject: boolean, context: string) {
   const text = await ask(
@@ -1131,6 +1137,26 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   const run = await db.tx(sc, (tx) => tx.one<Run>(`select * from sdlc_runs where tenant_id = $1 and id = $2`, [tenantId, runId]));
   if (!run || !run.created_by || !['planning', 'running'].includes(run.status)) return;
   sc.userId = run.created_by;
+
+  // ── runaway guardrail: stop a run that has done too much work, run too long, or looped on revisions ──
+  const maxAdvances = limit(env, 'SDLC_MAX_ADVANCES', GUARDRAILS.advances);
+  const maxRevisions = limit(env, 'SDLC_MAX_REVISIONS', GUARDRAILS.revisions);
+  const maxHours = limit(env, 'SDLC_MAX_RUN_HOURS', GUARDRAILS.hours);
+  const ageHours = (Date.now() - new Date(run.created_at).getTime()) / 3_600_000;
+  const breached =
+    Number(run.advances ?? 0) >= maxAdvances ? `it reached the limit of ${maxAdvances} steps` :
+    Number(run.revisions ?? 0) >= maxRevisions ? `reviews sent work back ${maxRevisions} times without passing` :
+    ageHours > maxHours ? `it ran longer than ${maxHours} hours` : null;
+  if (breached) {
+    await db.tx(sc, async (tx) => {
+      const r = await tx.one<{ id: string }>(`update sdlc_runs set status = 'cancelled', error = $3, updated_at = now() where tenant_id = $1 and id = $2 and status in ('planning', 'running') returning id`, [tenantId, runId, `Auto-stopped: ${breached}. Nothing more will run or be charged for this run.`.slice(0, 4000)]);
+      if (r) await note(tx, tenantId, run.created_by, `AI delivery auto-stopped: ${run.title} — ${breached}`, runId);
+    });
+    return; // do NOT re-enqueue
+  }
+  // count this execution up front, so even a tight re-enqueue loop is bounded
+  await db.tx(sc, (tx) => tx.query(`update sdlc_runs set advances = advances + 1 where tenant_id = $1 and id = $2`, [tenantId, runId]));
+
   const meta = await db.tx({ ...sc, readOnly: true }, async (tx) => (await actAs(env, tx, tenantId, run.created_by!, 'sdlc'))?.meta ?? null);
   if (!meta) return;
   // an autonomous delivery run is metered against its creator but not throttled by their interactive chat cap
@@ -1245,7 +1271,8 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
         await writeArtifact(tx, tenantId, artifact!);
         // the review runs again after the revised steps (they come before it)
         await tx.query(`update sdlc_steps set status = 'pending', output = $3, finished_at = now() where tenant_id = $1 and id = $2`, [tenantId, s.id, JSON.stringify(output)]);
-        await tx.query(`update sdlc_runs set updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, runId]);
+        // count the send-back so a never-passing evaluator↔generator loop is bounded even if per-step rounds reset
+        await tx.query(`update sdlc_runs set revisions = revisions + 1, updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, runId]);
         return names;
       });
       if (sent.length) {

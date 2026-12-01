@@ -54,6 +54,11 @@ export interface Env {
   MAIL_FROM?: string;
   /** Resend webhook signing secret (whsec_…) — verifies bounce/complaint events at /api/public/webhooks/resend */
   RESEND_WEBHOOK_SECRET?: string;
+  /** AI-delivery runaway guardrails (optional overrides; sensible defaults apply). A run auto-stops when
+   *  it exceeds any of these — total step executions, wall-clock hours, or review send-backs. */
+  SDLC_MAX_ADVANCES?: string;
+  SDLC_MAX_RUN_HOURS?: string;
+  SDLC_MAX_REVISIONS?: string;
   /** web push (installable app): VAPID key pair — public as a var, private as a secret */
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY?: string;
