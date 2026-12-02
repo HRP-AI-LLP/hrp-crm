@@ -1,9 +1,14 @@
 /**
- * Automated time billing for a project. A per-project recurring profile (kind = invoice, template =
- * { fromTime }) rides the daily recurring-invoice sweep: on each run it calls invoiceFromTime to turn
- * the project's unbilled billable time into a draft invoice (in the project's currency, zero-rated for
- * exports under LUT, with the project's forex charge). Setting it up also aligns the project's billing
- * so every invoice — automated or raised by hand — bills at the agreed rate in the right currency.
+ * Automated billing for a project. A per-project recurring profile (kind = invoice, template.autoBill)
+ * rides the daily recurring-invoice sweep and runs in one of two modes:
+ *
+ *  - time  — each run calls invoiceFromTime to turn the project's unbilled billable time into an invoice
+ *            (project currency, zero-rated for exports under LUT, with the project's forex charge). Set-up
+ *            also aligns the project so invoices raised by hand match.
+ *  - fixed — each run raises a flat recurring invoice (a maintenance retainer, e.g. ₹1,200/month incl GST)
+ *            from stored lines, exactly like any recurring invoice.
+ *
+ * Either way the invoice is a draft unless the profile is set to finalize automatically.
  */
 import { z } from 'zod';
 import { badRequest } from '../lib/errors';
@@ -11,18 +16,28 @@ import { listRecurring, saveRecurring } from './books/setup';
 import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
 
-export const autoBillSchema = z.object({
-  frequency: z.enum(['weekly', 'monthly', 'quarterly']).default('monthly'),
-  grouping: z.enum(['task', 'person', 'detailed']).default('task'),
-  rate: z.number().min(0).nullish(),
-  forexPct: z.number().min(0).max(100).nullish(),
-  /** finalize each run automatically (GST number + posting), or leave a draft to review (default) */
-  autoIssue: z.boolean().default(false),
-  /** currency to bill in (defaults to the project's); non-INR is treated as an export under LUT */
-  currency: z.string().trim().length(3).toUpperCase().nullish(),
-  /** also set the project's currency / rate / billing method so manual invoices match (default true) */
-  alignProject: z.boolean().default(true),
-});
+export const autoBillSchema = z
+  .object({
+    mode: z.enum(['time', 'fixed']).default('time'),
+    frequency: z.enum(['weekly', 'monthly', 'quarterly']).default('monthly'),
+    /** finalize each run automatically (GST number + posting), or leave a draft to review */
+    autoIssue: z.boolean().default(false),
+    /** currency to bill in (defaults to the project's); non-INR is treated as an export under LUT */
+    currency: z.string().trim().length(3).toUpperCase().nullish(),
+    // time mode
+    grouping: z.enum(['task', 'person', 'detailed']).default('task'),
+    rate: z.number().min(0).nullish(),
+    forexPct: z.number().min(0).max(100).nullish(),
+    /** time mode only: also set the project's currency / rate / billing method so manual invoices match */
+    alignProject: z.boolean().default(true),
+    // fixed mode
+    amount: z.number().min(0).max(1e9).nullish(),
+    label: z.string().trim().max(200).nullish(),
+    taxRate: z.number().min(0).max(100).nullish(),
+    /** fixed mode: the amount already includes GST (₹1,200 incl GST) */
+    taxInclusive: z.boolean().default(false),
+  })
+  .refine((v) => v.mode !== 'fixed' || (v.amount != null && v.amount > 0), { message: 'Enter the fixed amount to bill', path: ['amount'] });
 export type AutoBillInput = z.infer<typeof autoBillSchema>;
 
 const IST = 5.5 * 3_600_000;
@@ -36,15 +51,19 @@ const nextFriday = () => {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + add)).toISOString().slice(0, 10);
 };
 
-/** The project's auto-bill-time profile, if it has one. */
+/** The project's automated-billing profile, if it has one. */
 export async function getAutoBill(ctx: RecordCtx, projectId: string) {
   await projectAccess(ctx, projectId, 'view');
   const profiles = (await listRecurring(ctx)) as Record<string, any>[];
-  const p = profiles.find((x) => x.project_id === projectId && x.kind === 'invoice' && x.template?.fromTime);
+  const p = profiles.find((x) => x.project_id === projectId && x.kind === 'invoice' && (x.template?.autoBill || x.template?.fromTime));
   if (!p) return { profile: null as null };
+  const t = p.template ?? {};
+  const mode = (t.autoBill?.mode ?? (t.fromTime ? 'time' : 'fixed')) as 'time' | 'fixed';
+  const line = Array.isArray(t.lines) ? t.lines[0] : null;
   return {
     profile: {
       id: p.id as string,
+      mode,
       frequency: p.frequency as string,
       status: p.status as string,
       nextDate: p.next_date as string,
@@ -53,44 +72,59 @@ export async function getAutoBill(ctx: RecordCtx, projectId: string) {
       runs: p.runs as number,
       autoIssue: p.auto_issue as boolean,
       lastError: p.last_error as string | null,
-      grouping: (p.template?.fromTime?.grouping ?? 'task') as string,
-      rate: (p.template?.fromTime?.rate ?? null) as number | null,
-      forexPct: (p.template?.fromTime?.forexPct ?? null) as number | null,
+      // time mode
+      grouping: (t.fromTime?.grouping ?? 'task') as string,
+      rate: (t.fromTime?.rate ?? null) as number | null,
+      forexPct: (t.fromTime?.forexPct ?? null) as number | null,
+      // fixed mode
+      amount: (line?.unitPrice ?? null) as number | null,
+      label: (line?.name ?? null) as string | null,
+      taxRate: (line?.taxRate ?? null) as number | null,
+      taxInclusive: !!t.values?.tax_inclusive,
+      currency: (t.values?.currency ?? null) as string | null,
     },
   };
 }
 
-/** Create or update the project's auto-bill-time profile. */
+/** Create or update the project's automated-billing profile. */
 export async function setupAutoBill(ctx: RecordCtx, projectId: string, input: AutoBillInput) {
   const { project } = await projectAccess(ctx, projectId, 'manage');
   if (!project.account_id) throw badRequest("Set the project's customer first (Edit details)");
   const currency = input.currency ?? String(project.currency ?? 'INR');
+  const isExport = currency !== 'INR';
+  const startDate = input.frequency === 'weekly' ? nextFriday() : lastDayOfMonth();
 
-  if (input.alignProject) {
-    // bill from time at a project rate, in the chosen currency; exports are zero-rated under LUT
-    await ctx.tx.query(
-      `update projects set currency = $3, billing_method = 'time_project_rate',
-              project_rate = coalesce($4, project_rate),
-              tax_rate = case when $5 then 0 else tax_rate end
-        where tenant_id = $1 and id = $2`,
-      [ctx.tenantId, projectId, currency, input.rate ?? null, currency !== 'INR'],
-    );
-    if (input.forexPct != null)
-      await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{forexPct}', to_jsonb($3::numeric)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, input.forexPct]);
+  let template: Record<string, any>;
+  let name: string;
+
+  if (input.mode === 'fixed') {
+    const label = (input.label || `${project.name} — monthly maintenance`).slice(0, 200);
+    const taxRate = input.taxRate ?? (isExport ? 0 : 18);
+    template = {
+      autoBill: { mode: 'fixed' },
+      values: { account_id: project.account_id, currency, tax_inclusive: !!input.taxInclusive, name: label, subject: label },
+      lines: [{ name: label, description: null, hsnSac: project.hsn_sac ?? null, unit: null, quantity: 1, unitPrice: input.amount, discountPct: 0, taxRate, isService: true }],
+    };
+    name = `${project.name} — recurring ${label}`.slice(0, 150);
+  } else {
+    // time mode: align the project so hand-raised invoices match too
+    if (input.alignProject) {
+      await ctx.tx.query(
+        `update projects set currency = $3, billing_method = 'time_project_rate',
+                project_rate = coalesce($4, project_rate),
+                tax_rate = case when $5 then 0 else tax_rate end
+          where tenant_id = $1 and id = $2`,
+        [ctx.tenantId, projectId, currency, input.rate ?? null, isExport],
+      );
+      if (input.forexPct != null)
+        await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{forexPct}', to_jsonb($3::numeric)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, input.forexPct]);
+    }
+    template = { autoBill: { mode: 'time' }, fromTime: { projectId, grouping: input.grouping, rate: input.rate ?? null, forexPct: input.forexPct ?? null } };
+    name = `${project.name} — auto-bill time`.slice(0, 150);
   }
 
   const existing = (await getAutoBill(ctx, projectId)).profile;
-  const startDate = input.frequency === 'weekly' ? nextFriday() : lastDayOfMonth();
-  const template = { fromTime: { projectId, grouping: input.grouping, rate: input.rate ?? null, forexPct: input.forexPct ?? null } };
-  const r = await saveRecurring(ctx, existing?.id ?? null, {
-    name: `${project.name} — auto-bill time`.slice(0, 150),
-    kind: 'invoice',
-    template,
-    frequency: input.frequency,
-    every: 1,
-    startDate,
-    autoIssue: input.autoIssue,
-  });
+  const r = await saveRecurring(ctx, existing?.id ?? null, { name, kind: 'invoice', template, frequency: input.frequency, every: 1, startDate, autoIssue: input.autoIssue });
   if (!r) throw badRequest('Could not set up automated billing');
   await ctx.tx.query(`update recurring_profiles set project_id = $3, account_id = $4, deal_id = coalesce(deal_id, $5), status = 'active' where tenant_id = $1 and id = $2`, [ctx.tenantId, r.id, projectId, project.account_id, project.deal_id ?? null]);
   return { id: r.id };

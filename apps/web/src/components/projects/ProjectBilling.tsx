@@ -536,7 +536,7 @@ function NewBill({ projectId, onClose, onMade }: { projectId: string; onClose: (
 
 const CADENCE: Record<string, string> = { weekly: 'every Friday', monthly: 'at each month-end', quarterly: 'each quarter-end' };
 
-/** Automated time billing: a recurring draft invoice swept from the project's unbilled billable time. */
+/** Automated billing: a recurring invoice from the project's time, or a flat recurring amount. */
 function AutoBillPanel({ id }: { id: string }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -555,7 +555,7 @@ function AutoBillPanel({ id }: { id: string }) {
     try {
       const r = await post<{ id: string | null }>(`/api/v1/books/recurring/${p.id}/run`, {});
       if (r.id) nav(`/o/invoice/${r.id}`);
-      else toast('No unbilled billable time to invoice yet', true);
+      else toast(p.mode === 'fixed' ? 'Could not create the invoice' : 'No unbilled billable time to invoice yet', true);
       refresh();
     } catch (e) {
       toast((e as Error).message, true);
@@ -564,7 +564,7 @@ function AutoBillPanel({ id }: { id: string }) {
     }
   };
   const turnOff = async () => {
-    if (!window.confirm('Turn off automated billing for this project? Logged time is kept — you can still invoice it by hand.')) return;
+    if (!window.confirm('Turn off automated billing for this project? You can still invoice by hand.')) return;
     setBusy(true);
     try {
       await del(`/api/v1/projects/${id}/auto-bill`);
@@ -587,12 +587,16 @@ function AutoBillPanel({ id }: { id: string }) {
       </div>
       {!p ? (
         <p className="small muted" style={{ padding: '0 12px 12px' }}>
-          Off. Turn it on to raise an invoice {CADENCE.monthly} automatically from this project's unbilled billable time — at the project's rate and currency, zero-rated for exports under LUT. It lands as a draft for you to review.
+          Off. Turn it on to raise an invoice automatically {CADENCE.monthly} — either swept from this project's unbilled billable time, or a flat recurring amount (a maintenance retainer). It lands as a draft unless you choose to finalize it automatically.
         </p>
       ) : (
         <div className="stack" style={{ padding: '0 12px 12px', gap: 6 }}>
           <div className="small">
-            On — a {p.autoIssue ? 'finalized invoice' : 'draft invoice'} is created <b>{CADENCE[p.frequency] ?? p.frequency}</b> from all unbilled billable time{p.rate ? ` at ${p.rate}/hr` : ''}{p.forexPct ? ` + ${p.forexPct}% forex` : ''}. Next run <b>{date(p.nextDate)}</b>.
+            On — a {p.autoIssue ? 'finalized invoice' : 'draft invoice'} is created <b>{CADENCE[p.frequency] ?? p.frequency}</b>{' '}
+            {p.mode === 'fixed'
+              ? <>for <b>{money2(p.amount ?? 0)}</b>{p.taxInclusive ? ' (incl GST)' : p.taxRate ? ` + ${p.taxRate}% GST` : ''}{p.label ? ` — ${p.label}` : ''}</>
+              : <>from all unbilled billable time{p.rate ? ` at ${p.rate}/hr` : ''}{p.forexPct ? ` + ${p.forexPct}% forex` : ''}</>}
+            . Next run <b>{date(p.nextDate)}</b>.
           </div>
           {p.lastRunAt && <div className="small muted">Last run {date(p.lastRunAt)}{p.runs ? ` · ${p.runs} invoice${p.runs === 1 ? '' : 's'} so far` : ''}{p.lastDocId ? <> · <Link to={`/o/invoice/${p.lastDocId}`}>view last</Link></> : null}</div>}
           {p.lastError && <div className="small bad">Last run note: {p.lastError}</div>}
@@ -609,23 +613,39 @@ function AutoBillPanel({ id }: { id: string }) {
 
 function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile: Json | null; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const [mode, setMode] = useState<'time' | 'fixed'>((profile?.mode as 'time' | 'fixed') ?? 'time');
   const [frequency, setFrequency] = useState<string>(profile?.frequency ?? 'monthly');
+  // time mode
   const [grouping, setGrouping] = useState<string>(profile?.grouping ?? 'task');
   const [rate, setRate] = useState<string>(profile?.rate != null ? String(profile.rate) : '40');
-  const [currency, setCurrency] = useState<string>('USD');
+  const [currency, setCurrency] = useState<string>(profile?.currency ?? (profile?.mode === 'fixed' ? 'INR' : 'USD'));
   const [forexPct, setForexPct] = useState<string>(profile?.forexPct != null ? String(profile.forexPct) : '');
-  const [autoIssue, setAutoIssue] = useState<boolean>(!!profile?.autoIssue);
+  // fixed mode
+  const [amount, setAmount] = useState<string>(profile?.amount != null ? String(profile.amount) : '');
+  const [label, setLabel] = useState<string>(profile?.label ?? 'Monthly maintenance');
+  const [gst, setGst] = useState<string>(profile?.taxRate != null ? String(profile.taxRate) : '18');
+  const [taxInclusive, setTaxInclusive] = useState<boolean>(profile?.taxInclusive ?? true);
+  const [autoIssue, setAutoIssue] = useState<boolean>(profile ? !!profile.autoIssue : false);
   const [busy, setBusy] = useState(false);
+  const pickMode = (m: 'time' | 'fixed') => {
+    setMode(m);
+    if (!profile) {
+      // sensible fresh defaults: a flat retainer is usually issued automatically; currency follows the mode
+      setAutoIssue(m === 'fixed');
+      setCurrency(m === 'fixed' ? 'INR' : 'USD');
+    }
+  };
   const save = async () => {
     setBusy(true);
     try {
       await post(`/api/v1/projects/${id}/auto-bill`, {
+        mode,
         frequency,
-        grouping,
-        rate: rate === '' ? null : Number(rate),
-        currency: currency.trim() ? currency.trim().toUpperCase() : null,
-        forexPct: forexPct === '' ? null : Number(forexPct),
         autoIssue,
+        currency: currency.trim() ? currency.trim().toUpperCase() : null,
+        ...(mode === 'time'
+          ? { grouping, rate: rate === '' ? null : Number(rate), forexPct: forexPct === '' ? null : Number(forexPct) }
+          : { amount: amount === '' ? null : Number(amount), label: label.trim() || null, taxRate: gst === '' ? null : Number(gst), taxInclusive }),
       });
       toast('Automated billing saved');
       onSaved();
@@ -634,9 +654,10 @@ function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile:
       setBusy(false);
     }
   };
+  const isExport = currency.trim().toUpperCase() !== 'INR' && currency.trim() !== '';
   return (
     <Modal
-      title="Automated billing from time"
+      title="Automated billing"
       onClose={onClose}
       footer={
         <>
@@ -646,7 +667,15 @@ function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile:
       }
     >
       <div className="modal-body stack">
-        <p className="muted small">A recurring draft invoice is created automatically from this project's unbilled billable time. It bills in the currency below — a non-INR currency is treated as an export under LUT, so no GST is charged. These settings also apply to invoices you raise by hand from this project.</p>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <button type="button" className={`chip-btn ${mode === 'time' ? 'on' : ''}`} onClick={() => pickMode('time')}>From logged time</button>
+          <button type="button" className={`chip-btn ${mode === 'fixed' ? 'on' : ''}`} onClick={() => pickMode('fixed')}>Fixed amount (retainer / maintenance)</button>
+        </div>
+        <p className="muted small">
+          {mode === 'time'
+            ? "A recurring invoice is created from this project's unbilled billable time. It bills in the currency below — a non-INR currency is an export under LUT, so no GST. These settings also apply to invoices you raise by hand."
+            : 'A flat recurring invoice for a fixed amount (e.g. a monthly maintenance retainer).'}
+        </p>
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <label className="field">How often
             <select value={frequency} onChange={(e) => setFrequency(e.target.value)}>
@@ -655,19 +684,35 @@ function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile:
               <option value="quarterly">Quarterly</option>
             </select>
           </label>
-          <label className="field">Group lines by
-            <select value={grouping} onChange={(e) => setGrouping(e.target.value)}>
-              <option value="task">Task</option>
-              <option value="person">Person</option>
-              <option value="detailed">One line per entry</option>
-            </select>
-          </label>
+          <label className="field">Currency<input type="text" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} placeholder="INR" /><span className="muted small">non-INR = export, zero-rated under LUT</span></label>
         </div>
-        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <label className="field">Rate /hr<input type="number" min={0} value={rate} onChange={(e) => setRate(e.target.value)} /><span className="muted small">applied to all billable time on this project</span></label>
-          <label className="field">Currency<input type="text" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} placeholder="USD" /><span className="muted small">non-INR = export, zero-rated under LUT</span></label>
-          <label className="field">Forex charge %<input type="number" min={0} max={100} value={forexPct} onChange={(e) => setForexPct(e.target.value)} placeholder="0" /></label>
-        </div>
+        {mode === 'time' ? (
+          <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <label className="field">Group lines by
+              <select value={grouping} onChange={(e) => setGrouping(e.target.value)}>
+                <option value="task">Task</option>
+                <option value="person">Person</option>
+                <option value="detailed">One line per entry</option>
+              </select>
+            </label>
+            <label className="field">Rate /hr<input type="number" min={0} value={rate} onChange={(e) => setRate(e.target.value)} /><span className="muted small">applied to all billable time</span></label>
+            <label className="field">Forex charge %<input type="number" min={0} max={100} value={forexPct} onChange={(e) => setForexPct(e.target.value)} placeholder="0" /></label>
+          </div>
+        ) : (
+          <>
+            <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+              <label className="field">Amount<input type="number" min={0} value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1200" autoFocus /></label>
+              <label className="field">Description<input type="text" maxLength={200} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Monthly maintenance" /></label>
+              <label className="field">GST %<input type="number" min={0} max={100} value={gst} onChange={(e) => setGst(e.target.value)} disabled={isExport} /><span className="muted small">{isExport ? 'export — no GST' : ''}</span></label>
+            </div>
+            {!isExport && (
+              <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+                <input type="checkbox" checked={taxInclusive} onChange={(e) => setTaxInclusive(e.target.checked)} />
+                <span>The amount already includes GST (e.g. ₹1,200 incl GST).</span>
+              </label>
+            )}
+          </>
+        )}
         <label className="row" style={{ gap: 8, alignItems: 'center' }}>
           <input type="checkbox" checked={autoIssue} onChange={(e) => setAutoIssue(e.target.checked)} />
           <span>Finalize each invoice automatically (assign GST number &amp; post). Leave off to get a draft to review first.</span>
