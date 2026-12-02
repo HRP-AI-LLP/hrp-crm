@@ -101,6 +101,8 @@ export const billingRoutes = new Hono<AppEnv>()
         grouping: z.enum(['task', 'person', 'detailed']).optional(),
         taxRate: z.number().min(0).max(100).optional(),
         rate: z.number().min(0).nullish(),
+        forexPct: z.number().min(0).max(100).nullish(),
+        forexAmount: z.number().min(0).nullish(),
         preview: z.boolean().optional(),
       })
       .parse(await c.req.json().catch(() => ({})));

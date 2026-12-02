@@ -121,6 +121,11 @@ export async function invoiceLines(ctx: RecordCtx, id: string) {
 async function taxContext(ctx: RecordCtx, row: Record<string, unknown>) {
   const company = await letterhead(ctx);
   const seller = stateCode(company.gstin) ?? stateCode(company.state);
+  // A foreign-currency invoice is an export of services: place of supply is 96 (Other Country), so the
+  // supply is zero-rated. Under a GST LUT it is billed without payment of tax (no IGST), which the zero
+  // tax rate carried on its lines already reflects; the 'export' supply type then flows to GSTR-1 as a
+  // zero-rated export and to the e-invoice as EXPWOP.
+  if (row.currency && String(row.currency) !== 'INR') return { company, seller, pos: '96', type: supplyType(seller, '96') };
   let pos = stateCode(String(row.place_of_supply ?? '')) ?? stateCode(String(row.buyer_gstin ?? ''));
   if (!pos && row.account_id) {
     const a = await ctx.tx.one<{ state: string | null; gstin: string | null }>(`select state, gstin from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, row.account_id]);
@@ -314,13 +319,15 @@ interface TimeRow { id: string; task_id: string | null; user_id: string; work_da
 export async function invoiceFromTime(
   ctx: RecordCtx,
   projectId: string,
-  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; preview?: boolean },
+  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; forexPct?: number | null; forexAmount?: number | null; preview?: boolean },
 ) {
-  const p = await ctx.tx.one<{ name: string; account_id: string | null; billing_method: string; bill_rate: string | null }>(
-    `select name, account_id, billing_method, bill_rate from projects where tenant_id = $1 and id = $2 and deleted_at is null`,
+  const p = await ctx.tx.one<{ name: string; account_id: string | null; billing_method: string; project_rate: string | null; currency: string; custom: Record<string, unknown> | null }>(
+    `select name, account_id, billing_method, project_rate, currency, custom from projects where tenant_id = $1 and id = $2 and deleted_at is null`,
     [ctx.tenantId, projectId],
   );
   if (!p) throw notFound('Project not found');
+  const currency = String(p.currency || 'INR');
+  const isExport = currency !== 'INR';
   const from = opts.from || null;
   const to = opts.to || null;
   const rows = await ctx.tx.query<TimeRow>(
@@ -336,7 +343,7 @@ export async function invoiceFromTime(
     [ctx.tenantId, projectId, from, to],
   );
   if (!rows.length) throw badRequest('No unbilled billable time in that range');
-  const projRate = Number(p.bill_rate ?? 0);
+  const projRate = Number(p.project_rate ?? 0);
   const override = opts.rate != null && opts.rate > 0 ? opts.rate : null;
   const rateFor = (r: TimeRow): number => {
     if (override != null) return override;
@@ -345,7 +352,9 @@ export async function invoiceFromTime(
     if (p.billing_method === 'time_staff_rate' && (r.member_rate ?? 0) > 0) return r.member_rate!;
     return projRate;
   };
-  const taxRate = opts.taxRate ?? 18;
+  // Exports of services under LUT are zero-rated (no GST); domestic time defaults to 18% GST. A caller
+  // can still pass an explicit rate (e.g. an export billed with payment of tax).
+  const taxRate = opts.taxRate ?? (isExport ? 0 : 18);
   const grouping = opts.grouping ?? 'task';
   // one line per (group, rate) so a line never mixes rates
   const groups = new Map<string, { label: string; hours: number; rate: number; notes: Set<string>; ids: string[] }>();
@@ -374,7 +383,25 @@ export async function invoiceFromTime(
     }));
   const totalHours = r2(input.reduce((s, l) => s + l.quantity, 0));
   const amount = r2(input.reduce((s, l) => s + l.quantity * l.unitPrice, 0));
-  if (opts.preview) return { preview: true as const, entries: rows.length, lines: input.length, totalHours, amount, taxRate };
+  // Forex / bank charges passed to the client: a percentage of the billed time plus any flat amount, both
+  // in the invoice currency. The percentage is remembered on the project so later invoices carry it.
+  const customForex = Number((p.custom as { forexPct?: unknown } | null)?.forexPct ?? 0);
+  const forexPct = opts.forexPct != null ? opts.forexPct : customForex;
+  const forexFlat = opts.forexAmount != null && opts.forexAmount > 0 ? opts.forexAmount : 0;
+  const forex = r2((amount * (forexPct > 0 ? forexPct : 0)) / 100 + forexFlat);
+  if (opts.preview) return { preview: true as const, entries: rows.length, lines: input.length + (forex > 0 ? 1 : 0), totalHours, amount, forex, taxRate, currency, export: isExport };
+  if (forex > 0)
+    input.push({
+      name: 'Forex & bank charges',
+      description: [forexPct > 0 ? `${forexPct}% of billed time` : null, forexFlat > 0 ? `flat ${forexFlat}` : null].filter(Boolean).join(' + ') || undefined,
+      hsnSac: null,
+      unit: null,
+      quantity: 1,
+      unitPrice: forex,
+      discountPct: 0,
+      taxRate,
+      isService: true,
+    });
 
   const acc = p.account_id ? await ctx.tx.one<{ state: string | null }>(`select state from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, p.account_id]) : null;
   const settings = await billingSettings(ctx);
@@ -383,10 +410,14 @@ export async function invoiceFromTime(
     name: `${p.name} — time${span}`,
     tax_inclusive: false,
     account_id: p.account_id ?? null,
-    place_of_supply: acc?.state ?? null,
+    currency,
+    // an export's place of supply (96 = Other Country) is derived from the currency at tax time
+    place_of_supply: isExport ? null : (acc?.state ?? null),
     due_date: new Date(Date.now() + settings.dueDays * 86_400_000).toISOString().slice(0, 10),
   });
   await ctx.tx.query(`update invoices set project_id = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, r.record.id, projectId]);
+  // remember an explicitly-set forex rate so the project's later invoices default to it
+  if (opts.forexPct != null) await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{forexPct}', to_jsonb($3::numeric)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, opts.forexPct]);
   const events = [...r.events, ...(await saveInvoiceLines(ctx, r.record.id, input))];
   const ids = [...groups.values()].flatMap((g) => g.ids);
   await ctx.tx.query(`update time_entries set status = 'invoiced', invoice_id = $3, updated_at = now() where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, ids, r.record.id]);

@@ -1656,11 +1656,22 @@ function ProjectTime({ id, data, member }: { id: string; data: Json; member: boo
 function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to: string; onClose: () => void }) {
   const toast = useToast();
   const [grouping, setGrouping] = useState<'task' | 'person' | 'detailed'>('task');
-  const [gst, setGst] = useState('18');
+  const [gst, setGst] = useState(''); // blank = let the server decide (0 for exports, else 18%)
   const [rate, setRate] = useState('');
-  const [pv, setPv] = useState<{ entries: number; lines: number; totalHours: number; amount: number } | null>(null);
+  const [forexPct, setForexPct] = useState('');
+  const [forexAmt, setForexAmt] = useState('');
+  const [pv, setPv] = useState<{ entries: number; lines: number; totalHours: number; amount: number; forex: number; taxRate: number; currency: string; export: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
-  const body = () => ({ from: from || null, to: to || null, grouping, taxRate: Number(gst) || 0, rate: rate ? Number(rate) : null });
+  const money = (n: number) => `${pv && pv.currency !== 'INR' ? `${pv.currency} ` : '₹'}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  const body = () => ({
+    from: from || null,
+    to: to || null,
+    grouping,
+    rate: rate ? Number(rate) : null,
+    forexPct: forexPct === '' ? null : Number(forexPct),
+    forexAmount: forexAmt === '' ? null : Number(forexAmt),
+    ...(gst === '' ? {} : { taxRate: Number(gst) || 0 }),
+  });
   const preview = async () => {
     setBusy(true);
     try {
@@ -1693,7 +1704,7 @@ function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to
       }
     >
       <div className="modal-body stack">
-        <p className="muted small">Bills all unbilled billable time{from || to ? ` from ${from || '…'} to ${to || '…'}` : ''} on this project. Those entries are marked invoiced so they can't be billed again. You can edit the draft before issuing it.</p>
+        <p className="muted small">Bills all unbilled billable time{from || to ? ` from ${from || '…'} to ${to || '…'}` : ''} on this project, in the project's currency. Those entries are marked invoiced so they can't be billed again. You can edit the draft before issuing it.</p>
         <label className="field">
           Group lines by
           <select value={grouping} onChange={(e) => { setGrouping(e.target.value as 'task'); setPv(null); }}>
@@ -1703,14 +1714,19 @@ function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to
           </select>
         </label>
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-          <label className="field">GST %<input type="number" min={0} max={100} value={gst} onChange={(e) => { setGst(e.target.value); setPv(null); }} /></label>
-          <label className="field">Rate override (₹/hr)<input type="number" min={0} value={rate} placeholder="use logged / project rate" onChange={(e) => { setRate(e.target.value); setPv(null); }} /><span className="muted small">blank = each entry's own rate, else the project's rate</span></label>
+          <label className="field">GST %<input type="number" min={0} max={100} value={gst} placeholder="auto" onChange={(e) => { setGst(e.target.value); setPv(null); }} /><span className="muted small">blank = automatic (0 for exports under LUT, else 18%)</span></label>
+          <label className="field">Rate override /hr<input type="number" min={0} value={rate} placeholder="use logged / project rate" onChange={(e) => { setRate(e.target.value); setPv(null); }} /><span className="muted small">blank = each entry's own rate, else the project's rate</span></label>
+        </div>
+        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <label className="field">Forex charge %<input type="number" min={0} max={100} value={forexPct} placeholder="0" onChange={(e) => { setForexPct(e.target.value); setPv(null); }} /><span className="muted small">% of billed time, added as a line (remembered on the project)</span></label>
+          <label className="field">Forex charge (flat)<input type="number" min={0} value={forexAmt} placeholder="0" onChange={(e) => { setForexAmt(e.target.value); setPv(null); }} /></label>
         </div>
         {pv && (pv.entries === 0 ? (
           <p className="bad">No unbilled billable time in this range.</p>
         ) : (
-          <div className="panel" style={{ padding: '8px 12px' }}>
-            <b>{pv.totalHours} hours</b> across {pv.entries} entr{pv.entries === 1 ? 'y' : 'ies'} → {pv.lines} line{pv.lines === 1 ? '' : 's'} · <b>₹{pv.amount.toLocaleString()}</b> before GST
+          <div className="panel stack" style={{ padding: '8px 12px', gap: 4 }}>
+            <div><b>{pv.totalHours} hours</b> across {pv.entries} entr{pv.entries === 1 ? 'y' : 'ies'} → {pv.lines} line{pv.lines === 1 ? '' : 's'} · <b>{money(pv.amount)}</b>{pv.forex > 0 ? <> + <b>{money(pv.forex)}</b> forex</> : null}</div>
+            <div className="muted small">{pv.export ? 'Export under LUT — zero-rated, no GST' : pv.taxRate > 0 ? `+ ${pv.taxRate}% GST` : 'No GST'}{pv.currency !== 'INR' ? ` · billed in ${pv.currency}` : ''}</div>
           </div>
         ))}
       </div>
