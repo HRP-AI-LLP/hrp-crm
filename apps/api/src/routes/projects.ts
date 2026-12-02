@@ -15,6 +15,7 @@ import * as mt from '../services/mail-threads';
 import * as mb from '../services/milestone-billing';
 import * as docs from '../services/books/doc-import';
 import * as pj from '../services/projects';
+import * as ab from '../services/project-autobill';
 import type { RecordCtx, RecordEvent } from '../services/records';
 import { safeCtx } from './public';
 
@@ -429,6 +430,13 @@ export const projectRoutes = new Hono<AppEnv>()
     await emit(c, r.events);
     return c.json({ id: r.id }, 201);
   })
+  // automated time billing (a monthly/weekly draft invoice swept from unbilled billable time)
+  .get('/projects/:id/auto-bill', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => ab.getAutoBill(rctx(c, tx), id(c)))))
+  .post('/projects/:id/auto-bill', async (c) => {
+    const b = ab.autoBillSchema.parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => ab.setupAutoBill(rctx(c, tx), id(c), b)), 201);
+  })
+  .delete('/projects/:id/auto-bill', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => ab.removeAutoBill(rctx(c, tx), id(c)))))
 
   /* ───── time ───── */
   .post('/time', async (c) => {

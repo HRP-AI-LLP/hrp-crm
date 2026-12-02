@@ -319,8 +319,8 @@ interface TimeRow { id: string; task_id: string | null; user_id: string; work_da
 export async function invoiceFromTime(
   ctx: RecordCtx,
   projectId: string,
-  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; forexPct?: number | null; forexAmount?: number | null; preview?: boolean },
-) {
+  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; forexPct?: number | null; forexAmount?: number | null; preview?: boolean; automated?: boolean },
+): Promise<{ preview: true; entries: number; lines: number; totalHours: number; amount: number; forex: number; taxRate: number; currency: string; export: boolean } | { id: string | null; events: RecordEvent[] }> {
   const p = await ctx.tx.one<{ name: string; account_id: string | null; billing_method: string; project_rate: string | null; currency: string; custom: Record<string, unknown> | null }>(
     `select name, account_id, billing_method, project_rate, currency, custom from projects where tenant_id = $1 and id = $2 and deleted_at is null`,
     [ctx.tenantId, projectId],
@@ -342,7 +342,11 @@ export async function invoiceFromTime(
       order by e.work_date, t.name nulls last`,
     [ctx.tenantId, projectId, from, to],
   );
-  if (!rows.length) throw badRequest('No unbilled billable time in that range');
+  // an automated run with nothing to bill this period simply creates no invoice
+  if (!rows.length) {
+    if (opts.automated) return { id: null, events: [] };
+    throw badRequest('No unbilled billable time in that range');
+  }
   const projRate = Number(p.project_rate ?? 0);
   const override = opts.rate != null && opts.rate > 0 ? opts.rate : null;
   const rateFor = (r: TimeRow): number => {

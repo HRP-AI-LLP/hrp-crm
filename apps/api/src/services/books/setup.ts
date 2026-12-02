@@ -7,7 +7,7 @@ import { financialYear } from '@synapse/shared';
 import { z } from 'zod';
 import type { Tx } from '../../lib/db';
 import { badRequest, notFound } from '../../lib/errors';
-import { issueInvoice, refreshInvoicePaid, saveInvoiceLines } from '../billing';
+import { invoiceFromTime, issueInvoice, refreshInvoicePaid, saveInvoiceLines } from '../billing';
 import { nextFyNumber } from '../numbering';
 import { createRecord, loadRow, type RecordCtx, type RecordEvent } from '../records';
 import { postBill, saveBillLines } from './bills';
@@ -695,10 +695,14 @@ export async function listRecurring(ctx: RecordCtx) {
 async function checkTemplate(ctx: RecordCtx, kind: RecurringInput['kind'], tpl: Record<string, any>) {
   const objectKey = { invoice: 'invoice', bill: 'bill', expense: 'expense', journal: null }[kind];
   if (objectKey) {
-    if (typeof tpl.values !== 'object' || !tpl.values) throw badRequest('The template needs the document fields');
-    // creating one later must be allowed for the person setting it up
     const { objectPerm } = await import('@synapse/shared');
     if (!objectPerm(ctx.principal.permissions, objectKey).create) throw badRequest(`You cannot create ${objectKey}s`);
+    // an auto-bill-time invoice has no fixed lines: it is built from the project's time at run time
+    if (objectKey === 'invoice' && tpl.fromTime) {
+      if (!tpl.fromTime.projectId) throw badRequest('The auto-bill template needs a project');
+      return;
+    }
+    if (typeof tpl.values !== 'object' || !tpl.values) throw badRequest('The template needs the document fields');
   } else {
     await assertBooksAdmin(ctx);
     await validateManualLines(ctx, tpl.lines);
@@ -794,8 +798,20 @@ export async function priceChanges(ctx: RecordCtx, profileId: string) {
 }
 
 /** Creates one document from a profile for the given date. */
-async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, period = date): Promise<{ id: string; events: RecordEvent[] }> {
+async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, period = date): Promise<{ id: string | null; events: RecordEvent[] }> {
   const tpl = p.template as Record<string, any>;
+  // an "auto-bill time" profile sweeps the project's unbilled billable time into a draft invoice (in the
+  // project's currency, zero-rated for exports, with the project's forex charge) rather than fixed lines.
+  if (p.kind === 'invoice' && tpl.fromTime) {
+    const ft = tpl.fromTime as { projectId: string; grouping?: 'task' | 'person' | 'detailed'; rate?: number | null; forexPct?: number | null };
+    const res = (await invoiceFromTime(ctx, ft.projectId, { to: date, grouping: ft.grouping, rate: ft.rate ?? null, forexPct: ft.forexPct ?? null, automated: true })) as { id: string | null; events: RecordEvent[] };
+    const events = [...res.events];
+    if (res.id) {
+      await ctx.tx.query(`update invoices set recurring_profile_id = $3, deal_id = coalesce(deal_id, $4), project_id = coalesce(project_id, $5) where tenant_id = $1 and id = $2`, [ctx.tenantId, res.id, p.id, p.deal_id ?? null, p.project_id ?? ft.projectId]);
+      if (p.auto_issue) events.push(...(await issueInvoice(ctx, res.id)));
+    }
+    return { id: res.id, events };
+  }
   if (p.kind === 'journal') {
     await validateManualLines(ctx, tpl.lines);
     const r = await postJournal(ctx.tx, ctx.tenantId, { date, sourceType: 'manual', reference: tpl.reference ?? p.name, narration: tpl.narration ?? `Recurring: ${p.name}`, lines: tpl.lines as JLine[] });

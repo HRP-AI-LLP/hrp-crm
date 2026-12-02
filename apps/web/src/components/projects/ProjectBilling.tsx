@@ -8,7 +8,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { get, post, put } from '../../lib/api';
+import { del, get, post, put } from '../../lib/api';
 import { date, money2 } from '../../lib/format';
 import { PaymentModal } from '../ops/BillingPanels';
 import { Empty, Modal, Spinner, useToast } from '../ui';
@@ -87,6 +87,7 @@ export function ProjectBilling({ id, unbilled }: { id: string; unbilled: ReactNo
             <Kpi l="Outstanding" v={s.outstanding} tone={s.overdue > 0 ? 'bad' : undefined} sub={s.overdue > 0 ? `${money2(s.overdue)} overdue` : 'nothing overdue'} />
             <Kpi l="Bills (before GST)" v={pu.taxable} sub={`${pu.bills} bill${pu.bills === 1 ? '' : 's'} · paid ${money2(pu.paid)} · to pay ${money2(pu.payable)}`} />
           </div>
+          <AutoBillPanel id={id} />
           <section className="panel">
             <div className="panel-head">
               <h2>GST on this project</h2>
@@ -528,6 +529,149 @@ function NewBill({ projectId, onClose, onMade }: { projectId: string; onClose: (
         <p className="small muted wide" style={{ margin: 0 }}>
           The bill is booked to this project: enter its lines, GST and TDS on the next page. Its input GST counts here, and paying it (or the bank line that pays it) marks it paid.
         </p>
+      </div>
+    </Modal>
+  );
+}
+
+const CADENCE: Record<string, string> = { weekly: 'every Friday', monthly: 'at each month-end', quarterly: 'each quarter-end' };
+
+/** Automated time billing: a recurring draft invoice swept from the project's unbilled billable time. */
+function AutoBillPanel({ id }: { id: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const nav = useNavigate();
+  const { data, refetch } = useQuery({ queryKey: ['project', id, 'autobill'], queryFn: () => get<Json>(`/api/v1/projects/${id}/auto-bill`) });
+  const [edit, setEdit] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const p = data?.profile as Json | null | undefined;
+  const refresh = () => {
+    refetch();
+    qc.invalidateQueries({ queryKey: ['project', id] });
+  };
+  const billNow = async () => {
+    if (!p) return;
+    setBusy(true);
+    try {
+      const r = await post<{ id: string | null }>(`/api/v1/books/recurring/${p.id}/run`, {});
+      if (r.id) nav(`/o/invoice/${r.id}`);
+      else toast('No unbilled billable time to invoice yet', true);
+      refresh();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const turnOff = async () => {
+    if (!window.confirm('Turn off automated billing for this project? Logged time is kept — you can still invoice it by hand.')) return;
+    setBusy(true);
+    try {
+      await del(`/api/v1/projects/${id}/auto-bill`);
+      refresh();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="panel">
+      <div className="panel-head">
+        <h2>Automated billing</h2>
+        {p ? (
+          <button className="btn sm ghost" onClick={() => setEdit(true)}>Edit</button>
+        ) : (
+          <button className="btn sm primary" onClick={() => setEdit(true)}>Set up</button>
+        )}
+      </div>
+      {!p ? (
+        <p className="small muted" style={{ padding: '0 12px 12px' }}>
+          Off. Turn it on to raise an invoice {CADENCE.monthly} automatically from this project's unbilled billable time — at the project's rate and currency, zero-rated for exports under LUT. It lands as a draft for you to review.
+        </p>
+      ) : (
+        <div className="stack" style={{ padding: '0 12px 12px', gap: 6 }}>
+          <div className="small">
+            On — a {p.autoIssue ? 'finalized invoice' : 'draft invoice'} is created <b>{CADENCE[p.frequency] ?? p.frequency}</b> from all unbilled billable time{p.rate ? ` at ${p.rate}/hr` : ''}{p.forexPct ? ` + ${p.forexPct}% forex` : ''}. Next run <b>{date(p.nextDate)}</b>.
+          </div>
+          {p.lastRunAt && <div className="small muted">Last run {date(p.lastRunAt)}{p.runs ? ` · ${p.runs} invoice${p.runs === 1 ? '' : 's'} so far` : ''}{p.lastDocId ? <> · <Link to={`/o/invoice/${p.lastDocId}`}>view last</Link></> : null}</div>}
+          {p.lastError && <div className="small bad">Last run note: {p.lastError}</div>}
+          <div className="row" style={{ gap: 6 }}>
+            <button className="btn sm" onClick={billNow} disabled={busy}>Create invoice now</button>
+            <button className="btn sm ghost danger" onClick={turnOff} disabled={busy}>Turn off</button>
+          </div>
+        </div>
+      )}
+      {edit && <AutoBillModal id={id} profile={p ?? null} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); refresh(); }} />}
+    </section>
+  );
+}
+
+function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile: Json | null; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const [frequency, setFrequency] = useState<string>(profile?.frequency ?? 'monthly');
+  const [grouping, setGrouping] = useState<string>(profile?.grouping ?? 'task');
+  const [rate, setRate] = useState<string>(profile?.rate != null ? String(profile.rate) : '40');
+  const [currency, setCurrency] = useState<string>('USD');
+  const [forexPct, setForexPct] = useState<string>(profile?.forexPct != null ? String(profile.forexPct) : '');
+  const [autoIssue, setAutoIssue] = useState<boolean>(!!profile?.autoIssue);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await post(`/api/v1/projects/${id}/auto-bill`, {
+        frequency,
+        grouping,
+        rate: rate === '' ? null : Number(rate),
+        currency: currency.trim() ? currency.trim().toUpperCase() : null,
+        forexPct: forexPct === '' ? null : Number(forexPct),
+        autoIssue,
+      });
+      toast('Automated billing saved');
+      onSaved();
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Automated billing from time"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={onClose} disabled={busy}>Cancel</button>
+          <button className="btn primary" onClick={save} disabled={busy}>Save</button>
+        </>
+      }
+    >
+      <div className="modal-body stack">
+        <p className="muted small">A recurring draft invoice is created automatically from this project's unbilled billable time. It bills in the currency below — a non-INR currency is treated as an export under LUT, so no GST is charged. These settings also apply to invoices you raise by hand from this project.</p>
+        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <label className="field">How often
+            <select value={frequency} onChange={(e) => setFrequency(e.target.value)}>
+              <option value="monthly">Monthly (month-end)</option>
+              <option value="weekly">Weekly (Fridays)</option>
+              <option value="quarterly">Quarterly</option>
+            </select>
+          </label>
+          <label className="field">Group lines by
+            <select value={grouping} onChange={(e) => setGrouping(e.target.value)}>
+              <option value="task">Task</option>
+              <option value="person">Person</option>
+              <option value="detailed">One line per entry</option>
+            </select>
+          </label>
+        </div>
+        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <label className="field">Rate /hr<input type="number" min={0} value={rate} onChange={(e) => setRate(e.target.value)} /><span className="muted small">applied to all billable time on this project</span></label>
+          <label className="field">Currency<input type="text" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} placeholder="USD" /><span className="muted small">non-INR = export, zero-rated under LUT</span></label>
+          <label className="field">Forex charge %<input type="number" min={0} max={100} value={forexPct} onChange={(e) => setForexPct(e.target.value)} placeholder="0" /></label>
+        </div>
+        <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+          <input type="checkbox" checked={autoIssue} onChange={(e) => setAutoIssue(e.target.checked)} />
+          <span>Finalize each invoice automatically (assign GST number &amp; post). Leave off to get a draft to review first.</span>
+        </label>
       </div>
     </Modal>
   );
