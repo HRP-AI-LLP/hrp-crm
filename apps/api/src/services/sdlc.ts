@@ -1050,12 +1050,23 @@ async function reviewContextFor(tx: Tx, tenantId: string, run: Run, before: numb
 }
 
 const MAX_REVIEW_ROUNDS = 2;
-// Runaway guardrails — a run auto-stops when it crosses any of these. Overridable per workspace via env.
-const GUARDRAILS = { advances: 150, hours: 6, revisions: 6 };
-const limit = (env: Env, key: 'SDLC_MAX_ADVANCES' | 'SDLC_MAX_RUN_HOURS' | 'SDLC_MAX_REVISIONS', def: number) => {
-  const n = Number(env[key] ?? '');
-  return Number.isFinite(n) && n > 0 ? n : def;
+// Runaway guardrails — a run auto-stops when it crosses any of these. Conservative defaults; an admin
+// can tune them per workspace (Settings → AI models), and a deployment can override via env.
+export const GUARDRAIL_DEFAULTS = { maxAdvances: 80, maxRevisions: 3, maxHours: 2 };
+const posInt = (v: unknown): number | null => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
 };
+/** Effective limit: the admin's per-workspace setting wins, then an env override, then the default. */
+const resolveLimit = (tenantVal: unknown, envVal: string | undefined, def: number) => posInt(tenantVal) ?? posInt(envVal) ?? def;
+export type GuardrailSettings = { maxAdvances?: number; maxRevisions?: number; maxHours?: number };
+export function effectiveGuardrails(env: Env, s: GuardrailSettings | null | undefined) {
+  return {
+    maxAdvances: resolveLimit(s?.maxAdvances, env.SDLC_MAX_ADVANCES, GUARDRAIL_DEFAULTS.maxAdvances),
+    maxRevisions: resolveLimit(s?.maxRevisions, env.SDLC_MAX_REVISIONS, GUARDRAIL_DEFAULTS.maxRevisions),
+    maxHours: resolveLimit(s?.maxHours, env.SDLC_MAX_RUN_HOURS, GUARDRAIL_DEFAULTS.maxHours),
+  };
+}
 
 async function aiPlan(ai: AiCtx, goal: string, hasProject: boolean, context: string) {
   const text = await ask(
@@ -1139,9 +1150,8 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   sc.userId = run.created_by;
 
   // ── runaway guardrail: stop a run that has done too much work, run too long, or looped on revisions ──
-  const maxAdvances = limit(env, 'SDLC_MAX_ADVANCES', GUARDRAILS.advances);
-  const maxRevisions = limit(env, 'SDLC_MAX_REVISIONS', GUARDRAILS.revisions);
-  const maxHours = limit(env, 'SDLC_MAX_RUN_HOURS', GUARDRAILS.hours);
+  const gset = await db.tx({ ...sc, readOnly: true }, (tx) => tx.one<{ g: GuardrailSettings | null }>(`select settings->'aiDelivery' as g from tenants where id = $1`, [tenantId]));
+  const { maxAdvances, maxRevisions, maxHours } = effectiveGuardrails(env, gset?.g);
   const ageHours = (Date.now() - new Date(run.created_at).getTime()) / 3_600_000;
   const breached =
     Number(run.advances ?? 0) >= maxAdvances ? `it reached the limit of ${maxAdvances} steps` :

@@ -8,6 +8,7 @@ import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
 import { requireAdmin, scope } from '../middleware';
 import { maskErased } from '../services/privacy';
 import { getPrices } from '../services/usage';
+import { effectiveGuardrails, GUARDRAIL_DEFAULTS, type GuardrailSettings } from '../services/sdlc';
 import { assertHookUrl } from './developers';
 import { createObject, createPipeline, installModule, objectSpecSchema, pipelineSpecSchema, upsertField } from '../services/metadata-admin';
 import { invalidatePrincipal } from '../services/tenancy';
@@ -635,6 +636,28 @@ export const adminRoutes = new Hono<AppEnv>()
       tx.query(`update tenants set settings = jsonb_set(settings, '{ai}', coalesce(settings->'ai', '{}'::jsonb) || $2::jsonb) where id = $1`, [c.var.tenant.id, JSON.stringify(patch)]),
     );
     return c.json({ ok: true, ...b });
+  })
+  // Runaway guardrails for AI delivery runs — the limits at which a run auto-stops. Admin-tunable.
+  .get('/ai/delivery-limits', requireAdmin('ai'), async (c) => {
+    const row = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ g: GuardrailSettings | null }>(`select settings->'aiDelivery' as g from tenants where id = $1`, [c.var.tenant.id]));
+    return c.json({ saved: row?.g ?? {}, effective: effectiveGuardrails(c.env, row?.g), defaults: GUARDRAIL_DEFAULTS });
+  })
+  .put('/ai/delivery-limits', requireAdmin('ai'), async (c) => {
+    // null/absent on a field clears it, falling back to the env override or the default
+    const b = z
+      .object({
+        maxAdvances: z.number().int().min(10).max(2000).nullish(),
+        maxRevisions: z.number().int().min(1).max(50).nullish(),
+        maxHours: z.number().int().min(1).max(168).nullish(),
+      })
+      .parse(await c.req.json());
+    // the form submits all three together; store only the fields that are set (a cleared one falls back
+    // to the env override or default), replacing the object wholesale
+    const obj: Record<string, number> = {};
+    for (const k of ['maxAdvances', 'maxRevisions', 'maxHours'] as const) if (b[k] != null) obj[k] = b[k]!;
+    await c.var.db.tx(scope(c), (tx) => tx.query(`update tenants set settings = jsonb_set(settings, '{aiDelivery}', $2::jsonb) where id = $1`, [c.var.tenant.id, JSON.stringify(obj)]));
+    const row = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ g: GuardrailSettings | null }>(`select settings->'aiDelivery' as g from tenants where id = $1`, [c.var.tenant.id]));
+    return c.json({ saved: row?.g ?? {}, effective: effectiveGuardrails(c.env, row?.g), defaults: GUARDRAIL_DEFAULTS });
   })
   // AI tokens AND cost per person (internal staff + external CAs/accountants), for spotting wastage and
   // setting per-person caps. Admin only. Cost is priced from the editable price list (Settings → Usage & costs).

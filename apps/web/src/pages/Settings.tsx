@@ -1329,6 +1329,37 @@ function SmartSuggestionsAdmin() {
   );
 }
 
+type DeliveryLimitsData = { saved: { maxAdvances?: number; maxRevisions?: number; maxHours?: number }; effective: { maxAdvances: number; maxRevisions: number; maxHours: number }; defaults: { maxAdvances: number; maxRevisions: number; maxHours: number } };
+/** Admin: the limits at which a runaway AI-delivery run stops itself, to cap looping and cost. */
+function DeliveryLimits() {
+  const run = useRun();
+  const { data } = useQuery({ queryKey: ['admin-ai-delivery-limits'], queryFn: () => get<DeliveryLimitsData>('/api/admin/ai/delivery-limits') });
+  const [f, setF] = useState<{ maxAdvances: string; maxRevisions: string; maxHours: string } | null>(null);
+  if (!data) return null;
+  const s = data.saved;
+  const form = f ?? { maxAdvances: s.maxAdvances?.toString() ?? '', maxRevisions: s.maxRevisions?.toString() ?? '', maxHours: s.maxHours?.toString() ?? '' };
+  const num = (x: string) => { const n = parseInt(x, 10); return Number.isFinite(n) && n > 0 ? n : null; };
+  const e = data.effective;
+  const d = data.defaults;
+  return (
+    <section className="panel stack">
+      <div>
+        <h3>AI delivery run limits</h3>
+        <p className="muted small">A delivery run stops itself automatically when it crosses any of these, so a run can't loop between agents or run up cost. Leave a field blank to use the default.</p>
+      </div>
+      <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
+        <label className="field">Max steps per run<input type="number" min={10} max={2000} value={form.maxAdvances} placeholder={`${d.maxAdvances}`} onChange={(ev) => setF({ ...form, maxAdvances: ev.target.value })} /><span className="muted small">total agent & review runs</span></label>
+        <label className="field">Max revisions<input type="number" min={1} max={50} value={form.maxRevisions} placeholder={`${d.maxRevisions}`} onChange={(ev) => setF({ ...form, maxRevisions: ev.target.value })} /><span className="muted small">review send-backs before it stops</span></label>
+        <label className="field">Max hours<input type="number" min={1} max={168} value={form.maxHours} placeholder={`${d.maxHours}`} onChange={(ev) => setF({ ...form, maxHours: ev.target.value })} /><span className="muted small">wall-clock age limit</span></label>
+      </div>
+      <div className="row" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button className="btn primary" onClick={() => run(() => put('/api/admin/ai/delivery-limits', { maxAdvances: num(form.maxAdvances), maxRevisions: num(form.maxRevisions), maxHours: num(form.maxHours) }), 'Delivery limits saved', [['admin-ai-delivery-limits']])}>Save limits</button>
+        <span className="muted small">In effect now: {e.maxAdvances} steps · {e.maxRevisions} revisions · {e.maxHours}h</span>
+      </div>
+    </section>
+  );
+}
+
 function AiModelsTab() {
   const run = useRun();
   const toast = useToast();
@@ -1356,6 +1387,7 @@ function AiModelsTab() {
     <div className="stack">
       <Guide id="ai_models" />
       <AiUsageByPerson />
+      <DeliveryLimits />
       <p className="muted" style={{ margin: 0, maxWidth: '75ch' }}>
         Use your own model accounts for SanchalanOS AI. Your keys are tried first, in the order below; the built-in models are used as a backup unless you turn that off.
         Keys are encrypted before they are stored and are never shown again, only their last four characters.
