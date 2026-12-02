@@ -303,6 +303,96 @@ export async function invoiceFromOrder(ctx: RecordCtx, orderId: string, opts: { 
   return { id: r.record.id, events };
 }
 
+interface TimeRow { id: string; task_id: string | null; user_id: string; work_date: string; minutes: number; notes: string | null; bill_rate: number; task_name: string | null; task_rate: number | null; person: string | null; member_rate: number | null }
+
+/**
+ * Draft invoice from a project's unbilled billable time. Each entry's rate is its own bill rate, else the
+ * rate implied by the project's billing method (task / staff / project rate), else a rate passed in.
+ * Entries are grouped into lines (by task, by person, or one line each), and marked invoiced so they are
+ * never billed twice. With `preview`, nothing is written — it just returns the totals for a confirm step.
+ */
+export async function invoiceFromTime(
+  ctx: RecordCtx,
+  projectId: string,
+  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; preview?: boolean },
+) {
+  const p = await ctx.tx.one<{ name: string; account_id: string | null; billing_method: string; bill_rate: string | null }>(
+    `select name, account_id, billing_method, bill_rate from projects where tenant_id = $1 and id = $2 and deleted_at is null`,
+    [ctx.tenantId, projectId],
+  );
+  if (!p) throw notFound('Project not found');
+  const from = opts.from || null;
+  const to = opts.to || null;
+  const rows = await ctx.tx.query<TimeRow>(
+    `select e.id, e.task_id, e.user_id, e.work_date::text as work_date, e.minutes, e.notes, e.bill_rate::float8 as bill_rate,
+            t.name as task_name, t.rate::float8 as task_rate, u.full_name as person, m.bill_rate::float8 as member_rate
+       from time_entries e
+       left join project_tasks t on t.tenant_id = e.tenant_id and t.id = e.task_id
+       left join users u on u.tenant_id = e.tenant_id and u.id = e.user_id
+       left join project_members m on m.tenant_id = e.tenant_id and m.project_id = e.project_id and m.user_id = e.user_id
+      where e.tenant_id = $1 and e.project_id = $2 and e.billable = true and e.invoice_id is null and e.status <> 'rejected' and e.minutes > 0
+        and ($3::date is null or e.work_date >= $3) and ($4::date is null or e.work_date <= $4)
+      order by e.work_date, t.name nulls last`,
+    [ctx.tenantId, projectId, from, to],
+  );
+  if (!rows.length) throw badRequest('No unbilled billable time in that range');
+  const projRate = Number(p.bill_rate ?? 0);
+  const override = opts.rate != null && opts.rate > 0 ? opts.rate : null;
+  const rateFor = (r: TimeRow): number => {
+    if (override != null) return override;
+    if (r.bill_rate > 0) return r.bill_rate;
+    if (p.billing_method === 'time_task_rate' && (r.task_rate ?? 0) > 0) return r.task_rate!;
+    if (p.billing_method === 'time_staff_rate' && (r.member_rate ?? 0) > 0) return r.member_rate!;
+    return projRate;
+  };
+  const taxRate = opts.taxRate ?? 18;
+  const grouping = opts.grouping ?? 'task';
+  // one line per (group, rate) so a line never mixes rates
+  const groups = new Map<string, { label: string; hours: number; rate: number; notes: Set<string>; ids: string[] }>();
+  for (const r of rows) {
+    const rate = rateFor(r);
+    const label = grouping === 'person' ? r.person ?? 'Team' : grouping === 'detailed' ? `${r.work_date} · ${r.task_name ?? 'General'}` : r.task_name ?? 'General';
+    const key = grouping === 'detailed' ? r.id : `${label}::${rate}`;
+    const g = groups.get(key) ?? { label, hours: 0, rate, notes: new Set<string>(), ids: [] };
+    g.hours = r2(g.hours + r.minutes / 60);
+    g.ids.push(r.id);
+    if (r.notes) g.notes.add(r.notes.trim());
+    groups.set(key, g);
+  }
+  const input: (LineInput & { isService?: boolean })[] = [...groups.values()]
+    .filter((g) => g.hours > 0)
+    .map((g) => ({
+      name: `${g.label} — time`,
+      description: [grouping === 'detailed' ? null : `${g.hours} hours`, [...g.notes].slice(0, 12).join('; ') || null].filter(Boolean).join(' · ') || undefined,
+      hsnSac: null,
+      unit: 'Hours',
+      quantity: g.hours,
+      unitPrice: g.rate,
+      discountPct: 0,
+      taxRate,
+      isService: true,
+    }));
+  const totalHours = r2(input.reduce((s, l) => s + l.quantity, 0));
+  const amount = r2(input.reduce((s, l) => s + l.quantity * l.unitPrice, 0));
+  if (opts.preview) return { preview: true as const, entries: rows.length, lines: input.length, totalHours, amount, taxRate };
+
+  const acc = p.account_id ? await ctx.tx.one<{ state: string | null }>(`select state from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, p.account_id]) : null;
+  const settings = await billingSettings(ctx);
+  const span = from || to ? ` (${from ?? '…'} – ${to ?? '…'})` : '';
+  const r = await createRecord(ctx, 'invoice', {
+    name: `${p.name} — time${span}`,
+    tax_inclusive: false,
+    account_id: p.account_id ?? null,
+    place_of_supply: acc?.state ?? null,
+    due_date: new Date(Date.now() + settings.dueDays * 86_400_000).toISOString().slice(0, 10),
+  });
+  await ctx.tx.query(`update invoices set project_id = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, r.record.id, projectId]);
+  const events = [...r.events, ...(await saveInvoiceLines(ctx, r.record.id, input))];
+  const ids = [...groups.values()].flatMap((g) => g.ids);
+  await ctx.tx.query(`update time_entries set status = 'invoiced', invoice_id = $3, updated_at = now() where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, ids, r.record.id]);
+  return { id: r.record.id, events };
+}
+
 /** Assigns the GST number, snapshots the parties and locks the document. */
 /**
  * Issues a draft. `imported`: an invoice raised and reported elsewhere (Zoho, Tally…) keeps its own number

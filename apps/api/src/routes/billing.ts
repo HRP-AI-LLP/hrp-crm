@@ -18,6 +18,7 @@ import {
   getInvoice,
   getPayment,
   invoiceFromOrder,
+  invoiceFromTime,
   issueInvoice,
   setInvoiceEntity,
   milestoneReceipt,
@@ -90,6 +91,23 @@ export const billingRoutes = new Hono<AppEnv>()
     const r = await c.var.db.tx(scope(c), (tx) => invoiceFromOrder(rctx(c, tx), c.req.param('id'), b));
     await emit(c, r.events);
     return c.json({ id: r.id }, 201);
+  })
+  .post('/projects/:id/invoices-from-time', async (c) => {
+    requireBilling(c);
+    const b = z
+      .object({
+        from: z.string().date().nullish(),
+        to: z.string().date().nullish(),
+        grouping: z.enum(['task', 'person', 'detailed']).optional(),
+        taxRate: z.number().min(0).max(100).optional(),
+        rate: z.number().min(0).nullish(),
+        preview: z.boolean().optional(),
+      })
+      .parse(await c.req.json().catch(() => ({})));
+    const r = await c.var.db.tx(scope(c), (tx) => invoiceFromTime(rctx(c, tx), c.req.param('id'), b));
+    if ('preview' in r && r.preview) return c.json(r);
+    await emit(c, (r as { events: unknown[] }).events as never);
+    return c.json({ id: (r as { id: string }).id }, 201);
   })
   .get('/invoices/:id/einvoice', async (c) => {
     requireAccounts(c);

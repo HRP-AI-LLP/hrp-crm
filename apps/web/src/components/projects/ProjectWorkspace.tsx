@@ -1453,6 +1453,7 @@ function ProjectTime({ id, data, member }: { id: string; data: Json; member: boo
     }
   });
   const [who, setWho] = useState('');
+  const [bill, setBill] = useState(false);
   const pickView = (v: typeof view) => {
     setView(v);
     try {
@@ -1565,7 +1566,13 @@ function ProjectTime({ id, data, member }: { id: string; data: Json; member: boo
             </select>
           </label>
         )}
+        {data.level === 'manage' && (
+          <button type="button" className="btn primary" style={{ marginLeft: 'auto' }} onClick={() => setBill(true)}>
+            Create invoice from time
+          </button>
+        )}
       </div>
+      {bill && <BillTimeModal id={id} from={from} to={to} onClose={() => setBill(false)} />}
       {view === 'entries' ? (
         !entries ? (
           <Spinner />
@@ -1642,6 +1649,72 @@ function ProjectTime({ id, data, member }: { id: string; data: Json; member: boo
       )}
       {editEntry && <TimeEntryModal entry={editEntry} tasks={t?.tasks ?? []} onClose={() => setEditEntry(null)} act={act} />}
     </div>
+  );
+}
+
+/** Turn a project's unbilled billable time into a draft invoice, then open it for review. */
+function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to: string; onClose: () => void }) {
+  const toast = useToast();
+  const [grouping, setGrouping] = useState<'task' | 'person' | 'detailed'>('task');
+  const [gst, setGst] = useState('18');
+  const [rate, setRate] = useState('');
+  const [pv, setPv] = useState<{ entries: number; lines: number; totalHours: number; amount: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const body = () => ({ from: from || null, to: to || null, grouping, taxRate: Number(gst) || 0, rate: rate ? Number(rate) : null });
+  const preview = async () => {
+    setBusy(true);
+    try {
+      setPv(await post(`/api/v1/projects/${id}/invoices-from-time`, { ...body(), preview: true }));
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const create = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ id: string }>(`/api/v1/projects/${id}/invoices-from-time`, body());
+      window.location.href = `/o/invoice/${r.id}`;
+    } catch (e) {
+      toast((e as Error).message, true);
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      title="Create invoice from billable time"
+      onClose={onClose}
+      footer={
+        <>
+          <button className="btn" onClick={preview} disabled={busy}>Preview</button>
+          <button className="btn primary" onClick={create} disabled={busy}>Create draft invoice</button>
+        </>
+      }
+    >
+      <div className="modal-body stack">
+        <p className="muted small">Bills all unbilled billable time{from || to ? ` from ${from || '…'} to ${to || '…'}` : ''} on this project. Those entries are marked invoiced so they can't be billed again. You can edit the draft before issuing it.</p>
+        <label className="field">
+          Group lines by
+          <select value={grouping} onChange={(e) => { setGrouping(e.target.value as 'task'); setPv(null); }}>
+            <option value="task">Task</option>
+            <option value="person">Person</option>
+            <option value="detailed">One line per entry</option>
+          </select>
+        </label>
+        <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+          <label className="field">GST %<input type="number" min={0} max={100} value={gst} onChange={(e) => { setGst(e.target.value); setPv(null); }} /></label>
+          <label className="field">Rate override (₹/hr)<input type="number" min={0} value={rate} placeholder="use logged / project rate" onChange={(e) => { setRate(e.target.value); setPv(null); }} /><span className="muted small">blank = each entry's own rate, else the project's rate</span></label>
+        </div>
+        {pv && (pv.entries === 0 ? (
+          <p className="bad">No unbilled billable time in this range.</p>
+        ) : (
+          <div className="panel" style={{ padding: '8px 12px' }}>
+            <b>{pv.totalHours} hours</b> across {pv.entries} entr{pv.entries === 1 ? 'y' : 'ies'} → {pv.lines} line{pv.lines === 1 ? '' : 's'} · <b>₹{pv.amount.toLocaleString()}</b> before GST
+          </div>
+        ))}
+      </div>
+    </Modal>
   );
 }
 
