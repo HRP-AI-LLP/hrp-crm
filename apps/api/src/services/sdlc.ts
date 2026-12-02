@@ -1171,7 +1171,12 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   if (!meta) return;
   // an autonomous delivery run is metered against its creator but not throttled by their interactive chat cap
   const ai: AiCtx = { env, db, tenantId, userId: run.created_by, meta, uncapped: true };
-  const again = () => enqueue(env, waiter, [{ type: 'sdlc.advance', tenantId, runId }]);
+  // only continue while the run is still active — so Stop (cancel) takes effect immediately and a
+  // cancelled or finished run can never re-enqueue itself
+  const again = async () => {
+    const r = await db.tx({ ...sc, readOnly: true }, (tx) => tx.one<{ status: string }>(`select status from sdlc_runs where tenant_id = $1 and id = $2`, [tenantId, runId]));
+    if (r && ['planning', 'running'].includes(r.status)) await enqueue(env, waiter, [{ type: 'sdlc.advance', tenantId, runId }]);
+  };
 
   if (run.status === 'planning') {
     const context = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
@@ -1196,7 +1201,9 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
 
   // the next step
   const step = await db.tx(sc, async (tx) => {
-    await tx.query(`select 1 from sdlc_runs where tenant_id = $1 and id = $2 for update`, [tenantId, runId]);
+    // lock the run and re-check its status under the lock, so a Stop (cancel) that lands right now wins
+    const locked = await tx.one<{ status: string }>(`select status from sdlc_runs where tenant_id = $1 and id = $2 for update`, [tenantId, runId]);
+    if (!locked || !['planning', 'running'].includes(locked.status)) return null;
     // a step left running by a crashed job is tried again
     await tx.query(`update sdlc_steps set status = 'pending' where tenant_id = $1 and run_id = $2 and status = 'running' and started_at < now() - interval '15 minutes'`, [tenantId, runId]);
     const waiting = await tx.one(`select 1 from sdlc_steps where tenant_id = $1 and run_id = $2 and status in ('awaiting_review', 'running')`, [tenantId, runId]);
@@ -1206,7 +1213,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     }
     const s = await tx.one<Record<string, any>>(`select * from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'pending' order by position limit 1`, [tenantId, runId]);
     if (!s) {
-      await tx.query(`update sdlc_runs set status = 'done', updated_at = now() where tenant_id = $1 and id = $2`, [tenantId, runId]);
+      await tx.query(`update sdlc_runs set status = 'done', updated_at = now() where tenant_id = $1 and id = $2 and status in ('planning', 'running')`, [tenantId, runId]);
       await note(tx, tenantId, run.created_by, `AI delivery finished: ${run.title}`, runId);
       return null;
     }
