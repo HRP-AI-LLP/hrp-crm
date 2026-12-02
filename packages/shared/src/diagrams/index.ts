@@ -58,33 +58,36 @@ export const SHAPES = [
 ] as const;
 export type Shape = (typeof SHAPES)[number];
 
+/** A free-text diagram field: truncate over-long AI output instead of rejecting the whole
+ *  diagram. A slightly chatty label or opportunity note no longer fails the entire step. */
+const cap = (n: number) => z.string().transform((x) => (x.length > n ? x.slice(0, n).trimEnd() : x));
 const id = z.string().trim().min(1).max(80);
-const label = z.string().max(300);
+const label = cap(300);
 const shape = z.preprocess((v) => (typeof v === 'string' && (SHAPES as readonly string[]).includes(v) ? v : 'process'), z.enum(SHAPES));
 
 export const graphSpec = z.object({
   type: z.enum(GRAPH_TYPES),
-  title: z.string().max(200).optional(),
+  title: cap(200).optional(),
   direction: z.enum(['TB', 'LR', 'BT', 'RL']).optional(),
   groups: z.array(z.object({ id, label, parent: id.nullish(), kind: z.enum(['boundary', 'lane', 'zone', 'composite']).nullish() })).max(60).default([]),
-  nodes: z.array(z.object({ id, label, shape: shape.optional(), group: id.nullish(), tech: z.string().max(120).nullish(), description: z.string().max(400).nullish() })).min(1).max(150),
-  edges: z.array(z.object({ from: id, to: id, label: z.string().max(200).nullish(), style: z.enum(['solid', 'dashed', 'dotted']).nullish(), arrow: z.enum(['none', 'one', 'both']).nullish() })).max(300).default([]),
+  nodes: z.array(z.object({ id, label, shape: shape.optional(), group: id.nullish(), tech: cap(120).nullish(), description: cap(400).nullish() })).min(1).max(150),
+  edges: z.array(z.object({ from: id, to: id, label: cap(200).nullish(), style: z.enum(['solid', 'dashed', 'dotted']).nullish(), arrow: z.enum(['none', 'one', 'both']).nullish() })).max(300).default([]),
 });
 export const erSpec = z.object({
   type: z.literal('er'),
-  title: z.string().max(200).optional(),
+  title: cap(200).optional(),
   entities: z
-    .array(z.object({ name: id, attributes: z.array(z.object({ name: z.string().max(80), type: z.string().max(60).default('string'), key: z.enum(['PK', 'FK', 'UK']).nullish(), note: z.string().max(120).nullish() })).max(60).default([]) }))
+    .array(z.object({ name: id, attributes: z.array(z.object({ name: cap(80), type: cap(60).default('string'), key: z.enum(['PK', 'FK', 'UK']).nullish(), note: cap(120).nullish() })).max(60).default([]) }))
     .min(1)
     .max(60),
-  relations: z.array(z.object({ from: id, to: id, card: z.enum(['1-1', '1-n', 'n-1', 'n-n', '0-1', '1-0n']).default('1-n'), label: z.string().max(80).nullish() })).max(150).default([]),
+  relations: z.array(z.object({ from: id, to: id, card: z.enum(['1-1', '1-n', 'n-1', 'n-n', '0-1', '1-0n']).default('1-n'), label: cap(80).nullish() })).max(150).default([]),
 });
 export const classSpec = z.object({
   type: z.literal('class'),
-  title: z.string().max(200).optional(),
-  classes: z.array(z.object({ name: id, stereotype: z.string().max(40).nullish(), attributes: z.array(z.string().max(160)).max(40).default([]), methods: z.array(z.string().max(200)).max(40).default([]) })).min(1).max(60),
+  title: cap(200).optional(),
+  classes: z.array(z.object({ name: id, stereotype: cap(40).nullish(), attributes: z.array(cap(160)).max(40).default([]), methods: z.array(cap(200)).max(40).default([]) })).min(1).max(60),
   relations: z
-    .array(z.object({ from: id, to: id, kind: z.enum(['inheritance', 'composition', 'aggregation', 'association', 'dependency', 'realization']).default('association'), label: z.string().max(80).nullish() }))
+    .array(z.object({ from: id, to: id, kind: z.enum(['inheritance', 'composition', 'aggregation', 'association', 'dependency', 'realization']).default('association'), label: cap(80).nullish() }))
     .max(150)
     .default([]),
 });
@@ -93,31 +96,31 @@ const seqStep: z.ZodType<SeqStep> = z.lazy(() =>
   z.object({
     from: id.optional(),
     to: id.optional(),
-    label: z.string().max(300).optional(),
+    label: cap(300).optional(),
     kind: z.enum(['sync', 'async', 'reply']).optional(),
-    note: z.string().max(300).optional(),
+    note: cap(300).optional(),
     over: z.array(id).max(10).optional(),
     group: z.enum(['alt', 'opt', 'loop', 'par', 'critical']).optional(),
     steps: z.array(seqStep).max(100).optional(),
-    else: z.array(z.object({ label: z.string().max(200), steps: z.array(seqStep).max(100) })).max(10).optional(),
+    else: z.array(z.object({ label: cap(200), steps: z.array(seqStep).max(100) })).max(10).optional(),
   }),
 ) as z.ZodType<SeqStep>;
 export const sequenceSpec = z.object({
   type: z.literal('sequence'),
-  title: z.string().max(200).optional(),
+  title: cap(200).optional(),
   participants: z.array(z.object({ id, label: label.optional(), kind: z.enum(['actor', 'participant', 'database', 'queue', 'boundary', 'service']).default('participant') })).min(1).max(30),
   steps: z.array(seqStep).min(1).max(200),
 });
 export const journeySpec = z.object({
   type: z.literal('user_journey'),
-  title: z.string().max(200).optional(),
-  actor: z.string().max(80).default('User'),
+  title: cap(200).optional(),
+  actor: cap(80).default('User'),
   stages: z
-    .array(z.object({ name: z.string().max(80), steps: z.array(z.object({ task: z.string().max(160), score: z.coerce.number().int().min(1).max(5).default(3), actors: z.array(z.string().max(60)).max(6).optional(), pain: z.string().max(200).nullish(), opportunity: z.string().max(200).nullish() })).min(1).max(20) }))
+    .array(z.object({ name: cap(80), steps: z.array(z.object({ task: cap(160), score: z.coerce.number().int().min(1).max(5).default(3), actors: z.array(cap(60)).max(6).optional(), pain: cap(200).nullish(), opportunity: cap(200).nullish() })).min(1).max(20) }))
     .min(1)
     .max(15),
 });
-export const mermaidSpec = z.object({ type: z.enum(MERMAID_TYPES), title: z.string().max(200).optional(), mermaid: z.string().min(1).max(40000) });
+export const mermaidSpec = z.object({ type: z.enum(MERMAID_TYPES), title: cap(200).optional(), mermaid: z.string().min(1).max(40000) });
 
 export type GraphSpec = z.infer<typeof graphSpec>;
 export type ErSpec = z.infer<typeof erSpec>;
