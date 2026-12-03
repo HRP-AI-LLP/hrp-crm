@@ -218,8 +218,10 @@ export async function createInvoiceWaTemplate(ctx: RecordCtx, env: Env) {
 export async function invoiceWaTemplates(ctx: RecordCtx) {
   const acc = await whatsappAccount(ctx.tx, ctx.tenantId, null).catch(() => null);
   if (!acc) return { account: false as const, templates: [] };
+  // only UTILITY templates: an invoice is a transactional message, so marketing templates (which need
+  // promotional opt-in) must not be offered here
   const templates = await ctx.tx.query<{ id: string; name: string; category: string; status: string; variable_count: number; header_type: string | null; body_text: string | null }>(
-    `select id, name, category, status, variable_count, header_type, body_text from wa_templates where tenant_id = $1 and channel_account_id = $2 and status = 'APPROVED' order by name`,
+    `select id, name, category, status, variable_count, header_type, body_text from wa_templates where tenant_id = $1 and channel_account_id = $2 and status = 'APPROVED' and category = 'UTILITY' order by name`,
     [ctx.tenantId, acc.id],
   );
   return { account: true as const, templates };
