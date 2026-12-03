@@ -13,7 +13,7 @@ import { Empty, Modal, Spinner, useToast } from '../ui';
 type Json = Record<string, any>;
 const today = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 const size = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const MAX = 25 * 1024 * 1024;
+const MAX = 100 * 1024 * 1024;
 const icon = (t: string) => (t.startsWith('image/') ? '🖼' : t.startsWith('audio/') ? '🎤' : t.startsWith('video/') ? '🎬' : /pdf/.test(t) ? '📕' : /sheet|excel|csv/.test(t) ? '📊' : /presentation|powerpoint/.test(t) ? '📽' : /word/.test(t) ? '📘' : /zip/.test(t) ? '🗜' : '📄');
 const STATUS: Record<string, [string, string]> = { pending: ['Reading…', 'info'], read: ['Read', 'good'], unreadable: ['Kept, not read', ''], failed: ['Could not read', 'bad'] };
 
@@ -47,7 +47,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
     for (const [i, f] of files.entries()) {
       setProgress(`Uploading ${i + 1} of ${files.length}: ${f.name}`);
       if (f.size > MAX) {
-        bad.push(`${f.name} (over 25 MB)`);
+        bad.push(`${f.name} (over 100 MB)`);
         continue;
       }
       try {
@@ -96,7 +96,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
             <button className="btn primary" onClick={() => input.current?.click()} disabled={!!progress}>
               Add documents
             </button>
-            <span className="small muted">or drop files here — any number, up to 25 MB each</span>
+            <span className="small muted">or drop files here — any number, up to 100 MB each</span>
             <input ref={input} type="file" multiple hidden onChange={(e) => (pick(e.target.files), (e.target.value = ''))} />
           </div>
           {files.length > 0 && (

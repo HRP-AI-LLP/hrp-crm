@@ -70,7 +70,7 @@ export async function listDocs(ctx: RecordCtx, env: Env, projectId: string) {
 
 export async function uploadDoc(ctx: RecordCtx, env: Env, projectId: string, input: z.infer<typeof uploadSchema>, bytes: Uint8Array) {
   await projectAccess(ctx, projectId, 'member');
-  const file = await saveFile(ctx, env, { objectKey: 'project', recordId: projectId, name: input.name, bytes, kind: 'document', description: 'Shared by the client' }, { system: true });
+  const file = await saveFile(ctx, env, { objectKey: 'project', recordId: projectId, name: input.name, bytes, kind: 'document', description: 'Shared by the client' }, { system: true, maxBytes: CLIENT_DOC_MAX });
   const title = input.title?.trim() || input.name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 200) || 'Document';
   const r = await ctx.tx.one<{ id: string }>(
     `insert into project_documents (tenant_id, project_id, file_id, category, title, notes, shared_by, shared_on, auto_category) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
@@ -271,6 +271,11 @@ export async function docsList(ctx: RecordCtx, projectId: string) {
   return ctx.tx.query(`select id, 'client_document' as kind, category as subtype, title, read_status as status, updated_at from project_documents where tenant_id = $1 and project_id = $2 order by created_at desc limit 100`, [ctx.tenantId, projectId]);
 }
 
+// client documents allow larger files (e.g. meeting recordings) than the default attachment limit.
+// NOTE: uploads stream through the Worker, which buffers the whole body — the practical ceiling is the
+// Cloudflare per-request limit (~100 MB), so bigger files should be shared via a link instead.
+export const CLIENT_DOC_MAX = 100 * 1024 * 1024;
 export function assertUpload(len: number) {
   if (!len) throw badRequest('The file is empty');
+  if (len > CLIENT_DOC_MAX) throw badRequest('Files can be at most 100 MB — share a bigger file via a Drive / OneDrive link');
 }
