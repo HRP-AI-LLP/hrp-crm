@@ -962,15 +962,34 @@ Goal: ${goal}
 ${instructions ? `Instructions: ${instructions}\n` : ''}${context ? `<context>\n${context}\n</context>\n` : ''}${feedback ? `The reviewer asked for changes to your previous backlog: "${feedback}"\nPrevious backlog:\n<context>${JSON.stringify(previous).slice(0, 12000)}</context>\n` : ''}
 Reply with JSON only:
 {"epics":[{"name":"…","description":"…","stories":[{"name":"As a <role>, I want <capability> so that <benefit>","type":"story|bug|task|spike","description":"details, rules, UI notes","acceptance":["Given … when … then …"],"points":3,"priority":"high|medium|low","tasks":[{"name":"Backend: …","hours":4}]}]}]}
-2–6 epics, each with the stories needed for a first usable release (INVEST, independently testable), 2–5 tasks per story (backend, frontend, tests, docs), Fibonacci story points.${firm ? '\nIMPORTANT: return at least 2 epics, each with at least 2 stories — never an empty "epics" array. Base them on the requirements and design above.' : ''}`;
-  // the model occasionally returns an empty or malformed backlog; retry once (firmer) before failing,
-  // so a single bad generation doesn't kill the whole delivery run
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const text = await ask(ai, SYSTEM(AGENTS.po.voice), prompt(attempt > 0), { json: true, maxTokens: 8000, task: 'sdlc_backlog', route: 'agent:po' });
-    const parsed = backlogSchema.safeParse(extractJson(text));
-    if (parsed.success && parsed.data.epics.length) return parsed.data;
+2–4 epics, 2–4 INVEST user stories per epic (the ones needed for a first usable release), 2–3 tasks per story (backend, frontend, tests), Fibonacci story points. Keep it focused so the whole JSON is complete and valid.${firm ? '\nIMPORTANT: return at least 2 epics, each with at least 2 stories — never an empty "epics" array. Base them on the requirements and design above, and output ONLY the JSON.' : ''}`;
+  // The default model's constrained JSON mode (Workers AI json_object) often returns a degenerate
+  // empty backlog for this nested shape. Try three strategies — free-form JSON first (most reliable
+  // for complex nested output), then constrained, then free-form again — accept a few shapes, and
+  // tolerate a parse error on one attempt, so a weak generation doesn't fail the whole delivery.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let parsed: unknown;
+    try {
+      const text = await ask(ai, SYSTEM(AGENTS.po.voice), prompt(attempt > 0), { json: attempt === 1, maxTokens: 8000, task: 'sdlc_backlog', route: 'agent:po' });
+      parsed = normalizeBacklog(extractJson(text));
+    } catch {
+      continue; // not usable JSON (truncated / prose) — try the next strategy
+    }
+    const r = backlogSchema.safeParse(parsed);
+    if (r.success && r.data.epics.length) return r.data;
   }
   throw new Error('The product owner could not produce a valid backlog (no epics came back). Press “Try again”, or add more detail to the requirements documents and run it again.');
+}
+
+/** The model sometimes wraps the backlog differently; accept a bare array or a nested key. */
+function normalizeBacklog(raw: unknown): unknown {
+  if (Array.isArray(raw)) return { epics: raw };
+  const o = raw as Record<string, unknown> | null;
+  if (o && Array.isArray(o.epics)) return o;
+  const nested = o?.backlog as { epics?: unknown } | undefined;
+  if (nested && Array.isArray(nested.epics)) return nested;
+  if (o && Array.isArray(o.items)) return { epics: o.items };
+  return raw;
 }
 
 async function aiTests(ai: AiCtx, goal: string, context: string, items: { key: string; name: string }[], instructions?: string | null, feedback?: string | null, previous?: unknown, level = 'functional', agent: AgentKey = 'qa') {
