@@ -10,7 +10,7 @@ import { invoicePdfBase64 } from './invoice-pdf';
 import { canContact } from './privacy';
 import { letterhead } from './quotes';
 import type { RecordCtx } from './records';
-import { docToken, sendWa, templatePayload, upsertConversation, waNumber, whatsappAccount, windowOpen, type TemplateRow } from './whatsapp';
+import { createTemplate, docToken, sendWa, templatePayload, upsertConversation, waNumber, whatsappAccount, windowOpen, type TemplateRow } from './whatsapp';
 import type { Env } from '../env';
 
 interface Sendable {
@@ -193,6 +193,25 @@ export async function autoSendInvoice(ctx: RecordCtx, env: Env, id: string, auto
     if (to) await sendInvoiceWhatsapp(ctx, env, origin, id, { to, templateId: autoSend.waTemplateId }).catch((e) => note(`Auto-WhatsApp failed: ${(e as Error).message}`));
     else await note('Auto-WhatsApp skipped: no mobile number on file for the customer');
   }
+}
+
+/**
+ * Submits a ready-made "invoice" utility template to Meta for approval, matching how invoices are sent:
+ * {{1}} invoice number, {{2}} amount, {{3}} view-&-pay link (the link page also serves the PDF). Meta
+ * reviews it (usually minutes); once approved it appears in the template picker.
+ */
+export async function createInvoiceWaTemplate(ctx: RecordCtx, env: Env) {
+  const acc = await whatsappAccount(ctx.tx, ctx.tenantId, null);
+  return createTemplate(env, ctx.tx, ctx.tenantId, acc, {
+    name: 'invoice_ready',
+    language: 'en',
+    category: 'UTILITY',
+    header: null,
+    body: 'Hello! Your invoice {{1}} for {{2}} is ready. You can view and pay it securely here: {{3}}',
+    footer: null,
+    examples: ['INV/26-27/0001', 'INR 1,200.00', 'https://sanchalan.hrpai.in/doc/sample'],
+    buttons: [],
+  });
 }
 
 /** Approved WhatsApp templates the workspace can use to send an invoice. */

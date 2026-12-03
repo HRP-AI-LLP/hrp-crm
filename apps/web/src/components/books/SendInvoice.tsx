@@ -65,6 +65,18 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
       setBusy(false);
     }
   };
+  const createTpl = async () => {
+    setBusy(true);
+    try {
+      const r = await post<{ status: string }>(`/api/v1/books/wa-templates/create-invoice`, {});
+      toast(r.status === 'APPROVED' ? 'Template approved — you can send now' : `Template submitted to WhatsApp (${r.status.toLowerCase()}). It appears here once Meta approves it.`);
+      tpl.refetch();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const sendWa = async () => {
     if (!effectiveNumber) return toast('Choose or enter a number', true);
     setBusy(true);
@@ -133,7 +145,10 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
             {!tpl.data ? <Spinner /> : !tpl.data.account ? (
               <p className="small bad">No WhatsApp Business account is connected. Connect one in Settings to send on WhatsApp.</p>
             ) : tpl.data.templates.length === 0 ? (
-              <p className="small muted">No approved WhatsApp template yet. You can still send free text if the customer messaged you in the last 24 hours; otherwise create & get an invoice <b>utility</b> template approved in Meta (ideally with a document header for the PDF).</p>
+              <div className="stack" style={{ gap: 6 }}>
+                <p className="small muted">No approved WhatsApp template yet. Submit a ready-made invoice template for approval (Meta usually approves in a few minutes), then it appears here. You can still send free text if the customer messaged you in the last 24 hours.</p>
+                <button className="btn sm" disabled={busy} onClick={createTpl}>Create an invoice template for approval</button>
+              </div>
             ) : (
               <label className="field">Template
                 <select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>

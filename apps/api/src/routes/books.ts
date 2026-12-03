@@ -37,7 +37,7 @@ import * as desk from '../services/books/desk';
 import * as docs from '../services/books/doc-import';
 import { attachSourceFiles, keepSourceFiles } from '../services/books/import-files';
 import * as dunning from '../services/books/dunning';
-import { invoiceRecipients, invoiceWaTemplates, sendInvoiceEmail, sendInvoiceWhatsapp } from '../services/invoice-send';
+import { createInvoiceWaTemplate, invoiceRecipients, invoiceWaTemplates, sendInvoiceEmail, sendInvoiceWhatsapp } from '../services/invoice-send';
 import { appOrigin } from '../services/mailer';
 import * as compliance from '../services/books/compliance';
 import * as ca from '../services/books/ca';
@@ -779,6 +779,10 @@ export const booksRoutes = new Hono<AppEnv>()
   .get('/books/wa-templates', async (c) => {
     requireAdmin(c);
     return c.json(await c.var.db.tx(scope(c, true), (tx) => invoiceWaTemplates(rctx(c, tx))));
+  })
+  .post('/books/wa-templates/create-invoice', async (c) => {
+    requireAdmin(c);
+    return c.json(await c.var.db.tx(scope(c), (tx) => createInvoiceWaTemplate(rctx(c, tx), c.env)));
   })
   .post('/books/invoices/:id/send-email', async (c) => {
     requireAdmin(c);

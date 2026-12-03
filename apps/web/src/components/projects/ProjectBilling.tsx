@@ -765,7 +765,10 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
               !waTpls.data ? <span className="muted small">Loading templates…</span> : !waTpls.data.account ? (
                 <span className="small bad">No WhatsApp Business account connected — connect one in Settings.</span>
               ) : waTpls.data.templates.length === 0 ? (
-                <span className="small bad">No approved WhatsApp template. Get an invoice utility template approved in Meta (ideally with a document header for the PDF), then pick it here.</span>
+                <div className="stack" style={{ gap: 4 }}>
+                  <span className="small muted">No approved WhatsApp template yet.</span>
+                  <button type="button" className="btn sm" disabled={busy} onClick={async () => { setBusy(true); try { const r = await post<{ status: string }>('/api/v1/books/wa-templates/create-invoice', {}); toast(`Template submitted to WhatsApp (${r.status.toLowerCase()}). It appears here once approved.`); waTpls.refetch(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } }}>Create an invoice template for approval</button>
+                </div>
               ) : (
                 <label className="field">WhatsApp template
                   <select value={waTemplateId} onChange={(e) => setWaTemplateId(e.target.value)}>
