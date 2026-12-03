@@ -53,7 +53,7 @@ export function shape(kind: string, d: Json): { doc: QuoteDoc; labels: DocLabels
   if (kind === 'invoice') {
     const i = d.invoice;
     const cn = i.doc_type === 'credit_note';
-    const billTo = { name: i.buyer_name ?? d.account?.name, address: i.buyer_address ?? [d.account?.address, d.account?.city].filter(Boolean).join(', '), state: i.place_of_supply ?? i.buyer_state ?? d.account?.state ?? '', gstin: i.buyer_gstin ?? d.account?.gstin ?? '' };
+    const billTo = { name: i.buyer_name ?? d.account?.name, address: i.buyer_address ?? [d.account?.address, d.account?.city, d.account?.pincode].filter(Boolean).join(', '), country: i.buyer_country ?? d.account?.country ?? '', state: i.place_of_supply ?? i.buyer_state ?? d.account?.state ?? '', gstin: i.buyer_gstin ?? d.account?.gstin ?? '' };
     const rows: [string, string][] = [];
     if (i.customer_ref) rows.push(["Buyer's order / contract", `${i.customer_ref}${i.customer_ref_date ? ` dt. ${date(i.customer_ref_date)}` : ''}`]);
     if (i.payment_terms && i.payment_terms !== 'custom' && !cn) rows.push(['Terms', TERMS[i.payment_terms] ?? String(i.payment_terms).replace(/_/g, ' ')]);
@@ -80,6 +80,7 @@ export function shape(kind: string, d: Json): { doc: QuoteDoc; labels: DocLabels
         rows,
         footerNote: [i.supply_type === 'intra' ? 'Supply within the state: CGST + SGST' : i.supply_type === 'inter' ? 'Inter-state supply: IGST' : '', d.bankDetails ? `\n${d.bankDetails}` : ''].join(''),
         upi: d.upi ?? null,
+        razorpay: d.razorpay ?? null,
       },
       back: `/o/invoice/${i.id}`,
     };

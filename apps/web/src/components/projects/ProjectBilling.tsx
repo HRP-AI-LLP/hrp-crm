@@ -606,15 +606,16 @@ function AutoBillPanel({ id }: { id: string }) {
           </div>
         </div>
       )}
-      {edit && <AutoBillModal id={id} profile={p ?? null} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); refresh(); }} />}
+      {edit && <AutoBillModal id={id} profile={p ?? null} terms={(data?.paymentTerms as string) ?? ''} onClose={() => setEdit(false)} onSaved={() => { setEdit(false); refresh(); }} />}
     </section>
   );
 }
 
-function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile: Json | null; onClose: () => void; onSaved: () => void }) {
+function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; profile: Json | null; terms?: string; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
   const [mode, setMode] = useState<'time' | 'fixed'>((profile?.mode as 'time' | 'fixed') ?? 'time');
   const [frequency, setFrequency] = useState<string>(profile?.frequency ?? 'monthly');
+  const [paymentTerms, setPaymentTerms] = useState<string>(terms ?? '');
   // time mode
   const [grouping, setGrouping] = useState<string>(profile?.grouping ?? 'task');
   const [rate, setRate] = useState<string>(profile?.rate != null ? String(profile.rate) : '40');
@@ -642,6 +643,7 @@ function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile:
         mode,
         frequency,
         autoIssue,
+        paymentTerms: paymentTerms || null,
         currency: currency.trim() ? currency.trim().toUpperCase() : null,
         ...(mode === 'time'
           ? { grouping, rate: rate === '' ? null : Number(rate), forexPct: forexPct === '' ? null : Number(forexPct) }
@@ -685,6 +687,19 @@ function AutoBillModal({ id, profile, onClose, onSaved }: { id: string; profile:
             </select>
           </label>
           <label className="field">Currency<input type="text" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} placeholder="INR" /><span className="muted small">non-INR = export, zero-rated under LUT</span></label>
+          <label className="field">Payment due
+            <select value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)}>
+              <option value="">Default</option>
+              <option value="due_on_receipt">On receipt</option>
+              <option value="net_7">Within 7 days</option>
+              <option value="net_15">Within 15 days</option>
+              <option value="net_30">Within 30 days</option>
+              <option value="net_45">Within 45 days</option>
+              <option value="net_60">Within 60 days</option>
+              <option value="end_of_month">End of month</option>
+              <option value="end_of_next_month">End of next month</option>
+            </select>
+          </label>
         </div>
         {mode === 'time' ? (
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>

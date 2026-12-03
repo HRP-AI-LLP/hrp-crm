@@ -24,6 +24,8 @@ export const autoBillSchema = z
     autoIssue: z.boolean().default(false),
     /** currency to bill in (defaults to the project's); non-INR is treated as an export under LUT */
     currency: z.string().trim().length(3).toUpperCase().nullish(),
+    /** payment terms that set the due date (e.g. net_7 = due a week after the invoice date) */
+    paymentTerms: z.enum(['due_on_receipt', 'net_7', 'net_15', 'net_30', 'net_45', 'net_60', 'end_of_month', 'end_of_next_month']).nullish(),
     // time mode
     grouping: z.enum(['task', 'person', 'detailed']).default('task'),
     rate: z.number().min(0).nullish(),
@@ -53,10 +55,11 @@ const nextFriday = () => {
 
 /** The project's automated-billing profile, if it has one. */
 export async function getAutoBill(ctx: RecordCtx, projectId: string) {
-  await projectAccess(ctx, projectId, 'view');
+  const { project } = await projectAccess(ctx, projectId, 'view');
+  const paymentTerms = ((project.custom as { paymentTerms?: string } | null)?.paymentTerms ?? null) as string | null;
   const profiles = (await listRecurring(ctx)) as Record<string, any>[];
   const p = profiles.find((x) => x.project_id === projectId && x.kind === 'invoice' && (x.template?.autoBill || x.template?.fromTime));
-  if (!p) return { profile: null as null };
+  if (!p) return { profile: null as null, paymentTerms };
   const t = p.template ?? {};
   const mode = (t.autoBill?.mode ?? (t.fromTime ? 'time' : 'fixed')) as 'time' | 'fixed';
   const line = Array.isArray(t.lines) ? t.lines[0] : null;
@@ -83,6 +86,7 @@ export async function getAutoBill(ctx: RecordCtx, projectId: string) {
       taxInclusive: !!t.values?.tax_inclusive,
       currency: (t.values?.currency ?? null) as string | null,
     },
+    paymentTerms,
   };
 }
 
@@ -94,6 +98,11 @@ export async function setupAutoBill(ctx: RecordCtx, projectId: string, input: Au
   const isExport = currency !== 'INR';
   const startDate = input.frequency === 'weekly' ? nextFriday() : lastDayOfMonth();
 
+  // remember the payment terms on the project so both automated and hand-raised invoices use them
+  if (input.paymentTerms != null)
+    await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{paymentTerms}', to_jsonb($3::text)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, input.paymentTerms]);
+  const terms = input.paymentTerms ?? ((project.custom as { paymentTerms?: string } | null)?.paymentTerms ?? null);
+
   let template: Record<string, any>;
   let name: string;
 
@@ -102,7 +111,7 @@ export async function setupAutoBill(ctx: RecordCtx, projectId: string, input: Au
     const taxRate = input.taxRate ?? (isExport ? 0 : 18);
     template = {
       autoBill: { mode: 'fixed' },
-      values: { account_id: project.account_id, currency, tax_inclusive: !!input.taxInclusive, name: label, subject: label },
+      values: { account_id: project.account_id, currency, tax_inclusive: !!input.taxInclusive, name: label, subject: label, ...(terms ? { payment_terms: terms } : {}) },
       lines: [{ name: label, description: null, hsnSac: project.hsn_sac ?? null, unit: null, quantity: 1, unitPrice: input.amount, discountPct: 0, taxRate, isService: true }],
     };
     name = `${project.name} — recurring ${label}`.slice(0, 150);

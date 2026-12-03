@@ -99,6 +99,7 @@ export const STANDARD_FIELDS: Record<StandardObjectKey, FieldDef[]> = {
     { key: 'city', label: 'City', type: 'text', standard: true },
     { key: 'state', label: 'State', type: 'text', standard: true, helpText: 'Decides CGST + SGST (same state) or IGST' },
     { key: 'pincode', label: 'PIN code', type: 'text', standard: true },
+    { key: 'country', label: 'Country', type: 'text', standard: true, helpText: 'Shown on export invoices; leave blank for domestic customers' },
     owner,
     { key: 'payment_terms', label: 'Payment terms', type: 'picklist', standard: true, helpText: 'Default for this customer\'s invoices', options: { choices: choices(PAYMENT_TERMS) } },
     { key: 'parent_account_id', label: 'Parent company', type: 'lookup', standard: true, options: { lookupObject: 'account' }, helpText: 'Group company this account belongs to (plants, branches, subsidiaries)' },

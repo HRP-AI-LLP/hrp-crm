@@ -1660,6 +1660,7 @@ function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to
   const [rate, setRate] = useState('');
   const [forexPct, setForexPct] = useState('');
   const [forexAmt, setForexAmt] = useState('');
+  const [terms, setTerms] = useState('');
   const [pv, setPv] = useState<{ entries: number; lines: number; totalHours: number; amount: number; forex: number; taxRate: number; currency: string; export: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const money = (n: number) => `${pv && pv.currency !== 'INR' ? `${pv.currency} ` : '₹'}${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
@@ -1670,6 +1671,7 @@ function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to
     rate: rate ? Number(rate) : null,
     forexPct: forexPct === '' ? null : Number(forexPct),
     forexAmount: forexAmt === '' ? null : Number(forexAmt),
+    paymentTerms: terms || null,
     ...(gst === '' ? {} : { taxRate: Number(gst) || 0 }),
   });
   const preview = async () => {
@@ -1720,6 +1722,18 @@ function BillTimeModal({ id, from, to, onClose }: { id: string; from: string; to
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <label className="field">Forex charge %<input type="number" min={0} max={100} value={forexPct} placeholder="0" onChange={(e) => { setForexPct(e.target.value); setPv(null); }} /><span className="muted small">% of billed time, added as a line (remembered on the project)</span></label>
           <label className="field">Forex charge (flat)<input type="number" min={0} value={forexAmt} placeholder="0" onChange={(e) => { setForexAmt(e.target.value); setPv(null); }} /></label>
+          <label className="field">Payment due
+            <select value={terms} onChange={(e) => setTerms(e.target.value)}>
+              <option value="">Default</option>
+              <option value="due_on_receipt">On receipt</option>
+              <option value="net_7">Within 7 days</option>
+              <option value="net_15">Within 15 days</option>
+              <option value="net_30">Within 30 days</option>
+              <option value="net_45">Within 45 days</option>
+              <option value="net_60">Within 60 days</option>
+            </select>
+            <span className="muted small">remembered on the project</span>
+          </label>
         </div>
         {pv && (pv.entries === 0 ? (
           <p className="bad">No unbilled billable time in this range.</p>

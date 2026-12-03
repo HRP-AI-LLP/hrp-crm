@@ -23,6 +23,25 @@ function UpiQrBlock({ upi }: { upi: { vpa: string; payee: string; amount: number
   );
 }
 
+function RazorpayBlock({ url }: { url: string }) {
+  const svg = useMemo(() => {
+    const q = qrcode(0, 'M');
+    q.addData(url);
+    q.make();
+    return q.createSvgTag({ cellSize: 3, margin: 0, scalable: true });
+  }, [url]);
+  return (
+    <div className="qdoc-upi">
+      <div className="qdoc-upi-qr" role="img" aria-label="Razorpay payment QR code" dangerouslySetInnerHTML={{ __html: svg }} />
+      <div className="qdoc-upi-txt">
+        <b>Pay by card / online</b>
+        <div>scan or open with Razorpay</div>
+        <div className="qdoc-upi-vpa" style={{ wordBreak: 'break-all' }}>{url.replace(/^https?:\/\//, '')}</div>
+      </div>
+    </div>
+  );
+}
+
 export interface QuoteLine {
   id?: string;
   productId?: string | null;
@@ -44,7 +63,7 @@ export interface QuoteDoc {
   lines: QuoteLine[];
   account: { name: string; billing_address?: Record<string, string> | string | null } | null;
   contact: { name: string; email?: string | null; phone?: string | null } | null;
-  company: { name: string; address: string; state: string; gstin: string; email: string; phone: string; website: string; logo?: string | null };
+  company: { name: string; address: string; country?: string; state: string; gstin: string; email: string; phone: string; website: string; logo?: string | null };
 }
 
 const addr = (a: unknown): string => {
@@ -77,6 +96,8 @@ export interface DocLabels {
   verifyBase?: string | null;
   /** a pay-by-UPI QR printed on the invoice itself */
   upi?: { vpa: string; payee: string; amount: number; note: string } | null;
+  /** a Razorpay pay link (cards / international) printed on the invoice with a scannable QR */
+  razorpay?: { url: string } | null;
 }
 
 /** A document template (Settings → Document templates); null prints the classic design. */
@@ -163,7 +184,7 @@ export function QuoteDocument({ doc, labels, template }: { doc: QuoteDoc; labels
           {logo}
           <div>
           <h1>{company.name}</h1>
-          {company.address && <p>{company.address}</p>}
+          {(company.address || company.country) && <p>{[company.address, company.country].filter(Boolean).join(' · ')}</p>}
           <p>
             {[company.phone, company.email, company.website].filter(Boolean).join(' · ')}
           </p>
@@ -207,6 +228,7 @@ export function QuoteDocument({ doc, labels, template }: { doc: QuoteDoc; labels
           <h3>{(labels?.party === 'Bill to' && st?.labels?.billTo) || labels?.party || 'Bill to'}</h3>
           <b>{billTo.name || account?.name || contact?.name || '—'}</b>
           {(billTo.address || addr(account?.billing_address)) && <p>{billTo.address || addr(account?.billing_address)}</p>}
+          {billTo.country && <p>{billTo.country}</p>}
           {billTo.state && <p>State: {billTo.state}</p>}
           {billTo.gstin && <p>GSTIN: {billTo.gstin}</p>}
           {contact && <p>Attn: {contact.name}</p>}
@@ -306,6 +328,7 @@ export function QuoteDocument({ doc, labels, template }: { doc: QuoteDoc; labels
           {cur === 'INR' && (st?.showWords ?? true) && <p className="qdoc-words">{rupeesInWords(Number(q.grand_total ?? 0))}</p>}
           {labels?.footerNote && (st?.showBank ?? true) && <p className="qdoc-desc" style={{ whiteSpace: 'pre-wrap' }}>{labels.footerNote}</p>}
           {labels?.upi && (st?.showQr ?? true) && <UpiQrBlock upi={labels.upi} />}
+          {labels?.razorpay && (st?.showQr ?? true) && <RazorpayBlock url={labels.razorpay.url} />}
         </div>
         <table className="qdoc-totals">
           <tbody>

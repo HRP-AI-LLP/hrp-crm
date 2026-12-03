@@ -37,6 +37,8 @@ export interface BillingSettings {
   /** UPI ID printed as a pay-by-QR on invoices (no gateway needed) */
   upiVpa: string;
   upiPayee: string;
+  /** a Razorpay payment page / link printed on invoices for card & international payment */
+  razorpayUrl: string;
   /** saved signature put on every invoice when it is issued */
   autoSignId: string;
   /** a DSC (.pfx) certificate that digitally signs each invoice automatically when it is issued */
@@ -58,6 +60,7 @@ export async function billingSettings(ctx: RecordCtx): Promise<BillingSettings> 
     bankDetails: b.bankDetails ?? '',
     upiVpa: b.upiVpa ?? '',
     upiPayee: b.upiPayee ?? '',
+    razorpayUrl: b.razorpayUrl ?? '',
     autoSignId: b.autoSignId ?? '',
     autoDscCertId: b.autoDscCertId ?? '',
     autoEinvoice: b.autoEinvoice === true,
@@ -173,9 +176,11 @@ export async function getInvoice(ctx: RecordCtx, id: string) {
     `select id, invoice_number, status, grand_total::float8 as grand_total, invoice_date from invoices where tenant_id = $1 and original_invoice_id = $2 and deleted_at is null order by created_at`,
     [ctx.tenantId, id],
   );
-  const account = row.account_id ? await ctx.tx.one<Record<string, unknown>>(`select id, name, gstin, address, city, state, pincode from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, row.account_id]) : null;
+  const account = row.account_id ? await ctx.tx.one<Record<string, unknown>>(`select id, name, gstin, address, city, state, pincode, country from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, row.account_id]) : null;
   const settings = await billingSettings(ctx);
   const company = await letterhead(ctx);
+  // a Razorpay pay option: the open per-invoice link if one exists, else the workspace's Razorpay page
+  const payLink = row.doc_type === 'tax_invoice' ? await ctx.tx.one<{ short_url: string }>(`select short_url from payment_links where tenant_id = $1 and invoice_id = $2 and status = 'created' and short_url is not null order by created_at desc limit 1`, [ctx.tenantId, id]) : null;
   return {
     invoice: { ...toDto(obj, row, ctx.principal.permissions), buyer_name: row.buyer_name, buyer_address: row.buyer_address, buyer_state: row.buyer_state, buyer_pincode: row.buyer_pincode, seller_gstin: row.seller_gstin, seller_state: row.seller_state, pos_code: row.pos_code, round_off: Number(row.round_off), ack_no: row.ack_no, ack_date: row.ack_date, irn_qr: row.irn_cancelled_at ? null : row.irn_qr, irn_cancelled_at: row.irn_cancelled_at, ewb_no: row.ewb_cancelled_at ? null : row.ewb_no, ewb_date: row.ewb_date, ewb_valid_until: row.ewb_valid_until, financial_year: row.financial_year, imported: !!row.imported, import_source: row.import_source ?? null, subtotal: Number(row.subtotal), discount_total: Number(row.discount_total), tax_total: Number(row.tax_total) },
     lines: await invoiceLines(ctx, id),
@@ -194,6 +199,11 @@ export async function getInvoice(ctx: RecordCtx, id: string) {
       // the payment reference: the invoice number once issued, else the customer name — never the "— invoice" record name
       const ref = String(row.invoice_number ?? '').trim() || String(row.buyer_name ?? account?.name ?? '').trim();
       return { vpa, payee: settings.upiPayee || company.name, amount, note: ref };
+    })(),
+    razorpay: ((): { url: string } | null => {
+      const url = payLink?.short_url || settings.razorpayUrl;
+      if (!url || row.doc_type !== 'tax_invoice' || Number(row.grand_total) <= 0 || row.status === 'cancelled') return null;
+      return { url };
     })(),
   };
 }
@@ -319,7 +329,7 @@ interface TimeRow { id: string; task_id: string | null; user_id: string; work_da
 export async function invoiceFromTime(
   ctx: RecordCtx,
   projectId: string,
-  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; forexPct?: number | null; forexAmount?: number | null; preview?: boolean; automated?: boolean },
+  opts: { from?: string | null; to?: string | null; grouping?: 'task' | 'person' | 'detailed'; taxRate?: number; rate?: number | null; forexPct?: number | null; forexAmount?: number | null; paymentTerms?: string | null; preview?: boolean; automated?: boolean },
 ): Promise<{ preview: true; entries: number; lines: number; totalHours: number; amount: number; forex: number; taxRate: number; currency: string; export: boolean } | { id: string | null; events: RecordEvent[] }> {
   const p = await ctx.tx.one<{ name: string; account_id: string | null; billing_method: string; project_rate: string | null; currency: string; custom: Record<string, unknown> | null }>(
     `select name, account_id, billing_method, project_rate, currency, custom from projects where tenant_id = $1 and id = $2 and deleted_at is null`,
@@ -410,6 +420,10 @@ export async function invoiceFromTime(
   const acc = p.account_id ? await ctx.tx.one<{ state: string | null }>(`select state from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, p.account_id]) : null;
   const settings = await billingSettings(ctx);
   const span = from || to ? ` (${from ?? '…'} – ${to ?? '…'})` : '';
+  // payment terms (e.g. net_7) drive the due date here and again at issue; fall back to the global due days
+  const terms = opts.paymentTerms !== undefined ? opts.paymentTerms : ((p.custom as { paymentTerms?: string } | null)?.paymentTerms ?? null);
+  const invDate = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  const dueDate = (terms ? dueFromTerms(terms, invDate) : null) ?? new Date(Date.now() + settings.dueDays * 86_400_000).toISOString().slice(0, 10);
   const r = await createRecord(ctx, 'invoice', {
     name: `${p.name} — time${span}`,
     tax_inclusive: false,
@@ -417,11 +431,13 @@ export async function invoiceFromTime(
     currency,
     // an export's place of supply (96 = Other Country) is derived from the currency at tax time
     place_of_supply: isExport ? null : (acc?.state ?? null),
-    due_date: new Date(Date.now() + settings.dueDays * 86_400_000).toISOString().slice(0, 10),
+    ...(terms ? { payment_terms: terms } : {}),
+    due_date: dueDate,
   });
   await ctx.tx.query(`update invoices set project_id = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, r.record.id, projectId]);
-  // remember an explicitly-set forex rate so the project's later invoices default to it
+  // remember an explicitly-set forex rate / payment terms so the project's later invoices default to them
   if (opts.forexPct != null) await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{forexPct}', to_jsonb($3::numeric)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, opts.forexPct]);
+  if (opts.paymentTerms != null) await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{paymentTerms}', to_jsonb($3::text)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, opts.paymentTerms]);
   const events = [...r.events, ...(await saveInvoiceLines(ctx, r.record.id, input))];
   const ids = [...groups.values()].flatMap((g) => g.ids);
   await ctx.tx.query(`update time_entries set status = 'invoiced', invoice_id = $3, updated_at = now() where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, ids, r.record.id]);

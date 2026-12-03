@@ -895,6 +895,11 @@ function BillingSettingsForm() {
           Payee name shown in UPI apps
           <input value={v.upiPayee ?? ''} maxLength={50} onChange={(e) => set('upiPayee', e.target.value)} placeholder="Your business name" />
         </label>
+        <label className="field wide">
+          Razorpay payment link / page (for cards &amp; international payment)
+          <input value={v.razorpayUrl ?? ''} maxLength={300} onChange={(e) => set('razorpayUrl', e.target.value.trim())} placeholder="https://razorpay.me/@yourhandle" />
+          <span className="muted small">Printed on invoices as a “Pay by card / online” QR. A per-invoice Razorpay link, when created, is shown instead.</span>
+        </label>
         <h3 className="wide">Tally ledger names</h3>
         {(
           [
@@ -926,7 +931,7 @@ function BillingSettingsForm() {
           disabled={!f}
           onClick={async () => {
             try {
-              await put('/api/admin/billing/settings', { invoicePrefix: v.invoicePrefix, creditNotePrefix: v.creditNotePrefix, receiptPrefix: v.receiptPrefix, dueDays: v.dueDays, roundOff: v.roundOff, bankDetails: v.bankDetails, upiVpa: v.upiVpa ?? '', upiPayee: v.upiPayee ?? '', ledgers: v.ledgers });
+              await put('/api/admin/billing/settings', { invoicePrefix: v.invoicePrefix, creditNotePrefix: v.creditNotePrefix, receiptPrefix: v.receiptPrefix, dueDays: v.dueDays, roundOff: v.roundOff, bankDetails: v.bankDetails, upiVpa: v.upiVpa ?? '', upiPayee: v.upiPayee ?? '', razorpayUrl: v.razorpayUrl ?? '', ledgers: v.ledgers });
               toast('Billing settings saved');
               setF(null);
               qc.invalidateQueries({ queryKey: ['billing-settings'] });

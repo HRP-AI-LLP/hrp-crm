@@ -103,6 +103,7 @@ export const billingRoutes = new Hono<AppEnv>()
         rate: z.number().min(0).nullish(),
         forexPct: z.number().min(0).max(100).nullish(),
         forexAmount: z.number().min(0).nullish(),
+        paymentTerms: z.enum(['due_on_receipt', 'net_7', 'net_15', 'net_30', 'net_45', 'net_60', 'end_of_month', 'end_of_next_month']).nullish(),
         preview: z.boolean().optional(),
       })
       .parse(await c.req.json().catch(() => ({})));
@@ -210,6 +211,7 @@ const settingsSchema = z.object({
   bankDetails: z.string().max(1000).optional(),
   upiVpa: z.union([z.literal(''), z.string().trim().regex(/^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/, 'A UPI ID looks like business@okhdfcbank')]).optional(),
   upiPayee: z.string().trim().max(50).optional(),
+  razorpayUrl: z.union([z.literal(''), z.string().trim().url('Enter a full https:// payment link').max(300)]).optional(),
   /** a saved signature put on every invoice when it is issued ('' = none) */
   autoSignId: z.union([z.literal(''), z.string().uuid()]).optional(),
   /** a DSC (.pfx) certificate that auto-signs each invoice when it is issued ('' = none) */

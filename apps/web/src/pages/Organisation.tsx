@@ -162,6 +162,7 @@ function Profile({ d }: { d: Json }) {
         {field('City', <input value={p.city} disabled={ro} onChange={set('city')} />)}
         {field('State', <input value={p.state} disabled={ro} onChange={set('state')} />)}
         {field('PIN code', <input value={p.pincode} disabled={ro} onChange={set('pincode')} />)}
+        {field('Country', <input value={p.country ?? ''} disabled={ro} onChange={set('country')} placeholder="India" />)}
         {field('Website', <input value={p.website} disabled={ro} onChange={set('website')} placeholder="https://" />)}
         {field('Main phone (printed on documents)', <input value={p.phone} disabled={ro} onChange={set('phone')} />)}
         {field('Main email (printed on documents)', <input type="email" value={p.email} disabled={ro} onChange={set('email')} />)}
