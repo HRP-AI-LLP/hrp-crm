@@ -967,18 +967,21 @@ Reply with JSON only:
   // empty backlog for this nested shape. Try three strategies — free-form JSON first (most reliable
   // for complex nested output), then constrained, then free-form again — accept a few shapes, and
   // tolerate a parse error on one attempt, so a weak generation doesn't fail the whole delivery.
+  let diag = 'no model reply';
   for (let attempt = 0; attempt < 3; attempt++) {
-    let parsed: unknown;
+    let text = '';
     try {
-      const text = await ask(ai, SYSTEM(AGENTS.po.voice), prompt(attempt > 0), { json: attempt === 1, maxTokens: 8000, task: 'sdlc_backlog', route: 'agent:po' });
-      parsed = normalizeBacklog(extractJson(text));
-    } catch {
-      continue; // not usable JSON (truncated / prose) — try the next strategy
+      text = await ask(ai, SYSTEM(AGENTS.po.voice), prompt(attempt > 0), { json: attempt === 1, maxTokens: 8000, task: 'sdlc_backlog', route: 'agent:po' });
+      const r = backlogSchema.safeParse(normalizeBacklog(extractJson(text)));
+      if (r.success && r.data.epics.length) return r.data;
+      diag = r.success ? `parsed but ${r.data.epics.length} epics` : `shape mismatch: ${r.error.issues.slice(0, 2).map((i) => `${i.path.join('.') || '(root)'} ${i.code}`).join('; ')}`;
+    } catch (e) {
+      diag = `could not parse: ${(e as Error).message.slice(0, 120)}`;
     }
-    const r = backlogSchema.safeParse(parsed);
-    if (r.success && r.data.epics.length) return r.data;
+    diag += text ? ` — reply began: "${text.replace(/\s+/g, ' ').trim().slice(0, 200)}"` : ' — the model returned nothing (a provider likely failed and fell back)';
   }
-  throw new Error('The product owner could not produce a valid backlog (no epics came back). Press “Try again”, or add more detail to the requirements documents and run it again.');
+  // surface what actually came back so the real cause (empty reply vs wrong shape vs bad JSON) is visible
+  throw new Error(`The backlog came back unusable after 3 tries (${diag}). Check Settings → AI models — the model it used may be failing or ignoring the JSON format.`.slice(0, 1400));
 }
 
 /** The model sometimes wraps the backlog differently; accept a bare array or a nested key. */
