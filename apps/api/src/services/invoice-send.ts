@@ -207,7 +207,8 @@ export async function createInvoiceWaTemplate(ctx: RecordCtx, env: Env) {
     language: 'en',
     category: 'UTILITY',
     header: null,
-    body: 'Hello! Your invoice {{1}} for {{2}} is ready. You can view and pay it securely here: {{3}}',
+    // Meta rejects a body that starts or ends with a variable, so {{3}} is followed by a closing line
+    body: 'Hello! Your invoice {{1}} for {{2}} is ready. You can view and pay it securely here: {{3}} — thank you for your business.',
     footer: null,
     examples: ['INV/26-27/0001', 'INR 1,200.00', 'https://sanchalan.hrpai.in/doc/sample'],
     buttons: [],
