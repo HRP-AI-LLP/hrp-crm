@@ -400,7 +400,7 @@ function EditableField({ field, record, objectKey, editable, onSave }: { field: 
   const suggest = async () => {
     setAiBusy(true);
     try {
-      const r = await post<{ subject: string }>(`/api/v1/ai/subject/invoice/${record.id}`, {});
+      const r = await post<{ subject: string }>(`/api/ai/subject/invoice/${record.id}`, {});
       setVal(r.subject);
     } catch (e) {
       toast((e as Error).message, true);
