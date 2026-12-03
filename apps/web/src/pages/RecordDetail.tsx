@@ -34,7 +34,7 @@ import { ProductStockPanel } from '../components/ops/Inventory';
 import { InstallationPanel, ShipmentPanel } from '../components/ops/FieldPanels';
 import { RaiseTicketButton, TicketBar } from '../components/ops/ServicePanels';
 import { InvoicePanel, PaymentPanel } from '../components/ops/BillingPanels';
-import { BillPanel, ExpensePanel, MakeRecurring, VendorPaymentPanel, WriteOffButton } from '../components/books/BookPanels';
+import { BillPanel, ExpensePanel, MakeRecurring, ReviseButton, VendorPaymentPanel, WriteOffButton } from '../components/books/BookPanels';
 import { ProjectWorkspace } from '../components/projects/ProjectWorkspace';
 import { JobWorkPanel, WorkOrderPanel } from '../components/mfg/MfgPanels';
 import { RecordDeposits } from '../components/books/Deposits';
@@ -278,6 +278,7 @@ export function RecordDetailPage() {
               <MakeRecurring kind="invoice" rec={rec} />
               {['issued', 'partially_paid'].includes(String(rec.status)) && <SendInvoiceButton invoiceId={id} />}
               {['issued', 'partially_paid'].includes(String(rec.status)) && <RemindButton invoiceId={id} />}
+              <ReviseButton invoice={rec} />
               {['issued', 'partially_paid'].includes(String(rec.status)) && <WriteOffButton invoice={rec} />}
             </div>
           )}

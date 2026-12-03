@@ -15,6 +15,7 @@ import {
   billingSettings,
   cancelInvoice,
   creditNoteFrom,
+  reviseInvoice,
   getInvoice,
   getPayment,
   invoiceFromOrder,
@@ -77,6 +78,10 @@ export const billingRoutes = new Hono<AppEnv>()
     const b = z.object({ reason: z.string().trim().min(3).max(500) }).parse(await c.req.json());
     await emit(c, await c.var.db.tx(scope(c), (tx) => cancelInvoice(rctx(c, tx), c.req.param('id'), b.reason)));
     return c.json({ ok: true });
+  })
+  .post('/invoices/:id/revise', async (c) => {
+    await emit(c, await c.var.db.tx(scope(c), (tx) => reviseInvoice(rctx(c, tx), c.req.param('id'))));
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => getInvoice(rctx(c, tx), c.req.param('id'))));
   })
   .post('/invoices/:id/credit-note', async (c) => {
     requireBilling(c);

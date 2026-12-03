@@ -501,9 +501,13 @@ export async function issueInvoice(ctx: RecordCtx, id: string, imported: { numbe
       entityKey = String(row.entity_id);
     }
   }
+  // a revised invoice (reverted to draft, then re-issued) keeps its original number and financial year
+  const reissue = !imported && !!row.invoice_number && !!row.financial_year;
   const n = imported
     ? { number: imported.number.trim().slice(0, 60), fy: financialYear(date) }
-    : await nextFyNumber(ctx, series, date, prefix, entityKey);
+    : reissue
+      ? { number: String(row.invoice_number), fy: String(row.financial_year) }
+      : await nextFyNumber(ctx, series, date, prefix, entityKey);
   if (imported && (await ctx.tx.one(`select 1 from invoices where tenant_id = $1 and doc_type = $2 and invoice_number = $3 and id <> $4`, [ctx.tenantId, row.doc_type, n.number, id])))
     throw badRequest(`Invoice ${n.number} is already in SanchalanOS`);
   // terms (other than custom) date the invoice from the day it is issued
@@ -532,8 +536,8 @@ export async function issueInvoice(ctx: RecordCtx, id: string, imported: { numbe
   await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'invoice',$3)`, [ctx.tenantId, imported ? `Imported as ${n.number}${imported.source ? ` from ${imported.source}` : ''}` : `Issued as ${n.number}`, id]);
   await repost(ctx.tx, ctx.tenantId, 'invoice', id);
   if (row.sales_order_id) await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'sales_order',$3)`, [ctx.tenantId, `${series === 'credit_note' ? 'Credit note' : 'Invoice'} ${n.number} issued`, row.sales_order_id]);
-  // the signature an admin chose to put on every invoice (not on invoices raised and signed elsewhere)
-  if (settings.autoSignId && !imported) {
+  // the signature an admin chose to put on every invoice (not on imports, nor a second time on a re-issue)
+  if (settings.autoSignId && !imported && !reissue) {
     const { signDocument } = await import('./organisation');
     await ctx.tx.query('savepoint auto_sign');
     try {
@@ -667,6 +671,30 @@ export async function cancelInvoice(ctx: RecordCtx, id: string, reason: string):
   await repost(ctx.tx, ctx.tenantId, 'write_off', id);
   await releaseInvoice(ctx.tx, ctx.tenantId, id);
   return events;
+}
+
+/**
+ * Reverts an issued invoice to a draft so it can be corrected (e.g. change a forex charge) and re-issued
+ * under the same number. Only when it is safe to do so — not paid, no credit notes, no live e-invoice —
+ * otherwise GST law needs a credit note. Reverting un-posts the ledger entry (a draft is never posted);
+ * re-issuing keeps the original number, date and financial year.
+ */
+export async function reviseInvoice(ctx: RecordCtx, id: string): Promise<RecordEvent[]> {
+  const { row } = await loadRow(ctx, 'invoice', id, 'update', true);
+  if (row.doc_type !== 'tax_invoice') throw badRequest('Only tax invoices can be revised');
+  if (row.status === 'draft') throw badRequest('This invoice is already a draft — edit it directly');
+  if (row.status !== 'issued') throw badRequest('Only an issued, unpaid invoice can be revised. Remove the payment, or raise a credit note instead.');
+  if (row.irn && !row.irn_cancelled_at) throw badRequest('This invoice has an e-invoice (IRN). Cancel the IRN on the GST portal first, then revise it.');
+  const paid = await ctx.tx.one<{ n: string }>(`select count(*) n from payment_allocations a join payments p on p.tenant_id = a.tenant_id and p.id = a.payment_id where a.tenant_id = $1 and a.invoice_id = $2 and p.status = 'received'`, [ctx.tenantId, id]);
+  if (Number(paid?.n)) throw badRequest('Payments are applied to this invoice; remove them first or raise a credit note');
+  const cn = await ctx.tx.one<{ n: string }>(`select count(*) n from invoices where tenant_id = $1 and original_invoice_id = $2 and status <> 'cancelled' and status <> 'draft' and deleted_at is null`, [ctx.tenantId, id]);
+  if (Number(cn?.n)) throw badRequest('Credit notes exist against this invoice; raise an adjustment instead');
+  // back to draft; keep the number, date and financial year so re-issuing reproduces the same invoice, corrected
+  await ctx.tx.query(`update invoices set status = 'draft', issued_at = null where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
+  for (const l of await invoiceLines(ctx, id)) if (l.orderLineId) await ctx.tx.query(invoicedSql(!!row.milestone_id, -1), [ctx.tenantId, l.orderLineId, row.milestone_id ? l.lineSubtotal : l.quantity]);
+  await repost(ctx.tx, ctx.tenantId, 'invoice', id); // un-posts the ledger entry
+  await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'invoice',$3)`, [ctx.tenantId, `Reopened for revision (was issued as ${row.invoice_number})`, id]);
+  return [{ objectKey: 'invoice', recordId: id, kind: 'updated', changes: { status: ['issued', 'draft'] } }];
 }
 
 /** Draft credit note against an issued invoice (all lines, or chosen quantities). */

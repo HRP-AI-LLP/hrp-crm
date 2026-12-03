@@ -750,6 +750,25 @@ export function MakeRecurring({ kind, rec }: { kind: 'invoice' | 'bill' | 'expen
 }
 
 /** Writes off what is left on an invoice as a bad debt (books admins). */
+export function ReviseButton({ invoice }: { invoice: Json }) {
+  const { me } = useAuth();
+  const act = useAct([['record', 'invoice', String(invoice.id)], ['records', 'invoice'], ['timeline', 'invoice', String(invoice.id)]]);
+  // only an issued, unpaid invoice: once it is partially/fully paid, correcting it needs a credit note
+  if (!me || !hasAdmin(me.permissions, 'books') || String(invoice.status) !== 'issued') return null;
+  return (
+    <button
+      className="btn sm ghost"
+      title="Reopen this invoice as a draft to correct it, keeping the same number"
+      onClick={() => {
+        if (!window.confirm('Reopen this issued invoice as a draft so you can correct it (e.g. change the forex charge)?\n\nIt keeps the same number and date, and re-issuing reproduces it with your edits. Do this only before the invoice is paid or filed in GST — otherwise raise a credit note.')) return;
+        act(() => post(`/api/v1/invoices/${invoice.id}/revise`, {}), 'Reopened as a draft — edit the lines, then issue again');
+      }}
+    >
+      Revise
+    </button>
+  );
+}
+
 export function WriteOffButton({ invoice }: { invoice: Json }) {
   const { me } = useAuth();
   const act = useAct([['invoice', String(invoice.id)], ['record', 'invoice', String(invoice.id)], ['records', 'invoice']]);
