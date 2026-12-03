@@ -650,8 +650,6 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
   const { data, refetch } = useQuery({ queryKey: ['call', id, 'recordings'], enabled: count > 0, queryFn: () => get<Json[]>(`/api/v1/calls/${id}/recordings`) });
   const [busy, setBusy] = useState<string | null>(null);
   const [speakers, setSpeakers] = useState(true);
-  const [driveOpen, setDriveOpen] = useState(false);
-  const [driveLink, setDriveLink] = useState('');
   const file = useRef<HTMLInputElement>(null);
   const done = (r: Json, analyse: boolean) => {
     toast(r.analysed ? `Transcribed${r.engine === 'nova-3' ? ' with speakers' : ''} and the minutes written` : r.transcribed ? `Recording transcribed${r.engine === 'nova-3' ? ' with speakers' : ''}` : r.reason ? `Recording saved · ${r.reason}` : 'Recording saved');
@@ -710,19 +708,25 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
       setBusy(null);
     }
   };
-  /** Transcribe a recording that stays in Google Drive: the server streams it here, the browser splits it. */
-  const fromDrive = async () => {
-    const link = driveLink.trim();
-    if (!link) return;
+  /**
+   * Transcribe a recording that already lives in Google Drive. The user picks it in Google's own
+   * Drive Picker (which grants per-file access under the safe drive.file scope), the browser downloads
+   * it with the Picker's token and splits it — the file never leaves Drive and nothing broad is asked.
+   */
+  const fromDrivePicker = async () => {
     const analyse = !hasTranscript;
-    setBusy('Opening the Google Drive file…');
     try {
-      const meta = await post<Json>(`/api/v1/calls/${id}/drive-recording/start`, { link });
-      setBusy(`Downloading ${meta.name} from Google Drive…`);
-      const blob = await getBlob(`/api/v1/calls/${id}/drive-recording/content?link=${encodeURIComponent(link)}`);
+      const { pickDriveFile, downloadPicked } = await import('../../lib/drive-picker');
+      setBusy('Opening Google Drive…');
+      const picked = await pickDriveFile();
+      if (!picked) return; // cancelled
+      if (!/^(audio|video)\//.test(picked.mimeType)) return toast('Pick an audio or video recording', true);
+      setBusy(`Downloading ${picked.name} from Google Drive…`);
+      const blob = await downloadPicked(picked);
       setBusy('Reading the recording…');
       const { prepareWavParts } = await import('../../lib/audio');
       const parts = await prepareWavParts(blob);
+      const sessionId = crypto.randomUUID();
       const task = progress.task('Transcribing recording…', parts.total);
       let last: Json | null = null;
       try {
@@ -730,14 +734,12 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
           task.update(p, `Transcribing part ${p + 1} of ${parts.total}`);
           setBusy(`Transcribing part ${p + 1} of ${parts.total}…`);
           const w = parts.part(p);
-          last = await upload<Json>(`/api/v1/calls/${id}/drive-recording/${meta.sessionId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
+          last = await upload<Json>(`/api/v1/calls/${id}/drive-recording/${sessionId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
         }
         task.update(parts.total);
       } finally {
         task.end();
       }
-      setDriveOpen(false);
-      setDriveLink('');
       done(last!, analyse);
     } catch (e) {
       toast((e as Error).message, true);
@@ -778,24 +780,13 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
             <button className="btn small" disabled={!!busy} onClick={() => file.current?.click()}>
               {busy ?? 'Upload recording'}
             </button>
-            <button className="btn small" disabled={!!busy} onClick={() => setDriveOpen((v) => !v)} title="Transcribe a recording that stays in Google Drive — nothing is uploaded, the file never leaves your Drive">
-              From Drive link
+            <button className="btn small" disabled={!!busy} onClick={() => void fromDrivePicker()} title="Choose a recording already in your Google Drive — it stays in Drive, nothing broad is accessed, and it's split and transcribed in your browser">
+              Choose from Drive
             </button>
             <input ref={file} type="file" hidden accept="audio/*,video/mp4,video/webm,video/quicktime,.m4a,.mp3,.wav,.ogg,.flac,.mp4,.webm,.mov" onChange={(e) => (void send(e.target.files?.[0]), (e.target.value = ''))} />
           </div>
         )}
       </div>
-      {canEdit && driveOpen && (
-        <div className="stack" style={{ gap: 4, marginTop: 8 }}>
-          <div className="row" style={{ gap: 6 }}>
-            <input type="url" placeholder="Paste a Google Drive link to the recording" value={driveLink} disabled={!!busy} onChange={(e) => setDriveLink(e.target.value)} style={{ flex: 1 }} />
-            <button className="btn small primary" disabled={!!busy || !driveLink.trim()} onClick={() => void fromDrive()}>
-              {busy ?? 'Import & transcribe'}
-            </button>
-          </div>
-          <span className="muted small">Any size — the file stays in Drive; your connected Google account reads it and the recording is split and transcribed in your browser.</span>
-        </div>
-      )}
       {(data ?? []).map((r) => (
         <div key={r.id} className="stack" style={{ gap: 4, marginTop: 8 }}>
           <span className="small row" style={{ gap: 8 }}>

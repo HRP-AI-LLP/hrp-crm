@@ -68,6 +68,11 @@ export interface Env {
   /** Gmail + Google Calendar (OAuth app registered by HRP AI) */
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  /** Google Picker: a browser API key (Picker API enabled) so users can choose an existing Drive file
+   *  to transcribe. Public (exposed to the web app via /drive-picker/config). GOOGLE_PICKER_APP_ID is
+   *  the Cloud project number (optional, improves the Picker UX). */
+  GOOGLE_PICKER_API_KEY?: string;
+  GOOGLE_PICKER_APP_ID?: string;
   /** Outlook / Microsoft 365 mail + calendar (Entra app registration, multi-tenant) */
   MS_CLIENT_ID?: string;
   /** Zoom OAuth app (General app, user-managed) for meetings and their transcripts */

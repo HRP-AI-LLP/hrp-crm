@@ -184,6 +184,14 @@ export const projectRoutes = new Hono<AppEnv>()
       }),
     );
   })
+  .get('/drive-picker/config', (c) =>
+    c.json({
+      enabled: !!(c.env.GOOGLE_CLIENT_ID && c.env.GOOGLE_PICKER_API_KEY),
+      clientId: c.env.GOOGLE_CLIENT_ID ?? null,
+      apiKey: c.env.GOOGLE_PICKER_API_KEY ?? null,
+      appId: c.env.GOOGLE_PICKER_APP_ID ?? null,
+    }),
+  )
   .post('/calls/:id/recording/drive-start', async (c) => {
     const b = z.object({ name: z.string().trim().min(1).max(255), mime: z.string().trim().max(120).default('application/octet-stream'), size: z.number().int().positive() }).parse(await c.req.json());
     return c.json(await calls.recordingDriveStart({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), { name: b.name, mime: b.mime, size: b.size, origin: c.req.header('origin') ?? null }));
