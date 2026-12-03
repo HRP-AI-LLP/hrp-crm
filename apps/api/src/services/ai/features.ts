@@ -248,6 +248,32 @@ export async function analyzeSentiment(ctx: AiCtx, text: string) {
   return sentimentSchema.parse(extractJson(res.text));
 }
 
+/** A short, professional invoice subject line generated from the invoice's line items. */
+export async function invoiceSubject(ctx: AiCtx, id: string) {
+  const c = await ctx.db.tx(scope(ctx, true), async (tx) => {
+    const inv = await tx.one<{ buyer_name: string | null; account_name: string | null }>(
+      `select i.buyer_name, a.name as account_name from invoices i left join accounts a on a.tenant_id = i.tenant_id and a.id = i.account_id where i.tenant_id = $1 and i.id = $2 and i.deleted_at is null`,
+      [ctx.tenantId, id],
+    );
+    if (!inv) throw notFound('Invoice not found');
+    const lines = await tx.query<{ name: string; description: string | null }>(`select name, description from invoice_lines where tenant_id = $1 and order_id = $2 order by position`, [ctx.tenantId, id]);
+    return { inv, lines };
+  });
+  const items = c.lines.map((l) => [l.name, l.description].filter(Boolean).join(' — ')).join('\n').slice(0, 4000) || '(no line items yet)';
+  const res = await guardedChat(ctx, {
+    task: 'subject',
+    containsPii: true,
+    json: true,
+    maxTokens: 120,
+    messages: [
+      { role: 'system', content: `${SYSTEM_BASE}\nWrite one short, professional invoice subject line describing the work billed: a noun phrase of at most ~70 characters, Title Case, no dates unless essential, no quotes, and never the word "invoice". JSON: {"subject": string}` },
+      { role: 'user', content: `${wrap('customer', c.inv.buyer_name ?? c.inv.account_name ?? '')}\n${wrap('line_items', items)}` },
+    ],
+  });
+  const out = z.object({ subject: z.string().min(1) }).parse(extractJson(res.text));
+  return { subject: out.subject.replace(/^["']|["']$/g, '').slice(0, 200), model: `${res.provider}:${res.model}` };
+}
+
 export async function summarizeRecord(ctx: AiCtx, objectKey: string, id: string) {
   const c = await ctx.db.tx(scope(ctx, true), (tx) => recordContext(tx, ctx.meta, ctx.tenantId, objectKey, id, true));
   const res = await guardedChat(ctx, {

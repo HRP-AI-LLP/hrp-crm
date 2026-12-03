@@ -391,6 +391,20 @@ function DetailSection({ title, startCollapsed, children }: { title: string; sta
 function EditableField({ field, record, objectKey, editable, onSave }: { field: FieldDef; record: RecordDto; objectKey: string; editable: boolean; onSave: (v: unknown) => Promise<unknown> }) {
   const [editing, setEditing] = useState(false);
   const [val, setVal] = useState<unknown>(record[field.key]);
+  const toast = useToast();
+  const [aiBusy, setAiBusy] = useState(false);
+  const aiSubject = objectKey === 'invoice' && field.key === 'subject';
+  const suggest = async () => {
+    setAiBusy(true);
+    try {
+      const r = await post<{ subject: string }>(`/api/v1/ai/subject/invoice/${record.id}`, {});
+      setVal(r.subject);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setAiBusy(false);
+    }
+  };
   const commit = async () => {
     if (JSON.stringify(val ?? null) !== JSON.stringify(record[field.key] ?? null)) {
       try {
@@ -421,6 +435,11 @@ function EditableField({ field, record, objectKey, editable, onSave }: { field: 
           }}
         >
           <FieldInput field={field} objectKey={objectKey} value={val} onChange={setVal} choices={field.options?.controlling ? allowedChoices(field, record as Record<string, unknown>) : undefined} />
+          {aiSubject && (
+            <button type="button" className="btn sm ghost" style={{ marginTop: 6 }} disabled={aiBusy} onMouseDown={(e) => e.preventDefault()} onClick={suggest}>
+              {aiBusy ? 'Generating…' : '✨ Suggest with AI'}
+            </button>
+          )}
         </div>
       ) : (
         <span className="val">

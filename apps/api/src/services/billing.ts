@@ -190,10 +190,11 @@ export async function getInvoice(ctx: RecordCtx, id: string) {
     company,
     bankDetails: settings.bankDetails,
     // a pay-by-UPI QR: the structured UPI id, else one found in the bank details text.
-    // shows on any tax invoice with an amount — the balance once issued, otherwise the total.
+    // shows on an INR tax invoice with an amount — the balance once issued, otherwise the total.
+    // UPI settles only in INR, so it is never shown on a foreign-currency (export) invoice.
     upi: ((): { vpa: string; payee: string; amount: number; note: string } | null => {
       const vpa = settings.upiVpa || upiFromText(settings.bankDetails);
-      if (!vpa || row.doc_type !== 'tax_invoice') return null;
+      if (!vpa || row.doc_type !== 'tax_invoice' || (row.currency && String(row.currency) !== 'INR')) return null;
       const amount = Number(row.balance_due) > 0 ? Number(row.balance_due) : Number(row.grand_total) > 0 ? Number(row.grand_total) : 0;
       if (amount <= 0 || row.status === 'cancelled') return null;
       // the payment reference: the invoice number once issued, else the customer name — never the "— invoice" record name
@@ -420,12 +421,19 @@ export async function invoiceFromTime(
   const acc = p.account_id ? await ctx.tx.one<{ state: string | null }>(`select state from accounts where tenant_id = $1 and id = $2`, [ctx.tenantId, p.account_id]) : null;
   const settings = await billingSettings(ctx);
   const span = from || to ? ` (${from ?? '…'} – ${to ?? '…'})` : '';
+  // a clean, professional subject — "Professional services — November 2026" (or a month range) — instead of
+  // a concatenation of the time-entry names; the user can refine or AI-generate it on the invoice.
+  const days = rows.map((x) => x.work_date).filter(Boolean).sort();
+  const monthOf = (d: string) => new Date(`${d}T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const period = days.length ? (monthOf(days[0]!) === monthOf(days[days.length - 1]!) ? monthOf(days[0]!) : `${monthOf(days[0]!)} – ${monthOf(days[days.length - 1]!)}`) : '';
+  const subject = `Professional services${period ? ` — ${period}` : ''}`;
   // payment terms (e.g. net_7) drive the due date here and again at issue; fall back to the global due days
   const terms = opts.paymentTerms !== undefined ? opts.paymentTerms : ((p.custom as { paymentTerms?: string } | null)?.paymentTerms ?? null);
   const invDate = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
   const dueDate = (terms ? dueFromTerms(terms, invDate) : null) ?? new Date(Date.now() + settings.dueDays * 86_400_000).toISOString().slice(0, 10);
   const r = await createRecord(ctx, 'invoice', {
     name: `${p.name} — time${span}`,
+    subject,
     tax_inclusive: false,
     account_id: p.account_id ?? null,
     currency,

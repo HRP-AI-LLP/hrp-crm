@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { ApiError, forbidden, notFound } from '../lib/errors';
 import { requireAdmin, scope } from '../middleware';
-import { type AiCtx, analyzeSentiment, askKnowledgeBase, draftEmail, nextBestActions, scoreLead, summarizeRecord } from '../services/ai/features';
+import { type AiCtx, analyzeSentiment, askKnowledgeBase, draftEmail, invoiceSubject, nextBestActions, scoreLead, summarizeRecord } from '../services/ai/features';
 import { AiUnavailableError, availableProviders } from '../services/ai/router';
 import { tenantAiSettings } from '../services/ai/tenant-providers';
 import { enqueue } from '../services/jobs';
@@ -62,6 +62,11 @@ export const aiRoutes = new Hono<AppEnv>()
     const b = z.object({ intent: z.string().min(3).max(500), incoming: z.string().max(10_000).optional() }).parse(await c.req.json());
     await assertReadable(c, object, id);
     return c.json(await draftEmail(aiCtx(c), object, id, b.intent, b.incoming).catch((e) => Promise.reject(mapAiError(e))));
+  })
+  .post('/subject/invoice/:id', async (c) => {
+    const id = c.req.param('id');
+    await assertReadable(c, 'invoice', id);
+    return c.json(await invoiceSubject(aiCtx(c), id).catch((e) => Promise.reject(mapAiError(e))));
   })
   .post('/sentiment', async (c) => {
     const b = z.object({ text: z.string().min(1).max(10_000) }).parse(await c.req.json());
