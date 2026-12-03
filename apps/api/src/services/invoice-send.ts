@@ -106,8 +106,8 @@ export async function sendInvoiceEmail(ctx: RecordCtx, env: Env, origin: string,
   });
   if (!ok) throw badRequest('The email could not be sent (is the mail key set up in Settings?)');
   await ctx.tx.query(
-    `insert into activities (tenant_id, kind, subject, body, related_object, related_id, created_by) values ($1,'system',$2,$3,'invoice',$4,$5)`,
-    [ctx.tenantId, `Invoice emailed to ${to.join(', ')}`, `${num} · ${money(amount, inv.currency)} · PDF attached`, id, ctx.principal.user.id],
+    `insert into activities (tenant_id, kind, subject, body, related_object, related_id) values ($1,'system',$2,$3,'invoice',$4)`,
+    [ctx.tenantId, `Invoice emailed to ${to.join(', ')}`, `${num} · ${money(amount, inv.currency)} · PDF attached`, id],
   );
   return { sent: to, channel: 'email' as const };
 }
@@ -165,7 +165,7 @@ export async function sendInvoiceWhatsapp(ctx: RecordCtx, env: Env, origin: stri
     await ctx.tx.query(`update messages set status = 'failed', error = $3 where tenant_id = $1 and id = $2`, [ctx.tenantId, msg!.id, (e as Error).message.slice(0, 500)]);
     throw badRequest(`WhatsApp could not send it: ${(e as Error).message.slice(0, 160)}`);
   }
-  await ctx.tx.query(`insert into activities (tenant_id, kind, subject, body, related_object, related_id, created_by) values ($1,'system',$2,$3,'invoice',$4,$5)`, [ctx.tenantId, `Invoice sent on WhatsApp to ${to}`, `${num} · ${money(amount, inv.currency)}`, id, ctx.principal.user.id]);
+  await ctx.tx.query(`insert into activities (tenant_id, kind, subject, body, related_object, related_id) values ($1,'system',$2,$3,'invoice',$4)`, [ctx.tenantId, `Invoice sent on WhatsApp to ${to}`, `${num} · ${money(amount, inv.currency)}`, id]);
   return { sent: [to], channel: 'whatsapp' as const };
 }
 
