@@ -47,7 +47,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
     for (const [i, f] of files.entries()) {
       setProgress(`Uploading ${i + 1} of ${files.length}: ${f.name}`);
       if (f.size > MAX) {
-        bad.push(`${f.name} (over 100 MB)`);
+        bad.push(`${f.name} is over 100 MB — share it via a Drive / OneDrive link instead`);
         continue;
       }
       try {
