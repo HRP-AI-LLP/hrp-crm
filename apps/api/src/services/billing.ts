@@ -689,8 +689,10 @@ export async function reviseInvoice(ctx: RecordCtx, id: string): Promise<RecordE
   if (Number(paid?.n)) throw badRequest('Payments are applied to this invoice; remove them first or raise a credit note');
   const cn = await ctx.tx.one<{ n: string }>(`select count(*) n from invoices where tenant_id = $1 and original_invoice_id = $2 and status <> 'cancelled' and status <> 'draft' and deleted_at is null`, [ctx.tenantId, id]);
   if (Number(cn?.n)) throw badRequest('Credit notes exist against this invoice; raise an adjustment instead');
-  // back to draft; keep the number, date and financial year so re-issuing reproduces the same invoice, corrected
-  await ctx.tx.query(`update invoices set status = 'draft', issued_at = null where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
+  // back to draft; keep the number, date and financial year so re-issuing reproduces the same invoice,
+  // corrected. Only 'status' is changed here — the DB guard on issued invoices allows that column, and
+  // once the row is a draft the lines become editable again. (Re-issuing resets issued_at.)
+  await ctx.tx.query(`update invoices set status = 'draft' where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   for (const l of await invoiceLines(ctx, id)) if (l.orderLineId) await ctx.tx.query(invoicedSql(!!row.milestone_id, -1), [ctx.tenantId, l.orderLineId, row.milestone_id ? l.lineSubtotal : l.quantity]);
   await repost(ctx.tx, ctx.tenantId, 'invoice', id); // un-posts the ledger entry
   await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'invoice',$3)`, [ctx.tenantId, `Reopened for revision (was issued as ${row.invoice_number})`, id]);
