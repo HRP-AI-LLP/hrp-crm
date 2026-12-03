@@ -1,5 +1,6 @@
-import { type ComponentType, lazy, type ReactNode, Suspense, useState } from 'react';
+import { type ComponentType, lazy, type ReactNode, Suspense, useEffect, useState } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { progress } from './lib/progress';
 import { AutoDscSign } from './components/AutoDscSign';
 import { Shell } from './components/Shell';
 import { Spinner } from './components/ui';
@@ -74,6 +75,22 @@ const SharedDashboardPage = page(() => import('./pages/Dashboards'), 'SharedDash
 function RequireAuth({ children }: { children: ReactNode }) {
   const { me, ready } = useAuth();
   const loc = useLocation();
+  // a short progress pulse on each route change, so navigation always gives the global bar a beat of feedback
+  useEffect(() => {
+    let ended = false;
+    const end = () => {
+      if (!ended) {
+        ended = true;
+        progress.reqEnd();
+      }
+    };
+    progress.reqStart();
+    const t = setTimeout(end, 350);
+    return () => {
+      clearTimeout(t);
+      end();
+    };
+  }, [loc.pathname]);
   // "Skip for now" on the optional 2FA offer is remembered per device so it isn't shown every visit
   const [mfaOfferDismissed, setDismissed] = useState(() => {
     try {

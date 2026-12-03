@@ -9,6 +9,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { del, get, getBlob, patch, post, put, upload } from '../../lib/api';
+import { progress } from '../../lib/progress';
 import { docxText } from '../../lib/docx';
 import { date } from '../../lib/format';
 import { Empty, Modal, Spinner, useToast } from '../ui';
@@ -663,13 +664,20 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
     setBusy('Reading the recording…');
     const { prepareWavParts } = await import('../../lib/audio');
     const parts = await prepareWavParts(blob);
-    let last: Json | null = null;
-    for (let p = 0; p < parts.total; p++) {
-      setBusy(`Transcribing part ${p + 1} of ${parts.total}…`);
-      const w = parts.part(p);
-      last = await upload<Json>(`/api/v1/calls/${id}/recordings/${fileId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
+    const task = progress.task('Transcribing recording…', parts.total);
+    try {
+      let last: Json | null = null;
+      for (let p = 0; p < parts.total; p++) {
+        task.update(p, `Transcribing part ${p + 1} of ${parts.total}`);
+        setBusy(`Transcribing part ${p + 1} of ${parts.total}…`);
+        const w = parts.part(p);
+        last = await upload<Json>(`/api/v1/calls/${id}/recordings/${fileId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
+      }
+      task.update(parts.total);
+      return last!;
+    } finally {
+      task.end();
     }
-    return last!;
   };
   const send = async (f: File | undefined) => {
     if (!f) return;
@@ -678,12 +686,18 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
       // our storage caps at 25 MB — a bigger recording goes straight to the connected Google Drive,
       // and is transcribed from the file already in the browser (no re-download needed)
       if (f.size > 25 * 1024 * 1024) {
-        setBusy(`Uploading ${f.name} to Google Drive…`);
-        const { uploadUrl } = await post<{ uploadUrl: string }>(`/api/v1/calls/${id}/recording/drive-start`, { name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
-        const put = await fetch(uploadUrl, { method: 'PUT', body: f });
-        if (!put.ok) throw new Error(`Google Drive upload failed (${put.status}) — check that a Google account with Drive access is connected`);
-        const info = (await put.json()) as { id: string };
-        const reg = await post<Json>(`/api/v1/calls/${id}/recording/drive-complete`, { driveFileId: info.id, name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
+        const up = progress.task(`Uploading ${f.name} to Google Drive…`);
+        let reg: Json;
+        try {
+          setBusy(`Uploading ${f.name} to Google Drive…`);
+          const { uploadUrl } = await post<{ uploadUrl: string }>(`/api/v1/calls/${id}/recording/drive-start`, { name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
+          const put = await fetch(uploadUrl, { method: 'PUT', body: f });
+          if (!put.ok) throw new Error(`Google Drive upload failed (${put.status}) — check that a Google account with Drive access is connected`);
+          const info = (await put.json()) as { id: string };
+          reg = await post<Json>(`/api/v1/calls/${id}/recording/drive-complete`, { driveFileId: info.id, name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
+        } finally {
+          up.end();
+        }
         done(await inParts(reg.file.id, f, analyse), analyse);
         return;
       }
@@ -709,11 +723,18 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
       setBusy('Reading the recording…');
       const { prepareWavParts } = await import('../../lib/audio');
       const parts = await prepareWavParts(blob);
+      const task = progress.task('Transcribing recording…', parts.total);
       let last: Json | null = null;
-      for (let p = 0; p < parts.total; p++) {
-        setBusy(`Transcribing part ${p + 1} of ${parts.total}…`);
-        const w = parts.part(p);
-        last = await upload<Json>(`/api/v1/calls/${id}/drive-recording/${meta.sessionId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
+      try {
+        for (let p = 0; p < parts.total; p++) {
+          task.update(p, `Transcribing part ${p + 1} of ${parts.total}`);
+          setBusy(`Transcribing part ${p + 1} of ${parts.total}…`);
+          const w = parts.part(p);
+          last = await upload<Json>(`/api/v1/calls/${id}/drive-recording/${meta.sessionId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
+        }
+        task.update(parts.total);
+      } finally {
+        task.end();
       }
       setDriveOpen(false);
       setDriveLink('');

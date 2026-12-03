@@ -1,5 +1,6 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, type CSSProperties, type ReactNode, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Link } from 'react-router-dom';
+import { progress } from '../lib/progress';
 
 // ------------------------------------------------------------------ toasts
 interface Toast {
@@ -167,8 +168,69 @@ export function Kpi({
   return <div className={cls}>{inner}</div>;
 }
 
-export function Spinner() {
-  return <span className="muted">Loading…</span>;
+export function Spinner({ label = 'Loading…' }: { label?: string } = {}) {
+  return (
+    <span className="spin-wrap">
+      <span className="spin-ring" aria-hidden />
+      {label ? <span className="muted">{label}</span> : null}
+    </span>
+  );
+}
+
+/** A shimmering placeholder block to show while content loads, instead of a bare spinner. */
+export function Skeleton({ h = 14, w = '100%', style, radius }: { h?: number | string; w?: number | string; radius?: number; style?: CSSProperties }) {
+  return <span className="skeleton" style={{ height: h, width: w, ...(radius != null ? { borderRadius: radius } : {}), ...style }} aria-hidden />;
+}
+
+/**
+ * The app's single, global progress bar. Mounted once at the root, it reads the shared `progress`
+ * store: a determinate task (upload / transcription with "part N of M") shows a filling bar with a
+ * live label; otherwise any in-flight request or navigation shows a thin trickling bar. Only one bar
+ * ever appears. Fast requests are hidden by a short delay so it doesn't flicker on quick calls.
+ */
+export function GlobalProgress() {
+  const s = useSyncExternalStore(progress.subscribe, progress.get, progress.get);
+  const [shown, setShown] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const showTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    clearTimeout(showTimer.current);
+    clearTimeout(hideTimer.current);
+    if (s.active) {
+      setLeaving(false);
+      // a determinate task is worth showing at once; a plain request waits a beat to avoid flicker
+      if (shown) return;
+      showTimer.current = setTimeout(() => setShown(true), s.determinate ? 0 : 160);
+    } else if (shown) {
+      // finish the bar, then fade it out
+      setLeaving(true);
+      hideTimer.current = setTimeout(() => {
+        setShown(false);
+        setLeaving(false);
+      }, 360);
+    }
+    return () => {
+      clearTimeout(showTimer.current);
+      clearTimeout(hideTimer.current);
+    };
+  }, [s.active, s.determinate, shown]);
+
+  if (!shown) return null;
+  const determinate = s.determinate && !leaving;
+  const pct = leaving ? 100 : (s.pct ?? 0);
+  return (
+    <div className={`gp${leaving ? ' gp-leaving' : ''}`} role="progressbar" aria-busy={s.active} aria-valuenow={determinate ? pct : undefined}>
+      <div className={`gp-fill${determinate ? '' : ' gp-indeterminate'}`} style={determinate || leaving ? { width: `${pct}%` } : undefined} />
+      {s.label && !leaving ? (
+        <span className="gp-label">
+          {s.label}
+          {s.pct != null ? ` · ${s.pct}%` : ''}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------ checkbox multi-select

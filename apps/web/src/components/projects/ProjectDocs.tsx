@@ -7,6 +7,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { del, get, patch, post, upload } from '../../lib/api';
+import { progress as gp } from '../../lib/progress';
 import { date } from '../../lib/format';
 import { Empty, Modal, Spinner, useToast } from '../ui';
 
@@ -46,7 +47,10 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
   const send = async () => {
     let ok = 0;
     const bad: string[] = [];
+    const task = gp.task(files.length > 1 ? `Adding ${files.length} documents…` : `Adding ${files[0]?.name ?? 'document'}…`, files.length);
+    try {
     for (const [i, f] of files.entries()) {
+      task.update(i, files.length > 1 ? `Adding ${i + 1} of ${files.length}: ${f.name}` : `Adding ${f.name}`);
       try {
         const qs = new URLSearchParams({ name: f.name, category: form.category, ...(form.sharedBy.trim() ? { sharedBy: form.sharedBy.trim() } : {}), ...(form.sharedOn ? { sharedOn: form.sharedOn } : {}), ...(form.notes.trim() ? { notes: form.notes.trim() } : {}) });
         if (f.size > DRIVE_AT) {
@@ -65,6 +69,10 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
       } catch (e) {
         bad.push(`${f.name} (${(e as Error).message})`);
       }
+    }
+    task.update(files.length);
+    } finally {
+      task.end();
     }
     setProgress('');
     setFiles([]);

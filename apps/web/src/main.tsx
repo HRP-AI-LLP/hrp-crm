@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, useNavigate } from 'react-router-dom';
 import { useEffect } from 'react';
 import { App } from './App';
-import { ToastProvider } from './components/ui';
+import { GlobalProgress, ToastProvider } from './components/ui';
 import { ApiError } from './lib/api';
 import { AuthProvider } from './lib/auth';
 import { LocaleProvider } from './i18n';
@@ -34,6 +34,7 @@ createRoot(document.getElementById('root')!).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <Pwa />
+        <GlobalProgress />
         <ToastProvider>
           <LocaleProvider>
             <AuthProvider>

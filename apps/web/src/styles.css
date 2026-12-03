@@ -1205,6 +1205,24 @@ input:hover:not(:focus):not(:disabled), select:hover:not(:focus):not(:disabled),
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.985); } }
 
+/* ---- single global progress bar (app-wide; only one ever shows) ---- */
+.gp { position: fixed; inset: 0 0 auto 0; height: 3px; z-index: 1200; pointer-events: none; overflow: hidden; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.gp-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-bright)); box-shadow: 0 0 10px color-mix(in srgb, var(--accent-bright) 70%, transparent); transition: width .22s ease; }
+.gp-indeterminate { width: 36%; animation: gp-slide 1.05s cubic-bezier(.4, 0, .2, 1) infinite; }
+.gp-leaving .gp-fill { transition: width .18s ease, opacity .25s ease .12s; opacity: 0; }
+@keyframes gp-slide { 0% { transform: translateX(-130%); } 100% { transform: translateX(380%); } }
+.gp-label { position: fixed; top: 8px; right: 12px; max-width: min(60vw, 420px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 500; box-shadow: var(--shadow-card); pointer-events: none; }
+
+/* ---- animated spinner (replaces the old plain "Loading…") ---- */
+.spin-wrap { display: inline-flex; align-items: center; gap: 8px; }
+.spin-ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); border-top-color: var(--accent); animation: spin .7s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---- shimmer skeleton placeholder ---- */
+.skeleton { display: block; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%); background-size: 400% 100%; animation: sk-shimmer 1.4s ease infinite; }
+@keyframes sk-shimmer { 0% { background-position: 100% 50%; } 100% { background-position: 0 50%; } }
+@media (prefers-reduced-motion: reduce) { .gp-indeterminate, .spin-ring, .skeleton { animation: none; } }
+
 /* command palette */
 .cmdk-overlay { position: fixed; inset: 0; z-index: 80; background: rgba(15, 23, 42, .45); backdrop-filter: blur(3px); display: flex; justify-content: center; align-items: flex-start; padding: 12vh max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); animation: fade-in .12s var(--ease); }
 .cmdk { width: min(640px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-pop); overflow: hidden; animation: pop-in .16s var(--ease); }

@@ -4,6 +4,8 @@
  * On hosts without a workspace mapping (localhost / workers.dev) the workspace slug is sent as
  * X-Tenant; the API only honours that header outside production.
  */
+import { progress } from './progress';
+
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
 const WS_KEY = 'synapse.workspace';
@@ -75,6 +77,8 @@ export async function refreshSession(): Promise<boolean> {
 }
 
 export async function api<T = unknown>(path: string, init: { method?: string; body?: unknown; headers?: HeadersInit } = {}, retry = true): Promise<T> {
+  progress.reqStart();
+  try {
   const h = headers(init.headers);
   if (init.body !== undefined) h.set('content-type', 'application/json');
   const res = await fetch(path, { method: init.method ?? 'GET', headers: h, body: init.body === undefined ? undefined : JSON.stringify(init.body), credentials: 'same-origin' });
@@ -90,6 +94,9 @@ export async function api<T = unknown>(path: string, init: { method?: string; bo
     throw new ApiError(res.status, e.code ?? 'error', e.message ?? `Request failed (${res.status})`, e.details);
   }
   return json as T;
+  } finally {
+    progress.reqEnd();
+  }
 }
 
 export const get = <T,>(p: string) => api<T>(p);
@@ -131,25 +138,35 @@ export async function getText(path: string, retry = true): Promise<{ text: strin
 
 /** Authenticated binary download kept in memory (e.g. a recording streamed from a Drive link). */
 export async function getBlob(path: string, retry = true): Promise<Blob> {
-  const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
-  if (res.status === 401 && retry && (await refreshSession())) return getBlob(path, false);
-  if (!res.ok) {
-    const j = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+  progress.reqStart();
+  try {
+    const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
+    if (res.status === 401 && retry && (await refreshSession())) return getBlob(path, false);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+    }
+    return res.blob();
+  } finally {
+    progress.reqEnd();
   }
-  return res.blob();
 }
 
 /** Raw binary upload (files): the body is sent as-is, metadata goes in the query string. */
 export async function upload<T = unknown>(path: string, file: Blob, retry = true): Promise<T> {
-  const h = headers({ 'content-type': 'application/octet-stream' });
-  const res = await fetch(path, { method: 'POST', headers: h, body: file, credentials: 'same-origin' });
-  if (res.status === 401 && retry && (await refreshSession())) return upload<T>(path, file, false);
-  const text = await res.text();
-  const json = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const e = json?.error ?? {};
-    throw new ApiError(res.status, e.code ?? 'error', e.message ?? `Upload failed (${res.status})`, e.details);
+  progress.reqStart();
+  try {
+    const h = headers({ 'content-type': 'application/octet-stream' });
+    const res = await fetch(path, { method: 'POST', headers: h, body: file, credentials: 'same-origin' });
+    if (res.status === 401 && retry && (await refreshSession())) return upload<T>(path, file, false);
+    const text = await res.text();
+    const json = text ? JSON.parse(text) : null;
+    if (!res.ok) {
+      const e = json?.error ?? {};
+      throw new ApiError(res.status, e.code ?? 'error', e.message ?? `Upload failed (${res.status})`, e.details);
+    }
+    return json as T;
+  } finally {
+    progress.reqEnd();
   }
-  return json as T;
 }
