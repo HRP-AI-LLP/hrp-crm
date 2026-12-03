@@ -370,6 +370,7 @@ export const whatsappAdminRoutes = new Hono<AppEnv>()
 
 import { templateFor } from '../services/doc-templates';
 import { documentSignatures } from '../services/organisation';
+import { invoicePdf } from '../services/invoice-pdf';
 
 export const whatsappPublicRoutes = new Hono<AppEnv>().get('/docs/:token', async (c) => {
   const t = await readDocToken(c.env, c.req.param('token'));
@@ -401,6 +402,20 @@ export const whatsappPublicRoutes = new Hono<AppEnv>().get('/docs/:token', async
     return { kind: t.kind, data: { ...o, milestones, milestonePlan: undefined, order: scrub('sales_order', { ...o.order }), template, signatures, verifyBase: `${new URL(c.req.url).origin}/verify/${t.tenantId}` } };
   });
   return c.json(out);
+}).get('/docs/:token/pdf', async (c) => {
+  // the invoice as a downloadable PDF (also the document Meta fetches for a WhatsApp document message)
+  const t = await readDocToken(c.env, c.req.param('token'));
+  if (!t || t.kind !== 'invoice') throw notFound('This link has expired. Ask for a new one.');
+  const { bytes, filename } = await c.var.db.tx({ tenantId: t.tenantId, readOnly: true }, async (tx) => {
+    const ctx = await systemCtxFor(c.env, tx, t.tenantId);
+    if (!ctx) throw notFound();
+    return invoicePdf(ctx, t.id);
+  });
+  c.header('content-type', 'application/pdf');
+  c.header('content-disposition', `inline; filename="${filename}"`);
+  c.header('cache-control', 'no-store');
+  c.header('x-robots-tag', 'noindex');
+  return c.body(bytes as unknown as ArrayBuffer);
 });
 
 export { hasAdmin };

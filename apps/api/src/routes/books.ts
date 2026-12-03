@@ -37,6 +37,8 @@ import * as desk from '../services/books/desk';
 import * as docs from '../services/books/doc-import';
 import { attachSourceFiles, keepSourceFiles } from '../services/books/import-files';
 import * as dunning from '../services/books/dunning';
+import { invoiceRecipients, invoiceWaTemplates, sendInvoiceEmail, sendInvoiceWhatsapp } from '../services/invoice-send';
+import { appOrigin } from '../services/mailer';
 import * as compliance from '../services/books/compliance';
 import * as ca from '../services/books/ca';
 import { createUserToken } from './auth';
@@ -764,6 +766,25 @@ export const booksRoutes = new Hono<AppEnv>()
   .post('/books/invoices/:id/remind', async (c) => {
     requireAdmin(c);
     return c.json(await c.var.db.tx(scope(c), (tx) => dunning.remindNow(rctx(c, tx), c.env, qUuid(c))));
+  })
+  // send an issued invoice to the customer by email / WhatsApp
+  .get('/books/invoices/:id/send-recipients', async (c) => {
+    requireAdmin(c);
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => invoiceRecipients(rctx(c, tx), qUuid(c))));
+  })
+  .get('/books/invoices/:id/wa-templates', async (c) => {
+    requireAdmin(c);
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => invoiceWaTemplates(rctx(c, tx))));
+  })
+  .post('/books/invoices/:id/send-email', async (c) => {
+    requireAdmin(c);
+    const b = z.object({ to: z.array(z.string().trim().toLowerCase().pipe(z.email())).min(1).max(10), cc: z.array(z.string().trim().toLowerCase().pipe(z.email())).max(10).optional(), message: z.string().trim().max(1000).nullish() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => sendInvoiceEmail(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c), b)));
+  })
+  .post('/books/invoices/:id/send-whatsapp', async (c) => {
+    requireAdmin(c);
+    const b = z.object({ to: z.string().trim().min(6).max(20), templateId: z.string().uuid().nullish(), values: z.array(z.string().max(1024)).max(10).optional() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => sendInvoiceWhatsapp(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c), b)));
   })
   .get('/books/reports/:report', async (c) => {
     requireCompliance(c);
