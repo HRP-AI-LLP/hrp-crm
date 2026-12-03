@@ -377,7 +377,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         <div className="pre-wrap small">{run.goal}</div>
       </details>
       {run.error && run.status === 'failed' && <div className="notice" style={{ borderColor: 'var(--bad)' }}>{run.error}</div>}
-      {run.status === 'paused' && (
+      {(run.status === 'paused' || (run.status === 'cancelled' && /^(Auto-stopped|Paused):/.test(run.error ?? ''))) && (
         <div className="notice" style={{ borderColor: 'var(--warn, var(--accent))' }}>
           <div className="pre-wrap">{run.error || 'This run is paused — it would keep looping on reviews. Continue to accept the current version and evaluation and carry on, or stop.'}</div>
           {data.canAct && (

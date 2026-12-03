@@ -466,8 +466,12 @@ export async function cancelRun(ctx: RecordCtx, runId: string) {
  */
 export async function resumePausedRun(ctx: RecordCtx, runId: string, action: 'stop' | 'continue') {
   const run = await mustAct(ctx, runId);
-  if (run.status !== 'paused') throw conflict('This run is not paused');
+  // a run auto-stopped by an older guardrail is 'cancelled' with an Auto-stopped/Paused reason — it can
+  // still be revived with Continue so a delivery that stopped before this change can be carried forward
+  const autoStopped = run.status === 'cancelled' && /^(Auto-stopped|Paused):/.test(String((run as Record<string, any>).error ?? ''));
+  if (run.status !== 'paused' && !autoStopped) throw conflict('This run is not paused');
   if (action === 'stop') {
+    if (run.status === 'cancelled') return { status: 'cancelled' as const, advance: false };
     await ctx.tx.query(`update sdlc_runs set status = 'cancelled', updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId]);
     await ctx.tx.query(`update sdlc_steps set status = 'skipped' where tenant_id = $1 and run_id = $2 and status in ('pending', 'running')`, [ctx.tenantId, runId]);
     return { status: 'cancelled' as const, advance: false };
