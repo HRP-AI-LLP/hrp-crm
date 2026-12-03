@@ -731,10 +731,11 @@ export const MAX_PART_BYTES = 24 * 1024 * 1024;
  * One part of a long recording, cut and converted to WAV in the browser: transcribed with its time
  * offset and kept; when every part is in, the transcript is put together and saved.
  */
-export async function transcribePart(a: CallEnv, eventId: string, fileId: string, p: { index: number; total: number; offset: number; bytes: Uint8Array; speakers: boolean; analyse: boolean }) {
+export async function transcribePart(a: CallEnv, eventId: string, fileId: string, p: { index: number; total: number; offset: number; bytes: Uint8Array; speakers: boolean; analyse: boolean; requireFile?: boolean }) {
   await a.db.tx(scopeOf(a), async (tx) => {
     await loadCall(ctxOf(a, tx), eventId, 'member');
-    if (!(await tx.one(`select 1 from files where tenant_id = $1 and id = $2 and object_key = 'event' and record_id = $3 and deleted_at is null`, [a.tenantId, fileId, eventId]))) throw notFound('Recording not found');
+    // a Drive-link recording has no stored file row — the call access check above is the authorisation
+    if (p.requireFile !== false && !(await tx.one(`select 1 from files where tenant_id = $1 and id = $2 and object_key = 'event' and record_id = $3 and deleted_at is null`, [a.tenantId, fileId, eventId]))) throw notFound('Recording not found');
   });
   const { transcribePiece, formatSegments } = await import('./transcribe');
   const r = await transcribePiece(a.env, p.bytes, 'audio/wav', { speakers: p.speakers, offset: p.offset, prefix: p.total > 1 && p.speakers ? `P${p.index + 1} ` : '' });
@@ -752,6 +753,78 @@ export async function transcribePart(a: CallEnv, eventId: string, fileId: string
   });
   if (!done) return { part: p.index, total: p.total, complete: false };
   return { part: p.index, total: p.total, complete: true, ...(await finishTranscript(a, eventId, done.text, done.engine, p.analyse)) };
+}
+
+/* ─────────────────── recording from a Google Drive link ─────────────────── */
+
+const DRIVE_MEDIA = /^(audio|video)\//;
+
+/** The file id inside a Google Drive link (…/file/d/<id>/…, open?id=<id>, uc?id=<id>). */
+function driveIdFromUrl(url: string): string | null {
+  const m = url.match(/\/file\/d\/([A-Za-z0-9_-]{10,})/) ?? url.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  return m ? m[1]! : null;
+}
+
+/** A fresh access token for the workspace's connected Google account that has Drive access. */
+async function driveToken(a: CallEnv): Promise<string> {
+  const { mailboxToken } = await import('./integrations');
+  return a.db.tx(scopeOf(a), async (tx) => {
+    const acc = await tx.one<Record<string, any>>(
+      `select * from integrations where tenant_id = $1 and provider = 'google' and status = 'active' and coalesce((config ->> 'drive')::boolean, false) = true
+         order by coalesce((config ->> 'primary')::boolean, false) desc, created_at limit 1`,
+      [a.tenantId],
+    );
+    if (!acc) throw badRequest('Connect a Google account with Drive access first — My account → Mailboxes → reconnect to grant Drive — then paste the link.');
+    return mailboxToken(a.env, tx, acc as never);
+  });
+}
+
+async function driveMeta(token: string, fileId: string) {
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,mimeType,size&supportsAllDrives=true`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(30_000),
+  });
+  const text = await res.text();
+  const json = text ? JSON.parse(text) : {};
+  if (!res.ok) {
+    if (res.status === 404) throw badRequest('That file is not in the connected Google account. Share it with the connected account, or connect the account that owns it.');
+    if (res.status === 403) throw badRequest('The connected Google account cannot open that file. Share the file with it, or reconnect it to grant Drive access.');
+    if (res.status === 401) throw badRequest('The Google account needs reconnecting (its access expired).');
+    throw new Error(`Google Drive: ${json?.error?.message ?? res.statusText}`);
+  }
+  return json as { id: string; name: string; mimeType: string; size?: string };
+}
+
+/** Validates a Drive link and the connected account, then opens a transcription session for it. */
+export async function startDriveRecording(a: CallEnv, eventId: string, link: string) {
+  await a.db.tx(scopeOf(a), (tx) => loadCall(ctxOf(a, tx), eventId, 'member'));
+  const fileId = driveIdFromUrl(link);
+  if (!fileId) throw badRequest('That is not a Google Drive file link. Open the file in Drive → Share → Copy link, and paste that.');
+  const meta = await driveMeta(await driveToken(a), fileId);
+  if (!DRIVE_MEDIA.test(meta.mimeType)) throw badRequest(`That file is ${meta.mimeType || 'not audio or video'} — pick a call recording (mp3, m4a, wav, mp4, mov…).`);
+  return { sessionId: crypto.randomUUID(), fileId, name: meta.name, type: meta.mimeType, size: meta.size ? Number(meta.size) : null };
+}
+
+/**
+ * Streams a Drive file's bytes to the browser, which cuts them into parts and transcribes each. The
+ * recording stays in Drive — only the connected account's token ever touches it, so it stays private.
+ */
+export async function driveRecordingResponse(a: CallEnv, eventId: string, link: string): Promise<Response> {
+  await a.db.tx(scopeOf(a), (tx) => loadCall(ctxOf(a, tx), eventId, 'member'));
+  const fileId = driveIdFromUrl(link);
+  if (!fileId) throw badRequest('That is not a Google Drive file link.');
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`, { headers: { authorization: `Bearer ${await driveToken(a)}` } });
+  if (!res.ok || !res.body) {
+    if (res.status === 403 || res.status === 404) throw badRequest('The connected Google account cannot open that file. Share the file with it, or connect the account that owns it.');
+    throw new Error(`Google Drive: could not download the file (${res.status})`);
+  }
+  return new Response(res.body, {
+    headers: {
+      'content-type': res.headers.get('content-type') ?? 'application/octet-stream',
+      ...(res.headers.get('content-length') ? { 'content-length': res.headers.get('content-length')! } : {}),
+      'cache-control': 'no-store',
+    },
+  });
 }
 
 /** Names for the speakers in a transcript ("Speaker 1" → "Ravi Kumar"). */

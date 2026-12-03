@@ -129,6 +129,17 @@ export async function getText(path: string, retry = true): Promise<{ text: strin
   return { text: await res.text(), headers: res.headers };
 }
 
+/** Authenticated binary download kept in memory (e.g. a recording streamed from a Drive link). */
+export async function getBlob(path: string, retry = true): Promise<Blob> {
+  const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
+  if (res.status === 401 && retry && (await refreshSession())) return getBlob(path, false);
+  if (!res.ok) {
+    const j = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+  }
+  return res.blob();
+}
+
 /** Raw binary upload (files): the body is sent as-is, metadata goes in the query string. */
 export async function upload<T = unknown>(path: string, file: Blob, retry = true): Promise<T> {
   const h = headers({ 'content-type': 'application/octet-stream' });

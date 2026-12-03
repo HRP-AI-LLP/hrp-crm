@@ -184,6 +184,31 @@ export const projectRoutes = new Hono<AppEnv>()
       }),
     );
   })
+  .post('/calls/:id/drive-recording/start', async (c) => {
+    const b = z.object({ link: z.string().trim().url().max(1000) }).parse(await c.req.json());
+    return c.json(await calls.startDriveRecording({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), b.link));
+  })
+  .get('/calls/:id/drive-recording/content', async (c) => {
+    const link = z.string().trim().url().max(1000).parse(c.req.query('link'));
+    return calls.driveRecordingResponse({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), link);
+  })
+  .post('/calls/:id/drive-recording/:sid/parts', async (c) => {
+    const n = (k: string) => Number(c.req.query(k));
+    const p = z.object({ index: z.number().int().min(0).max(499), total: z.number().int().min(1).max(500), offset: z.number().min(0).max(86_400) }).parse({ index: n('index'), total: n('total'), offset: n('offset') });
+    if (p.index >= p.total) throw badRequest('Part number out of range');
+    if (Number(c.req.header('content-length') ?? 0) > calls.MAX_PART_BYTES) throw badRequest('Each part can be at most 24 MB');
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.length > calls.MAX_PART_BYTES || bytes.length < 100) throw badRequest('Each part must be WAV audio up to 24 MB');
+    return c.json(
+      await calls.transcribePart({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), id(c, 'sid'), {
+        ...p,
+        bytes,
+        speakers: c.req.query('speakers') !== '0',
+        analyse: c.req.query('analyse') === '1',
+        requireFile: false,
+      }),
+    );
+  })
   .put('/calls/:id/speakers', async (c) => {
     const b = z.object({ names: z.record(z.string().trim().min(1).max(60), z.string().trim().min(1).max(60).regex(/^[^:\[\]\n]+$/, 'Names cannot contain : [ or ]')) }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => calls.nameSpeakers(rctx(c, tx), id(c), b.names)));
