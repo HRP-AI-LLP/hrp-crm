@@ -105,6 +105,8 @@ export interface FileRow {
   uploaded_by: string | null;
   uploader_name?: string | null;
   created_at: string;
+  drive_file_id?: string | null;
+  drive_link?: string | null;
 }
 
 export const fileDto = (f: FileRow) => ({
@@ -120,6 +122,9 @@ export const fileDto = (f: FileRow) => ({
   uploaderName: f.uploader_name ?? null,
   createdAt: f.created_at,
   inline: INLINE_TYPES.has(f.content_type),
+  driveFileId: f.drive_file_id ?? null,
+  driveLink: f.drive_link ?? null,
+  driveBacked: !!f.drive_file_id,
 });
 
 /** Files on things the books keep (filings, staff, payroll, challans): for the people who keep the books. */
@@ -213,6 +218,38 @@ export async function saveFile(
   await env.FILES.put(key, input.bytes, { httpMetadata: { contentType: type }, customMetadata: { tenant: ctx.tenantId, name } });
   const saved = await ctx.tx.one<FileRow>(`update files set storage_key = $3 where tenant_id = $1 and id = $2 returning *`, [ctx.tenantId, row!.id, key]);
   return fileDto(saved!);
+}
+
+/**
+ * Records a file that lives in the workspace's Google Drive (its bytes are NOT in R2, so no storage
+ * quota is used and the 25 MB R2 ceiling does not apply). Callers validate access themselves when
+ * `system` is set, as with saveFile.
+ */
+export async function saveDriveFile(
+  ctx: RecordCtx,
+  input: { objectKey: string; recordId: string; name: string; contentType: string; sizeBytes: number; driveFileId: string; driveLink: string | null; kind?: FileKind; description?: string | null },
+  opts: { system?: boolean } = {},
+) {
+  if (!opts.system) await assertRecordAccess(ctx, input.objectKey, input.recordId, 'update');
+  const row = await ctx.tx.one<FileRow>(
+    `insert into files (tenant_id, object_key, record_id, name, content_type, size_bytes, storage_key, kind, description, drive_file_id, drive_link, uploaded_by)
+     values ($1, $2, $3, $4, $5, $6, '', $7, $8, $9, $10, $11)
+     returning *`,
+    [
+      ctx.tenantId,
+      input.objectKey,
+      input.recordId,
+      safeName(input.name),
+      (input.contentType || 'application/octet-stream').slice(0, 120),
+      Math.max(1, Math.floor(input.sizeBytes)),
+      input.kind ?? 'attachment',
+      input.description ?? null,
+      input.driveFileId,
+      input.driveLink,
+      ctx.principal.sessionId === 'system' ? null : ctx.principal.user.id,
+    ],
+  );
+  return fileDto(row!);
 }
 
 async function loadFile(ctx: RecordCtx, id: string) {

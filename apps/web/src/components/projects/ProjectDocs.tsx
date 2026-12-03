@@ -13,7 +13,9 @@ import { Empty, Modal, Spinner, useToast } from '../ui';
 type Json = Record<string, any>;
 const today = () => new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
 const size = (b: number) => (b > 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const MAX = 100 * 1024 * 1024;
+// Files larger than this can't be stored in our R2 (25 MB cap), so they go straight to the
+// workspace's connected Google Drive and the document is mapped to that Drive file.
+const DRIVE_AT = 25 * 1024 * 1024;
 const icon = (t: string) => (t.startsWith('image/') ? '🖼' : t.startsWith('audio/') ? '🎤' : t.startsWith('video/') ? '🎬' : /pdf/.test(t) ? '📕' : /sheet|excel|csv/.test(t) ? '📊' : /presentation|powerpoint/.test(t) ? '📽' : /word/.test(t) ? '📘' : /zip/.test(t) ? '🗜' : '📄');
 const STATUS: Record<string, [string, string]> = { pending: ['Reading…', 'info'], read: ['Read', 'good'], unreadable: ['Kept, not read', ''], failed: ['Could not read', 'bad'] };
 
@@ -45,14 +47,20 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
     let ok = 0;
     const bad: string[] = [];
     for (const [i, f] of files.entries()) {
-      setProgress(`Uploading ${i + 1} of ${files.length}: ${f.name}`);
-      if (f.size > MAX) {
-        bad.push(`${f.name} is over 100 MB — share it via a Drive / OneDrive link instead`);
-        continue;
-      }
       try {
         const qs = new URLSearchParams({ name: f.name, category: form.category, ...(form.sharedBy.trim() ? { sharedBy: form.sharedBy.trim() } : {}), ...(form.sharedOn ? { sharedOn: form.sharedOn } : {}), ...(form.notes.trim() ? { notes: form.notes.trim() } : {}) });
-        await upload(`/api/v1/projects/${projectId}/client-docs?${qs}`, f);
+        if (f.size > DRIVE_AT) {
+          // too big for our storage — send it straight to the connected Google Drive and map the link
+          setProgress(`Uploading ${i + 1} of ${files.length} to Google Drive: ${f.name}`);
+          const { uploadUrl } = await post<{ uploadUrl: string }>(`/api/v1/projects/${projectId}/client-docs/drive-start`, { name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
+          const put = await fetch(uploadUrl, { method: 'PUT', body: f });
+          if (!put.ok) throw new Error(`Google Drive upload failed (${put.status}) — check that a Google account with Drive access is connected`);
+          const info = (await put.json()) as { id: string };
+          await post(`/api/v1/projects/${projectId}/client-docs/drive-complete?${qs}`, { driveFileId: info.id, mime: f.type || 'application/octet-stream', size: f.size });
+        } else {
+          setProgress(`Uploading ${i + 1} of ${files.length}: ${f.name}`);
+          await upload(`/api/v1/projects/${projectId}/client-docs?${qs}`, f);
+        }
         ok++;
       } catch (e) {
         bad.push(`${f.name} (${(e as Error).message})`);
@@ -96,7 +104,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
             <button className="btn primary" onClick={() => input.current?.click()} disabled={!!progress}>
               Add documents
             </button>
-            <span className="small muted">or drop files here — any number, up to 100 MB each</span>
+            <span className="small muted">or drop files here — any number, any size (files over 25 MB go to your connected Google Drive automatically)</span>
             <input ref={input} type="file" multiple hidden onChange={(e) => (pick(e.target.files), (e.target.value = ''))} />
           </div>
           {files.length > 0 && (

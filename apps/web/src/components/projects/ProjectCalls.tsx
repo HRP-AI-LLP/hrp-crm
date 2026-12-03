@@ -673,10 +673,21 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
   };
   const send = async (f: File | undefined) => {
     if (!f) return;
-    if (f.size > 95 * 1024 * 1024) return toast('Recordings can be at most 95 MB — export audio only (m4a / mp3) from the meeting app', true);
     const analyse = !hasTranscript;
-    setBusy(`Uploading ${f.name}…`);
     try {
+      // our storage caps at 25 MB — a bigger recording goes straight to the connected Google Drive,
+      // and is transcribed from the file already in the browser (no re-download needed)
+      if (f.size > 25 * 1024 * 1024) {
+        setBusy(`Uploading ${f.name} to Google Drive…`);
+        const { uploadUrl } = await post<{ uploadUrl: string }>(`/api/v1/calls/${id}/recording/drive-start`, { name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
+        const put = await fetch(uploadUrl, { method: 'PUT', body: f });
+        if (!put.ok) throw new Error(`Google Drive upload failed (${put.status}) — check that a Google account with Drive access is connected`);
+        const info = (await put.json()) as { id: string };
+        const reg = await post<Json>(`/api/v1/calls/${id}/recording/drive-complete`, { driveFileId: info.id, name: f.name, mime: f.type || 'application/octet-stream', size: f.size });
+        done(await inParts(reg.file.id, f, analyse), analyse);
+        return;
+      }
+      setBusy(`Uploading ${f.name}…`);
       const r = await upload<Json>(`/api/v1/calls/${id}/recording?name=${encodeURIComponent(f.name)}&transcribe=${hasTranscript ? 0 : 1}&analyse=${analyse ? 1 : 0}&speakers=${speakers ? 1 : 0}`, f);
       done(r.needsParts ? await inParts(r.file.id, f, analyse) : r, analyse);
     } catch (e) {
@@ -720,7 +731,8 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
       const out = await post<Json>(`/api/v1/calls/${id}/recordings/${r.id}/transcribe`, { analyse: false, speakers });
       if (out.needsParts) {
         setBusy('Downloading the recording…');
-        const blob = await (await fetch(r.url)).blob();
+        // a Drive-backed recording isn't in R2 — re-read it from Drive through the server
+        const blob = r.drive ? await getBlob(`/api/v1/calls/${id}/recordings/${r.id}/drive-content`) : await (await fetch(r.url)).blob();
         done(await inParts(r.id, blob, false), false);
       } else done(out, false);
     } catch (e) {
@@ -735,7 +747,7 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
       <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
         <div>
           <strong>Recordings</strong>
-          <div className="muted small">{hasTranscript ? 'Kept with the call.' : 'Upload the recording of a call that already happened — SanchalanOS transcribes it (who said what) and writes the minutes. Long recordings are cut into parts in your browser.'}</div>
+          <div className="muted small">{hasTranscript ? 'Kept with the call.' : 'Upload the recording of a call that already happened — SanchalanOS transcribes it (who said what) and writes the minutes. Any size: a recording over 25 MB is saved to your connected Google Drive and transcribed from your browser.'}</div>
         </div>
         {canEdit && (
           <div className="row" style={{ gap: 8 }}>
@@ -775,7 +787,13 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
               </button>
             )}
           </span>
-          {r.type.startsWith('video/') ? <video controls preload="none" src={r.url} style={{ maxWidth: '100%', maxHeight: 280 }} /> : <audio controls preload="none" src={r.url} style={{ width: '100%' }} />}
+          {r.drive ? (
+            <a className="small" href={r.url} target="_blank" rel="noreferrer">Open the recording in Google Drive ↗</a>
+          ) : r.type.startsWith('video/') ? (
+            <video controls preload="none" src={r.url} style={{ maxWidth: '100%', maxHeight: 280 }} />
+          ) : (
+            <audio controls preload="none" src={r.url} style={{ width: '100%' }} />
+          )}
         </div>
       ))}
     </div>

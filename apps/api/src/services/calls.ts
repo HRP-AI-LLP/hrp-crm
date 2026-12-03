@@ -653,14 +653,15 @@ export const MAX_RECORDING_BYTES = 95 * 1024 * 1024;
 const AUDIO_TYPES = new Set(['audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg', 'audio/flac', 'audio/webm', 'video/mp4', 'video/webm', 'video/quicktime']);
 export async function listRecordings(ctx: RecordCtx, env: Env, eventId: string) {
   await loadCall(ctx, eventId);
-  const rows = await ctx.tx.query<{ id: string; name: string; content_type: string; size_bytes: string; created_at: string; uploader: string | null }>(
-    `select f.id, f.name, f.content_type, f.size_bytes, f.created_at, u.full_name as uploader from files f left join users u on u.tenant_id = f.tenant_id and u.id = f.uploaded_by
+  const rows = await ctx.tx.query<{ id: string; name: string; content_type: string; size_bytes: string; created_at: string; uploader: string | null; drive_link: string | null; drive_file_id: string | null }>(
+    `select f.id, f.name, f.content_type, f.size_bytes, f.created_at, u.full_name as uploader, f.drive_link, f.drive_file_id from files f left join users u on u.tenant_id = f.tenant_id and u.id = f.uploaded_by
       where f.tenant_id = $1 and f.object_key = 'event' and f.record_id = $2 and f.deleted_at is null order by f.created_at desc`,
     [ctx.tenantId, eventId],
   );
   const { signedFileUrl } = await import('./files');
   const out = [];
-  for (const r of rows) out.push({ id: r.id, name: r.name, type: r.content_type, size: Number(r.size_bytes), createdAt: r.created_at, uploader: r.uploader, url: await signedFileUrl(env, ctx.tenantId, r.id, true) });
+  // a Drive-backed recording opens in Drive (its bytes are not in R2); others get a signed R2 link
+  for (const r of rows) out.push({ id: r.id, name: r.name, type: r.content_type, size: Number(r.size_bytes), createdAt: r.created_at, uploader: r.uploader, drive: !!r.drive_file_id, url: r.drive_link ?? (await signedFileUrl(env, ctx.tenantId, r.id, true)) });
   return out;
 }
 
@@ -710,13 +711,15 @@ export async function uploadRecording(a: CallEnv, eventId: string, name: string,
 export async function transcribeRecordingFile(a: CallEnv, eventId: string, fileId: string, opts: Omit<RecOpts, 'transcribe'>) {
   const f = await a.db.tx(scopeOf(a), async (tx) => {
     await loadCall(ctxOf(a, tx), eventId, 'member');
-    const row = await tx.one<{ storage_key: string; content_type: string; size_bytes: string }>(
-      `select storage_key, content_type, size_bytes from files where tenant_id = $1 and id = $2 and object_key = 'event' and record_id = $3 and deleted_at is null`,
+    const row = await tx.one<{ storage_key: string; content_type: string; size_bytes: string; drive_file_id: string | null }>(
+      `select storage_key, content_type, size_bytes, drive_file_id from files where tenant_id = $1 and id = $2 and object_key = 'event' and record_id = $3 and deleted_at is null`,
       [a.tenantId, fileId, eventId],
     );
     if (!row) throw notFound('Recording not found');
     return row;
   });
+  // a Drive-backed recording has no R2 bytes — the browser re-reads it from Drive and sends parts
+  if (f.drive_file_id) return { file: { id: fileId, type: f.content_type }, transcribed: false, engine: null, reason: 'Re-reading the recording from Google Drive in your browser', needsParts: true, analysed: false };
   if (!a.env.FILES) throw badRequest('File storage is not enabled');
   const obj = await a.env.FILES.get(f.storage_key);
   if (!obj) throw notFound('The recording file is missing from storage');
@@ -755,52 +758,19 @@ export async function transcribePart(a: CallEnv, eventId: string, fileId: string
   return { part: p.index, total: p.total, complete: true, ...(await finishTranscript(a, eventId, done.text, done.engine, p.analyse)) };
 }
 
-/* ─────────────────── recording from a Google Drive link ─────────────────── */
+/* ─────────────────── recording from / backed by Google Drive ─────────────────── */
 
 const DRIVE_MEDIA = /^(audio|video)\//;
 
-/** The file id inside a Google Drive link (…/file/d/<id>/…, open?id=<id>, uc?id=<id>). */
-function driveIdFromUrl(url: string): string | null {
-  const m = url.match(/\/file\/d\/([A-Za-z0-9_-]{10,})/) ?? url.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
-  return m ? m[1]! : null;
-}
-
-/** A fresh access token for the workspace's connected Google account that has Drive access. */
-async function driveToken(a: CallEnv): Promise<string> {
-  const { mailboxToken } = await import('./integrations');
-  return a.db.tx(scopeOf(a), async (tx) => {
-    const acc = await tx.one<Record<string, any>>(
-      `select * from integrations where tenant_id = $1 and provider = 'google' and status = 'active' and coalesce((config ->> 'drive')::boolean, false) = true
-         order by coalesce((config ->> 'primary')::boolean, false) desc, created_at limit 1`,
-      [a.tenantId],
-    );
-    if (!acc) throw badRequest('Connect a Google account with Drive access first — My account → Mailboxes → reconnect to grant Drive — then paste the link.');
-    return mailboxToken(a.env, tx, acc as never);
-  });
-}
-
-async function driveMeta(token: string, fileId: string) {
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?fields=id,name,mimeType,size&supportsAllDrives=true`, {
-    headers: { authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(30_000),
-  });
-  const text = await res.text();
-  const json = text ? JSON.parse(text) : {};
-  if (!res.ok) {
-    if (res.status === 404) throw badRequest('That file is not in the connected Google account. Share it with the connected account, or connect the account that owns it.');
-    if (res.status === 403) throw badRequest('The connected Google account cannot open that file. Share the file with it, or reconnect it to grant Drive access.');
-    if (res.status === 401) throw badRequest('The Google account needs reconnecting (its access expired).');
-    throw new Error(`Google Drive: ${json?.error?.message ?? res.statusText}`);
-  }
-  return json as { id: string; name: string; mimeType: string; size?: string };
-}
-
 /** Validates a Drive link and the connected account, then opens a transcription session for it. */
 export async function startDriveRecording(a: CallEnv, eventId: string, link: string) {
-  await a.db.tx(scopeOf(a), (tx) => loadCall(ctxOf(a, tx), eventId, 'member'));
+  const { driveIdFromUrl, tenantDriveToken, driveMeta } = await import('./drive');
   const fileId = driveIdFromUrl(link);
   if (!fileId) throw badRequest('That is not a Google Drive file link. Open the file in Drive → Share → Copy link, and paste that.');
-  const meta = await driveMeta(await driveToken(a), fileId);
+  const meta = await a.db.tx(scopeOf(a), async (tx) => {
+    await loadCall(ctxOf(a, tx), eventId, 'member');
+    return driveMeta(await tenantDriveToken(a.env, tx, a.tenantId), fileId);
+  });
   if (!DRIVE_MEDIA.test(meta.mimeType)) throw badRequest(`That file is ${meta.mimeType || 'not audio or video'} — pick a call recording (mp3, m4a, wav, mp4, mov…).`);
   return { sessionId: crypto.randomUUID(), fileId, name: meta.name, type: meta.mimeType, size: meta.size ? Number(meta.size) : null };
 }
@@ -810,20 +780,67 @@ export async function startDriveRecording(a: CallEnv, eventId: string, link: str
  * recording stays in Drive — only the connected account's token ever touches it, so it stays private.
  */
 export async function driveRecordingResponse(a: CallEnv, eventId: string, link: string): Promise<Response> {
-  await a.db.tx(scopeOf(a), (tx) => loadCall(ctxOf(a, tx), eventId, 'member'));
+  const { driveIdFromUrl, tenantDriveToken, driveDownload } = await import('./drive');
   const fileId = driveIdFromUrl(link);
   if (!fileId) throw badRequest('That is not a Google Drive file link.');
-  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media&supportsAllDrives=true`, { headers: { authorization: `Bearer ${await driveToken(a)}` } });
-  if (!res.ok || !res.body) {
-    if (res.status === 403 || res.status === 404) throw badRequest('The connected Google account cannot open that file. Share the file with it, or connect the account that owns it.');
-    throw new Error(`Google Drive: could not download the file (${res.status})`);
-  }
+  const res = await a.db.tx(scopeOf(a), async (tx) => {
+    await loadCall(ctxOf(a, tx), eventId, 'member');
+    return driveDownload(await tenantDriveToken(a.env, tx, a.tenantId), fileId);
+  });
   return new Response(res.body, {
     headers: {
       'content-type': res.headers.get('content-type') ?? 'application/octet-stream',
       ...(res.headers.get('content-length') ? { 'content-length': res.headers.get('content-length')! } : {}),
       'cache-control': 'no-store',
     },
+  });
+}
+
+/** Streams a kept Drive-backed recording's bytes to the browser (for "transcribe again"). */
+export async function driveRecordingContentById(a: CallEnv, eventId: string, fileId: string): Promise<Response> {
+  const { tenantDriveToken, driveDownload } = await import('./drive');
+  const res = await a.db.tx(scopeOf(a), async (tx) => {
+    await loadCall(ctxOf(a, tx), eventId, 'member');
+    const row = await tx.one<{ drive_file_id: string | null }>(`select drive_file_id from files where tenant_id = $1 and id = $2 and object_key = 'event' and record_id = $3 and deleted_at is null`, [a.tenantId, fileId, eventId]);
+    if (!row?.drive_file_id) throw notFound('Drive recording not found');
+    return driveDownload(await tenantDriveToken(a.env, tx, a.tenantId), row.drive_file_id);
+  });
+  return new Response(res.body, {
+    headers: {
+      'content-type': res.headers.get('content-type') ?? 'application/octet-stream',
+      ...(res.headers.get('content-length') ? { 'content-length': res.headers.get('content-length')! } : {}),
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+/** Opens a resumable upload session so the browser can send a large recording straight to Drive. */
+export async function recordingDriveStart(a: CallEnv, eventId: string, meta: { name: string; mime: string; size: number; origin: string | null }) {
+  const { tenantDriveToken, driveResumableStart } = await import('./drive');
+  return a.db.tx(scopeOf(a), async (tx) => {
+    await loadCall(ctxOf(a, tx), eventId, 'member');
+    const token = await tenantDriveToken(a.env, tx, a.tenantId);
+    return { uploadUrl: await driveResumableStart(token, { name: meta.name, mimeType: meta.mime, size: meta.size, origin: meta.origin }) };
+  });
+}
+
+/** Registers a recording the browser just uploaded to Drive (kept there, not in R2), ready to transcribe. */
+export async function saveDriveRecording(a: CallEnv, eventId: string, input: { driveFileId: string; name: string; mime: string; size: number }) {
+  const { tenantDriveToken, driveMeta } = await import('./drive');
+  const { saveDriveFile } = await import('./files');
+  return a.db.tx(scopeOf(a), async (tx) => {
+    const ctx = ctxOf(a, tx);
+    await loadCall(ctx, eventId, 'member');
+    const meta = await driveMeta(await tenantDriveToken(a.env, tx, a.tenantId), input.driveFileId);
+    const type = meta.mimeType || input.mime || 'audio/mpeg';
+    if (!DRIVE_MEDIA.test(type)) throw badRequest('That file is not audio or video — upload a call recording (mp3, m4a, wav, mp4, mov…).');
+    const f = await saveDriveFile(
+      ctx,
+      { objectKey: 'event', recordId: eventId, name: meta.name || input.name, contentType: type, sizeBytes: meta.size ? Number(meta.size) : input.size, driveFileId: meta.id, driveLink: meta.webViewLink ?? null, kind: 'attachment', description: 'Call recording (Google Drive)' },
+      { system: true },
+    );
+    await tx.query(`update events set status = case when status = 'scheduled' and starts_at < now() then 'done' else status end where tenant_id = $1 and id = $2`, [a.tenantId, eventId]);
+    return { file: { id: f.id, type } };
   });
 }
 

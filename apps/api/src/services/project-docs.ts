@@ -12,7 +12,7 @@ import type { Db } from '../lib/db';
 import { badRequest, notFound } from '../lib/errors';
 import { guardedChat } from './ai/features';
 import { extractJson } from './ai/router';
-import { saveFile, signedFileUrl } from './files';
+import { saveDriveFile, saveFile, signedFileUrl } from './files';
 import { docText, unzipEntry } from './it/contract-read';
 import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
@@ -52,10 +52,13 @@ export const updateSchema = z.object({
 });
 
 const COLS = `d.id, d.project_id, d.file_id, d.category, d.title, d.notes, d.shared_by, d.shared_on, d.read_status, d.read_error, d.summary, d.auto_category, d.created_at, d.updated_at,
-  f.name as file_name, f.content_type, f.size_bytes::float8 as size, u.full_name as uploaded_by, length(coalesce(d.text_content, '')) as text_length`;
+  f.name as file_name, f.content_type, f.size_bytes::float8 as size, f.drive_file_id, f.drive_link, u.full_name as uploaded_by, length(coalesce(d.text_content, '')) as text_length`;
 
 async function withLinks(env: Env, tenantId: string, rows: Record<string, any>[]) {
-  return Promise.all(rows.map(async (r) => ({ ...r, url: await signedFileUrl(env, tenantId, r.file_id, true), downloadUrl: await signedFileUrl(env, tenantId, r.file_id, false) })));
+  // a Drive-backed document opens in Drive (its bytes are not in R2); others get a signed R2 link
+  return Promise.all(
+    rows.map(async (r) => ({ ...r, drive: !!r.drive_file_id, url: r.drive_link ?? (await signedFileUrl(env, tenantId, r.file_id, true)), downloadUrl: r.drive_link ?? (await signedFileUrl(env, tenantId, r.file_id, false)) })),
+  );
 }
 
 export async function listDocs(ctx: RecordCtx, env: Env, projectId: string) {
@@ -72,6 +75,36 @@ export async function uploadDoc(ctx: RecordCtx, env: Env, projectId: string, inp
   await projectAccess(ctx, projectId, 'member');
   const file = await saveFile(ctx, env, { objectKey: 'project', recordId: projectId, name: input.name, bytes, kind: 'document', description: 'Shared by the client' }, { system: true, maxBytes: CLIENT_DOC_MAX });
   const title = input.title?.trim() || input.name.replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 200) || 'Document';
+  const r = await ctx.tx.one<{ id: string }>(
+    `insert into project_documents (tenant_id, project_id, file_id, category, title, notes, shared_by, shared_on, auto_category) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
+    [ctx.tenantId, projectId, file.id, input.category === 'auto' ? 'other' : input.category, title, input.notes || null, input.sharedBy || null, input.sharedOn || null, input.category === 'auto'],
+  );
+  return { id: r!.id, fileId: file.id };
+}
+
+/** Documents read back from Drive to summarise are capped so a big file can't blow the Worker's memory. */
+export const DRIVE_READ_MAX = 40 * 1024 * 1024;
+
+/** Opens a resumable Drive upload session so the browser can send a large client document straight to Drive. */
+export async function clientDocDriveStart(ctx: RecordCtx, env: Env, projectId: string, input: { name: string; mime: string; size: number; origin: string | null }) {
+  await projectAccess(ctx, projectId, 'member');
+  const { tenantDriveToken, driveResumableStart } = await import('./drive');
+  const token = await tenantDriveToken(env, ctx.tx, ctx.tenantId);
+  return { uploadUrl: await driveResumableStart(token, { name: input.name, mimeType: input.mime, size: input.size, origin: input.origin }) };
+}
+
+/** Registers a client document the browser just uploaded to Drive (kept there, read back when summarised). */
+export async function completeClientDocDrive(ctx: RecordCtx, env: Env, projectId: string, input: z.infer<typeof uploadSchema> & { driveFileId: string; mime: string; size: number }) {
+  await projectAccess(ctx, projectId, 'member');
+  const { tenantDriveToken, driveMeta } = await import('./drive');
+  const meta = await driveMeta(await tenantDriveToken(env, ctx.tx, ctx.tenantId), input.driveFileId);
+  const type = meta.mimeType || input.mime || 'application/octet-stream';
+  const file = await saveDriveFile(
+    ctx,
+    { objectKey: 'project', recordId: projectId, name: meta.name || input.name, contentType: type, sizeBytes: meta.size ? Number(meta.size) : input.size, driveFileId: meta.id, driveLink: meta.webViewLink ?? null, kind: 'document', description: 'Shared by the client (Google Drive)' },
+    { system: true },
+  );
+  const title = input.title?.trim() || (meta.name || input.name).replace(/\.[A-Za-z0-9]{1,5}$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 200) || 'Document';
   const r = await ctx.tx.one<{ id: string }>(
     `insert into project_documents (tenant_id, project_id, file_id, category, title, notes, shared_by, shared_on, auto_category) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id`,
     [ctx.tenantId, projectId, file.id, input.category === 'auto' ? 'other' : input.category, title, input.notes || null, input.sharedBy || null, input.sharedOn || null, input.category === 'auto'],
@@ -162,8 +195,8 @@ const ASK = (title: string, cats: string) =>
  */
 export async function readPendingDocs(env: Env, db: Db, tenantId: string, opts: { projectId?: string; docId?: string; asUserId?: string | null; limit?: number } = {}) {
   const docs = await db.tx({ tenantId, readOnly: true }, (tx) =>
-    tx.query<{ id: string; project_id: string; title: string; auto_category: boolean; name: string; content_type: string; storage_key: string; size: number; owner: string | null; created_by: string | null }>(
-      `select d.id, d.project_id, d.title, d.auto_category, f.name, f.content_type, f.storage_key, f.size_bytes::float8 as size, p.owner_id as owner, d.created_by
+    tx.query<{ id: string; project_id: string; title: string; auto_category: boolean; name: string; content_type: string; storage_key: string; drive_file_id: string | null; size: number; owner: string | null; created_by: string | null }>(
+      `select d.id, d.project_id, d.title, d.auto_category, f.name, f.content_type, f.storage_key, f.drive_file_id, f.size_bytes::float8 as size, p.owner_id as owner, d.created_by
          from project_documents d join files f on f.tenant_id = d.tenant_id and f.id = d.file_id join projects p on p.tenant_id = d.tenant_id and p.id = d.project_id
         where d.tenant_id = $1 and d.read_status = 'pending' and ($2::uuid is null or d.project_id = $2) and ($3::uuid is null or d.id = $3) and f.deleted_at is null
         order by d.created_at limit $4`,
@@ -179,9 +212,22 @@ export async function readPendingDocs(env: Env, db: Db, tenantId: string, opts: 
     let status: 'read' | 'unreadable' | 'failed' = 'read';
     let error: string | null = null;
     try {
-      const obj = env.FILES ? await env.FILES.get(d.storage_key) : null;
-      const bytes = obj ? new Uint8Array(await obj.arrayBuffer()) : null;
-      if (!bytes) throw new Error('the file is not in storage');
+      let bytes: Uint8Array | null = null;
+      if (d.drive_file_id) {
+        // Drive-backed document: read it back only when it is a readable type within a safe size
+        if (d.content_type.startsWith('audio/') || d.content_type.startsWith('video/')) ((status = 'unreadable'), (error = 'Kept in Google Drive — open it to view; for a call recording, add it under Calls to get a transcript.'));
+        else if (d.size > DRIVE_READ_MAX) ((status = 'unreadable'), (error = 'Kept in Google Drive — too large to read here; open it in Drive.'));
+        else {
+          const { tenantDriveToken, driveBytes } = await import('./drive');
+          const token = await db.tx({ tenantId }, (tx) => tenantDriveToken(env, tx, tenantId));
+          bytes = await driveBytes(token, d.drive_file_id);
+        }
+      } else {
+        const obj = env.FILES ? await env.FILES.get(d.storage_key) : null;
+        bytes = obj ? new Uint8Array(await obj.arrayBuffer()) : null;
+        if (!bytes) throw new Error('the file is not in storage');
+      }
+      if (bytes) {
       const meta = who ? await db.tx({ tenantId, userId: who, readOnly: true }, async (tx) => (await actAs(env, tx, tenantId, who, 'project-docs'))?.meta ?? null) : null;
       const ai = async (content: string, images?: { mime: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }[]) => {
         if (!meta || !who) return null;
@@ -219,6 +265,7 @@ export async function readPendingDocs(env: Env, db: Db, tenantId: string, opts: 
         if (!summary) summary = text.replace(/\s+/g, ' ').trim().slice(0, 600);
       }
       if (!text && status === 'read') (status = 'unreadable'), (error = error ?? (d.content_type === 'application/zip' ? 'A .zip is kept, not opened' : 'No text could be read (a scan or an old format); it is kept as it is'));
+      }
     } catch (e) {
       status = 'failed';
       error = (e as Error).message.slice(0, 500);

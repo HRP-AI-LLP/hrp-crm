@@ -31,6 +31,18 @@ export const projectChatRoutes = new Hono<AppEnv>()
     await enqueue(c.env, safeCtx(c), [{ type: 'projectdoc.read', tenantId: c.var.tenant.id, projectId: id(c), userId: c.var.principal.user.id }]);
     return c.json(r, 201);
   })
+  // a file over the R2 limit goes straight to the workspace's connected Google Drive from the browser
+  .post('/projects/:id/client-docs/drive-start', async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(255), mime: z.string().trim().max(120).default('application/octet-stream'), size: z.number().int().positive() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => pd.clientDocDriveStart(rctx(c, tx), c.env, id(c), { name: b.name, mime: b.mime, size: b.size, origin: c.req.header('origin') ?? null })));
+  })
+  .post('/projects/:id/client-docs/drive-complete', async (c) => {
+    const q = pd.uploadSchema.parse(c.req.query());
+    const b = z.object({ driveFileId: z.string().trim().min(5).max(200), mime: z.string().trim().max(120).default('application/octet-stream'), size: z.number().int().nonnegative().default(0) }).parse(await c.req.json());
+    const r = await c.var.db.tx(scope(c), (tx) => pd.completeClientDocDrive(rctx(c, tx), c.env, id(c), { ...q, driveFileId: b.driveFileId, mime: b.mime, size: b.size }));
+    await enqueue(c.env, safeCtx(c), [{ type: 'projectdoc.read', tenantId: c.var.tenant.id, projectId: id(c), userId: c.var.principal.user.id }]);
+    return c.json(r, 201);
+  })
   .patch('/projects/:id/client-docs/:did', async (c) => {
     const b = pd.updateSchema.parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => pd.updateDoc(rctx(c, tx), id(c), id(c, 'did'), b)));

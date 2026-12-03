@@ -184,6 +184,17 @@ export const projectRoutes = new Hono<AppEnv>()
       }),
     );
   })
+  .post('/calls/:id/recording/drive-start', async (c) => {
+    const b = z.object({ name: z.string().trim().min(1).max(255), mime: z.string().trim().max(120).default('application/octet-stream'), size: z.number().int().positive() }).parse(await c.req.json());
+    return c.json(await calls.recordingDriveStart({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), { name: b.name, mime: b.mime, size: b.size, origin: c.req.header('origin') ?? null }));
+  })
+  .post('/calls/:id/recording/drive-complete', async (c) => {
+    const b = z.object({ driveFileId: z.string().trim().min(5).max(200), name: z.string().trim().min(1).max(255), mime: z.string().trim().max(120).default('application/octet-stream'), size: z.number().int().nonnegative().default(0) }).parse(await c.req.json());
+    return c.json(await calls.saveDriveRecording({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), b), 201);
+  })
+  .get('/calls/:id/recordings/:fid/drive-content', async (c) =>
+    calls.driveRecordingContentById({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), id(c, 'fid')),
+  )
   .post('/calls/:id/drive-recording/start', async (c) => {
     const b = z.object({ link: z.string().trim().url().max(1000) }).parse(await c.req.json());
     return c.json(await calls.startDriveRecording({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, principal: c.var.principal, meta: c.var.meta, requestId: c.var.requestId }, id(c), b.link));
