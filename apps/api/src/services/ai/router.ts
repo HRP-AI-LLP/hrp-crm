@@ -332,16 +332,64 @@ export function chat(env: Env, req: ChatRequest, onAttempt?: (a: AttemptLog) => 
 }
 
 /** Tolerant JSON extraction (models sometimes wrap JSON in prose or code fences). */
+/** The first complete, balanced JSON value ({…} or […]) in `t`, ignoring braces inside strings. */
+function firstJsonValue(t: string): string | null {
+  const open = t.search(/[{[]/);
+  if (open < 0) return null;
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = open; i < t.length; i++) {
+    const c = t[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (c === '\\') esc = true;
+      else if (c === '"') inStr = false;
+      continue;
+    }
+    if (c === '"') inStr = true;
+    else if (c === '{' || c === '[') depth++;
+    else if (c === '}' || c === ']') {
+      depth--;
+      if (depth === 0) return t.slice(open, i + 1);
+    }
+  }
+  return null;
+}
+
 export function extractJson<T = unknown>(text: string): T {
-  const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
+  const t = text
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  // clean JSON first
   try {
     return JSON.parse(t) as T;
   } catch {
-    const start = t.indexOf('{');
-    const end = t.lastIndexOf('}');
-    if (start >= 0 && end > start) return JSON.parse(t.slice(start, end + 1)) as T;
-    throw new Error('response was not JSON');
+    /* fall through */
   }
+  // the first complete balanced value — handles trailing prose, a second object, or extra tokens
+  // after the JSON (e.g. "Unexpected non-whitespace character after JSON")
+  const v = firstJsonValue(t);
+  if (v) {
+    try {
+      return JSON.parse(v) as T;
+    } catch {
+      /* fall through */
+    }
+  }
+  // last resort: the widest { … } slice (prose on both sides of a single object)
+  const start = t.indexOf('{');
+  const end = t.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(t.slice(start, end + 1)) as T;
+    } catch {
+      /* fall through */
+    }
+  }
+  throw new Error('response was not JSON');
 }
 
 export async function embed(env: Env, texts: string[]): Promise<number[][]> {
