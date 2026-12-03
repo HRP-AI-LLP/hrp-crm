@@ -211,7 +211,12 @@ const settingsSchema = z.object({
   bankDetails: z.string().max(1000).optional(),
   upiVpa: z.union([z.literal(''), z.string().trim().regex(/^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,64}$/, 'A UPI ID looks like business@okhdfcbank')]).optional(),
   upiPayee: z.string().trim().max(50).optional(),
-  razorpayUrl: z.union([z.literal(''), z.string().trim().url('Enter a full https:// payment link').max(300)]).optional(),
+  // accept a bare link (razorpay.me/@handle) or a full URL; store it normalised with https://
+  razorpayUrl: z
+    .union([z.literal(''), z.string().trim().min(3).max(300)])
+    .transform((v) => (v && !/^https?:\/\//i.test(v) ? `https://${v}` : v))
+    .refine((v) => !v || /^https?:\/\/[^\s.]+\.[^\s]+$/.test(v), 'Enter a valid Razorpay link, e.g. razorpay.me/@yourhandle')
+    .optional(),
   /** a saved signature put on every invoice when it is issued ('' = none) */
   autoSignId: z.union([z.literal(''), z.string().uuid()]).optional(),
   /** a DSC (.pfx) certificate that auto-signs each invoice when it is issued ('' = none) */
