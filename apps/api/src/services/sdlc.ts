@@ -956,18 +956,21 @@ When the document is finished, end with a line containing only: ${DOC_END}`;
 }
 
 async function aiBacklog(ai: AiCtx, goal: string, context: string, instructions?: string | null, feedback?: string | null, previous?: unknown) {
-  const text = await ask(
-    ai,
-    SYSTEM(AGENTS.po.voice),
+  const prompt = (firm: boolean) =>
     `Break this into a backlog for the team.
 Goal: ${goal}
 ${instructions ? `Instructions: ${instructions}\n` : ''}${context ? `<context>\n${context}\n</context>\n` : ''}${feedback ? `The reviewer asked for changes to your previous backlog: "${feedback}"\nPrevious backlog:\n<context>${JSON.stringify(previous).slice(0, 12000)}</context>\n` : ''}
 Reply with JSON only:
 {"epics":[{"name":"…","description":"…","stories":[{"name":"As a <role>, I want <capability> so that <benefit>","type":"story|bug|task|spike","description":"details, rules, UI notes","acceptance":["Given … when … then …"],"points":3,"priority":"high|medium|low","tasks":[{"name":"Backend: …","hours":4}]}]}]}
-2–6 epics, each with the stories needed for a first usable release (INVEST, independently testable), 2–5 tasks per story (backend, frontend, tests, docs), Fibonacci story points.`,
-    { json: true, maxTokens: 8000, task: 'sdlc_backlog', route: 'agent:po' },
-  );
-  return backlogSchema.parse(extractJson(text));
+2–6 epics, each with the stories needed for a first usable release (INVEST, independently testable), 2–5 tasks per story (backend, frontend, tests, docs), Fibonacci story points.${firm ? '\nIMPORTANT: return at least 2 epics, each with at least 2 stories — never an empty "epics" array. Base them on the requirements and design above.' : ''}`;
+  // the model occasionally returns an empty or malformed backlog; retry once (firmer) before failing,
+  // so a single bad generation doesn't kill the whole delivery run
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const text = await ask(ai, SYSTEM(AGENTS.po.voice), prompt(attempt > 0), { json: true, maxTokens: 8000, task: 'sdlc_backlog', route: 'agent:po' });
+    const parsed = backlogSchema.safeParse(extractJson(text));
+    if (parsed.success && parsed.data.epics.length) return parsed.data;
+  }
+  throw new Error('The product owner could not produce a valid backlog (no epics came back). Press “Try again”, or add more detail to the requirements documents and run it again.');
 }
 
 async function aiTests(ai: AiCtx, goal: string, context: string, items: { key: string; name: string }[], instructions?: string | null, feedback?: string | null, previous?: unknown, level = 'functional', agent: AgentKey = 'qa') {
