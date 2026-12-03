@@ -23,6 +23,7 @@ const RUN_STATUS: Record<string, [string, string]> = {
   awaiting_plan: ['plan ready — check it', 'warn'],
   running: ['working…', 'info'],
   awaiting_review: ['needs your review', 'warn'],
+  paused: ['paused — your call', 'warn'],
   done: ['done', 'good'],
   failed: ['failed', 'bad'],
   cancelled: ['cancelled', ''],
@@ -376,6 +377,21 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         <div className="pre-wrap small">{run.goal}</div>
       </details>
       {run.error && run.status === 'failed' && <div className="notice" style={{ borderColor: 'var(--bad)' }}>{run.error}</div>}
+      {run.status === 'paused' && (
+        <div className="notice" style={{ borderColor: 'var(--warn, var(--accent))' }}>
+          <div className="pre-wrap">{run.error || 'This run is paused — it would keep looping on reviews. Continue to accept the current version and evaluation and carry on, or stop.'}</div>
+          {data.canAct && (
+            <div className="row" style={{ gap: 6, marginTop: 10 }}>
+              <button type="button" className="btn primary" onClick={() => act(() => post(`/api/v1/sdlc/runs/${id}/resume`, { action: 'continue' }), 'Continuing with the current version — moving the delivery forward')}>
+                Continue with the current version
+              </button>
+              <button type="button" className="btn ghost" onClick={() => confirm('Stop this run? Finished documents stay.') && act(() => post(`/api/v1/sdlc/runs/${id}/resume`, { action: 'stop' }), 'Stopped')}>
+                Stop
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {run.status === 'planning' && (
         <div className="panel panel-body row" style={{ gap: 10 }}>
           <Spinner /> The delivery lead is planning the steps…

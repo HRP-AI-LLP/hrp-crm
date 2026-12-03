@@ -458,6 +458,30 @@ export async function cancelRun(ctx: RecordCtx, runId: string) {
   return { ok: true };
 }
 
+/**
+ * Resolves a run paused by a runaway guardrail. 'stop' cancels it; 'continue' accepts the current
+ * version and evaluation — documents/diagrams a review sent back keep their current artifact and the
+ * looping review is approved with its current score — then clears the tripped counters and resumes,
+ * so the delivery carries forward to completion.
+ */
+export async function resumePausedRun(ctx: RecordCtx, runId: string, action: 'stop' | 'continue') {
+  const run = await mustAct(ctx, runId);
+  if (run.status !== 'paused') throw conflict('This run is not paused');
+  if (action === 'stop') {
+    await ctx.tx.query(`update sdlc_runs set status = 'cancelled', updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId]);
+    await ctx.tx.query(`update sdlc_steps set status = 'skipped' where tenant_id = $1 and run_id = $2 and status in ('pending', 'running')`, [ctx.tenantId, runId]);
+    return { status: 'cancelled' as const, advance: false };
+  }
+  // accept the current versions: documents/diagrams a review sent back keep their last artifact
+  await ctx.tx.query(`update sdlc_steps set status = 'approved', feedback = null, finished_at = coalesce(finished_at, now()) where tenant_id = $1 and run_id = $2 and status = 'pending' and feedback is not null and kind in ('document', 'diagram')`, [ctx.tenantId, runId]);
+  // a looping review is accepted with its current score
+  await ctx.tx.query(`update sdlc_steps set status = 'approved', finished_at = coalesce(finished_at, now()), reviewed_at = coalesce(reviewed_at, now()) where tenant_id = $1 and run_id = $2 and kind = 'review' and status in ('pending', 'awaiting_review') and output is not null`, [ctx.tenantId, runId]);
+  await ctx.tx.query(`update sdlc_artifacts set status = 'approved' where tenant_id = $1 and run_id = $2 and step_id in (select id from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'approved' and kind in ('document', 'diagram', 'review'))`, [ctx.tenantId, runId]);
+  // clear the counters that tripped and restart the time budget, then carry on
+  await ctx.tx.query(`update sdlc_runs set status = 'running', advances = 0, revisions = 0, clock_reset_at = now(), error = null, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId]);
+  return { status: 'running' as const, advance: true };
+}
+
 export async function deleteRun(ctx: RecordCtx, runId: string) {
   const run = await mustAct(ctx, runId);
   if (run.created_by !== ctx.principal.user.id && !hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only the person who started it can delete it');
@@ -1152,17 +1176,21 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   // ── runaway guardrail: stop a run that has done too much work, run too long, or looped on revisions ──
   const gset = await db.tx({ ...sc, readOnly: true }, (tx) => tx.one<{ g: GuardrailSettings | null }>(`select settings->'aiDelivery' as g from tenants where id = $1`, [tenantId]));
   const { maxAdvances, maxRevisions, maxHours } = effectiveGuardrails(env, gset?.g);
-  const ageHours = (Date.now() - new Date(run.created_at).getTime()) / 3_600_000;
+  // the time budget restarts from the last Continue, so resuming a paused run doesn't re-trip at once
+  const clockFrom = (run as Record<string, any>).clock_reset_at ?? run.created_at;
+  const ageHours = (Date.now() - new Date(clockFrom).getTime()) / 3_600_000;
   const breached =
     Number(run.advances ?? 0) >= maxAdvances ? `it reached the limit of ${maxAdvances} steps` :
     Number(run.revisions ?? 0) >= maxRevisions ? `reviews sent work back ${maxRevisions} times without passing` :
     ageHours > maxHours ? `it ran longer than ${maxHours} hours` : null;
   if (breached) {
+    // don't cancel — pause and let the person decide: Stop, or Continue (accept the current version
+    // and evaluation and carry the delivery forward). See resumePausedRun.
     await db.tx(sc, async (tx) => {
-      const r = await tx.one<{ id: string }>(`update sdlc_runs set status = 'cancelled', error = $3, updated_at = now() where tenant_id = $1 and id = $2 and status in ('planning', 'running') returning id`, [tenantId, runId, `Auto-stopped: ${breached}. Nothing more will run or be charged for this run.`.slice(0, 4000)]);
-      if (r) await note(tx, tenantId, run.created_by, `AI delivery auto-stopped: ${run.title} — ${breached}`, runId);
+      const r = await tx.one<{ id: string }>(`update sdlc_runs set status = 'paused', error = $3, updated_at = now() where tenant_id = $1 and id = $2 and status in ('planning', 'running') returning id`, [tenantId, runId, `Paused: ${breached}. Choose Continue to accept the current version and evaluation and carry on, or Stop to end the run.`.slice(0, 4000)]);
+      if (r) await note(tx, tenantId, run.created_by, `AI delivery paused: ${run.title} — ${breached}. Continue or stop?`, runId);
     });
-    return; // do NOT re-enqueue
+    return; // do NOT re-enqueue; the person continues or stops it
   }
   // count this execution up front, so even a tight re-enqueue loop is bounded
   await db.tx(sc, (tx) => tx.query(`update sdlc_runs set advances = advances + 1 where tenant_id = $1 and id = $2`, [tenantId, runId]));
