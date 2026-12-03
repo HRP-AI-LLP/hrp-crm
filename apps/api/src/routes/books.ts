@@ -776,6 +776,10 @@ export const booksRoutes = new Hono<AppEnv>()
     requireAdmin(c);
     return c.json(await c.var.db.tx(scope(c, true), (tx) => invoiceWaTemplates(rctx(c, tx))));
   })
+  .get('/books/wa-templates', async (c) => {
+    requireAdmin(c);
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => invoiceWaTemplates(rctx(c, tx))));
+  })
   .post('/books/invoices/:id/send-email', async (c) => {
     requireAdmin(c);
     const b = z.object({ to: z.array(z.string().trim().toLowerCase().pipe(z.email())).min(1).max(10), cc: z.array(z.string().trim().toLowerCase().pipe(z.email())).max(10).optional(), message: z.string().trim().max(1000).nullish() }).parse(await c.req.json());
@@ -1208,7 +1212,7 @@ export const booksRoutes = new Hono<AppEnv>()
     requireAdmin(c);
     const action = c.req.param('action');
     if (action === 'run') {
-      const r = await c.var.db.tx(scope(c), (tx) => setup.runRecurring(rctx(c, tx), qUuid(c)));
+      const r = await c.var.db.tx(scope(c), (tx) => setup.runRecurring(rctx(c, tx), c.env, qUuid(c)));
       await emit(c, r.events);
       return c.json({ id: r.id });
     }

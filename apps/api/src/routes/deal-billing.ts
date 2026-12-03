@@ -47,7 +47,7 @@ export const dealBillingRoutes = new Hono<AppEnv>()
   .post('/recurring-invoices/:id/:action{pause|resume|run}', async (c) => {
     requireRecurring(c);
     if (c.req.param('action') === 'run') {
-      const r = await c.var.db.tx(scope(c), (tx) => runRecurring(rctx(c, tx), id(c)));
+      const r = await c.var.db.tx(scope(c), (tx) => runRecurring(rctx(c, tx), c.env, id(c)));
       await emit(c, r.events);
       return c.json({ id: r.id });
     }

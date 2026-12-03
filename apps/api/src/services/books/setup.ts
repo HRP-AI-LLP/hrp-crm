@@ -5,9 +5,11 @@
  */
 import { financialYear } from '@synapse/shared';
 import { z } from 'zod';
+import type { Env } from '../../env';
 import type { Tx } from '../../lib/db';
 import { badRequest, notFound } from '../../lib/errors';
 import { invoiceFromTime, issueInvoice, refreshInvoicePaid, saveInvoiceLines } from '../billing';
+import { autoSendInvoice } from '../invoice-send';
 import { nextFyNumber } from '../numbering';
 import { createRecord, loadRow, type RecordCtx, type RecordEvent } from '../records';
 import { postBill, saveBillLines } from './bills';
@@ -798,7 +800,7 @@ export async function priceChanges(ctx: RecordCtx, profileId: string) {
 }
 
 /** Creates one document from a profile for the given date. */
-async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, period = date): Promise<{ id: string | null; events: RecordEvent[] }> {
+async function generate(ctx: RecordCtx, env: Env, p: Record<string, any>, date: string, period = date): Promise<{ id: string | null; events: RecordEvent[] }> {
   const tpl = p.template as Record<string, any>;
   // an "auto-bill time" profile sweeps the project's unbilled billable time into a draft invoice (in the
   // project's currency, zero-rated for exports, with the project's forex charge) rather than fixed lines.
@@ -808,7 +810,10 @@ async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, pe
     const events = [...res.events];
     if (res.id) {
       await ctx.tx.query(`update invoices set recurring_profile_id = $3, deal_id = coalesce(deal_id, $4), project_id = coalesce(project_id, $5) where tenant_id = $1 and id = $2`, [ctx.tenantId, res.id, p.id, p.deal_id ?? null, p.project_id ?? ft.projectId]);
-      if (p.auto_issue) events.push(...(await issueInvoice(ctx, res.id)));
+      if (p.auto_issue) {
+        events.push(...(await issueInvoice(ctx, res.id)));
+        await autoSendInvoice(ctx, env, res.id, tpl.autoSend); // email / WhatsApp, if the profile asks for it
+      }
     }
     return { id: res.id, events };
   }
@@ -823,7 +828,12 @@ async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, pe
   // a price change in force on this date replaces the template's lines
   // the price of the period being billed (an invoice made early still bills that period)
   const change = objectKey === 'invoice' ? await priceOn(ctx, String(p.id), period) : null;
+  // a fixed auto-bill (e.g. monthly maintenance) names the line and subject for the month being billed,
+  // so each invoice reads "Website monthly maintenance — December 2026" rather than a bare amount.
+  const fixedAutoBill = objectKey === 'invoice' && tpl.autoBill?.mode === 'fixed';
+  const monthLabel = new Date(`${period.slice(0, 10)}T00:00:00Z`).toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const values: Record<string, unknown> = { ...(tpl.values as Record<string, unknown>), [dateField]: date, name: `${(tpl.values as any).name ?? p.name}` };
+  if (fixedAutoBill) values.subject = `${(tpl.values as any).subject ?? (tpl.values as any).name ?? p.name} — ${monthLabel}`;
   if (change) values.tax_inclusive = change.tax_inclusive;
   delete (values as any).due_date;
   const { record, events } = await createRecord(ctx, objectKey, values, { fromAutomation: true });
@@ -831,9 +841,13 @@ async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, pe
   if (objectKey === 'invoice') {
     // the invoice knows the schedule it came from, and its deal and project
     await ctx.tx.query(`update invoices set recurring_profile_id = $3, deal_id = coalesce(deal_id, $4), project_id = coalesce(project_id, $5) where tenant_id = $1 and id = $2`, [ctx.tenantId, id, p.id, p.deal_id ?? null, p.project_id ?? null]);
-    const lines = change ? change.lines : tpl.lines;
+    const baseLines = change ? change.lines : tpl.lines;
+    const lines = fixedAutoBill && Array.isArray(baseLines) ? baseLines.map((l: Record<string, unknown>, i: number) => (i === 0 ? { ...l, name: `${l.name} — ${monthLabel}` } : l)) : baseLines;
     if (Array.isArray(lines)) events.push(...(await saveInvoiceLines(ctx, id, lines)));
-    if (p.auto_issue) events.push(...(await issueInvoice(ctx, id)));
+    if (p.auto_issue) {
+      events.push(...(await issueInvoice(ctx, id)));
+      await autoSendInvoice(ctx, env, id, tpl.autoSend);
+    }
   } else if (objectKey === 'bill') {
     if (Array.isArray(tpl.lines)) events.push(...(await saveBillLines(ctx, id, tpl.lines)));
     if (p.auto_issue) events.push(...(await postBill(ctx, id)));
@@ -847,11 +861,11 @@ async function generate(ctx: RecordCtx, p: Record<string, any>, date: string, pe
 }
 
 /** Runs one profile now (manual "create now"), advancing its schedule. */
-export async function runRecurring(ctx: RecordCtx, id: string) {
+export async function runRecurring(ctx: RecordCtx, env: Env, id: string) {
   const p = await ctx.tx.one<Record<string, any>>(`select * from recurring_profiles where tenant_id = $1 and id = $2 for update`, [ctx.tenantId, id]);
   if (!p) throw notFound('Recurring profile not found');
   const date = d10(p.next_date) <= today() ? d10(p.next_date) : today();
-  const r = await generate(ctx, p, date, d10(p.next_date));
+  const r = await generate(ctx, env, p, date, d10(p.next_date));
   await advance(ctx.tx, ctx.tenantId, p, r.id, null);
   return r;
 }
@@ -870,7 +884,7 @@ async function advance(tx: Tx, tenantId: string, p: Record<string, any>, docId: 
  * Daily: creates every document that is due. Each profile runs in its own savepoint-free unit:
  * a failure is recorded on the profile (and skips that date) without stopping the others.
  */
-export async function recurringSweep(withCtx: <T>(fn: (ctx: RecordCtx) => Promise<T>) => Promise<T>) {
+export async function recurringSweep(withCtx: <T>(fn: (ctx: RecordCtx) => Promise<T>) => Promise<T>, env: Env) {
   const due = await withCtx((ctx) => ctx.tx.query<{ id: string }>(`select id from recurring_profiles where tenant_id = $1 and status = 'active' and next_date <= current_date order by next_date limit 200`, [ctx.tenantId]));
   const events: RecordEvent[] = [];
   let created = 0;
@@ -882,7 +896,7 @@ export async function recurringSweep(withCtx: <T>(fn: (ctx: RecordCtx) => Promis
         await withCtx(async (ctx) => {
           const p = await ctx.tx.one<Record<string, any>>(`select * from recurring_profiles where tenant_id = $1 and id = $2 and status = 'active' and next_date <= current_date for update`, [ctx.tenantId, id]);
           if (!p) return;
-          const r = await generate(ctx, p, d10(p.next_date));
+          const r = await generate(ctx, env, p, d10(p.next_date));
           events.push(...r.events);
           created++;
           await advance(ctx.tx, ctx.tenantId, p, r.id, null);

@@ -169,6 +169,32 @@ export async function sendInvoiceWhatsapp(ctx: RecordCtx, env: Env, origin: stri
   return { sent: [to], channel: 'whatsapp' as const };
 }
 
+/**
+ * Auto-sends a freshly issued recurring invoice over the channels the profile asked for. Best-effort:
+ * a send failure is logged on the invoice's timeline but never rolls back the (already issued) invoice.
+ * Scheduled runs have no request, so the link base comes from APP_HOST.
+ */
+export async function autoSendInvoice(ctx: RecordCtx, env: Env, id: string, autoSend?: { email?: boolean; whatsapp?: boolean; waTemplateId?: string | null } | null) {
+  if (!autoSend || (!autoSend.email && !autoSend.whatsapp)) return;
+  const origin = env.APP_HOST ? `https://${env.APP_HOST}` : null;
+  if (!origin) return; // no public base configured (e.g. local dev): nothing to link to
+  const note = async (msg: string) => {
+    await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'invoice',$3)`, [ctx.tenantId, msg.slice(0, 200), id]).catch(() => {});
+  };
+  const r = await invoiceRecipients(ctx, id).catch(() => null);
+  if (!r) return;
+  if (autoSend.email) {
+    const to = [...new Set([r.buyerEmail, ...r.contacts.map((c) => c.email)].filter(Boolean) as string[])];
+    if (to.length) await sendInvoiceEmail(ctx, env, origin, id, { to }).catch((e) => note(`Auto-email failed: ${(e as Error).message}`));
+    else await note('Auto-email skipped: no email on file for the customer');
+  }
+  if (autoSend.whatsapp && autoSend.waTemplateId) {
+    const to = r.buyerPhone;
+    if (to) await sendInvoiceWhatsapp(ctx, env, origin, id, { to, templateId: autoSend.waTemplateId }).catch((e) => note(`Auto-WhatsApp failed: ${(e as Error).message}`));
+    else await note('Auto-WhatsApp skipped: no mobile number on file for the customer');
+  }
+}
+
 /** Approved WhatsApp templates the workspace can use to send an invoice. */
 export async function invoiceWaTemplates(ctx: RecordCtx) {
   const acc = await whatsappAccount(ctx.tx, ctx.tenantId, null).catch(() => null);

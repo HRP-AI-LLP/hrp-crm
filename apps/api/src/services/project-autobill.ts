@@ -38,14 +38,27 @@ export const autoBillSchema = z
     taxRate: z.number().min(0).max(100).nullish(),
     /** fixed mode: the amount already includes GST (₹1,200 incl GST) */
     taxInclusive: z.boolean().default(false),
+    /** when a monthly invoice is raised: on the 1st of the month, or at month-end (default) */
+    billOn: z.enum(['month_start', 'month_end']).default('month_end'),
+    /** automatically email each generated invoice (to the customer's contacts) once it is issued */
+    sendEmail: z.boolean().default(false),
+    /** automatically WhatsApp each generated invoice, via an approved utility template */
+    sendWhatsapp: z.boolean().default(false),
+    waTemplateId: z.string().uuid().nullish(),
   })
-  .refine((v) => v.mode !== 'fixed' || (v.amount != null && v.amount > 0), { message: 'Enter the fixed amount to bill', path: ['amount'] });
+  .refine((v) => v.mode !== 'fixed' || (v.amount != null && v.amount > 0), { message: 'Enter the fixed amount to bill', path: ['amount'] })
+  .refine((v) => !v.sendWhatsapp || !!v.waTemplateId, { message: 'Choose a WhatsApp template to auto-send on', path: ['waTemplateId'] });
 export type AutoBillInput = z.infer<typeof autoBillSchema>;
 
 const IST = 5.5 * 3_600_000;
 const lastDayOfMonth = () => {
   const d = new Date(Date.now() + IST);
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).toISOString().slice(0, 10);
+};
+// the 1st of next month (so a monthly retainer set up mid-month starts cleanly next month)
+const firstOfNextMonth = () => {
+  const d = new Date(Date.now() + IST);
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
 };
 const nextFriday = () => {
   const d = new Date(Date.now() + IST);
@@ -85,6 +98,10 @@ export async function getAutoBill(ctx: RecordCtx, projectId: string) {
       taxRate: (line?.taxRate ?? null) as number | null,
       taxInclusive: !!t.values?.tax_inclusive,
       currency: (t.values?.currency ?? null) as string | null,
+      billOn: (t.autoBill?.billOn ?? 'month_end') as 'month_start' | 'month_end',
+      sendEmail: !!t.autoSend?.email,
+      sendWhatsapp: !!t.autoSend?.whatsapp,
+      waTemplateId: (t.autoSend?.waTemplateId ?? null) as string | null,
     },
     paymentTerms,
   };
@@ -96,7 +113,8 @@ export async function setupAutoBill(ctx: RecordCtx, projectId: string, input: Au
   if (!project.account_id) throw badRequest("Set the project's customer first (Edit details)");
   const currency = input.currency ?? String(project.currency ?? 'INR');
   const isExport = currency !== 'INR';
-  const startDate = input.frequency === 'weekly' ? nextFriday() : lastDayOfMonth();
+  const startDate = input.frequency === 'weekly' ? nextFriday() : input.billOn === 'month_start' ? firstOfNextMonth() : lastDayOfMonth();
+  const autoSend = { email: !!input.sendEmail, whatsapp: !!input.sendWhatsapp, waTemplateId: input.sendWhatsapp ? (input.waTemplateId ?? null) : null };
 
   // remember the payment terms on the project so both automated and hand-raised invoices use them
   if (input.paymentTerms != null)
@@ -110,7 +128,8 @@ export async function setupAutoBill(ctx: RecordCtx, projectId: string, input: Au
     const label = (input.label || `${project.name} — monthly maintenance`).slice(0, 200);
     const taxRate = input.taxRate ?? (isExport ? 0 : 18);
     template = {
-      autoBill: { mode: 'fixed' },
+      autoBill: { mode: 'fixed', billOn: input.billOn },
+      autoSend,
       values: { account_id: project.account_id, currency, tax_inclusive: !!input.taxInclusive, name: label, subject: label, ...(terms ? { payment_terms: terms } : {}) },
       lines: [{ name: label, description: null, hsnSac: project.hsn_sac ?? null, unit: null, quantity: 1, unitPrice: input.amount, discountPct: 0, taxRate, isService: true }],
     };
@@ -128,7 +147,7 @@ export async function setupAutoBill(ctx: RecordCtx, projectId: string, input: Au
       if (input.forexPct != null)
         await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{forexPct}', to_jsonb($3::numeric)) where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, input.forexPct]);
     }
-    template = { autoBill: { mode: 'time' }, fromTime: { projectId, grouping: input.grouping, rate: input.rate ?? null, forexPct: input.forexPct ?? null } };
+    template = { autoBill: { mode: 'time', billOn: input.billOn }, autoSend, fromTime: { projectId, grouping: input.grouping, rate: input.rate ?? null, forexPct: input.forexPct ?? null } };
     name = `${project.name} — auto-bill time`.slice(0, 150);
   }
 

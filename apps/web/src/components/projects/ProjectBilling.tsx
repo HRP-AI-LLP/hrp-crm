@@ -592,10 +592,11 @@ function AutoBillPanel({ id }: { id: string }) {
       ) : (
         <div className="stack" style={{ padding: '0 12px 12px', gap: 6 }}>
           <div className="small">
-            On — a {p.autoIssue ? 'finalized invoice' : 'draft invoice'} is created <b>{CADENCE[p.frequency] ?? p.frequency}</b>{' '}
+            On — a {p.autoIssue ? 'finalized invoice' : 'draft invoice'} is created <b>{p.frequency === 'monthly' ? (p.billOn === 'month_start' ? 'on the 1st of each month' : 'at each month-end') : (CADENCE[p.frequency] ?? p.frequency)}</b>{' '}
             {p.mode === 'fixed'
               ? <>for <b>{money2(p.amount ?? 0)}</b>{p.taxInclusive ? ' (incl GST)' : p.taxRate ? ` + ${p.taxRate}% GST` : ''}{p.label ? ` — ${p.label}` : ''}</>
               : <>from all unbilled billable time{p.rate ? ` at ${p.rate}/hr` : ''}{p.forexPct ? ` + ${p.forexPct}% forex` : ''}</>}
+            {(p.sendEmail || p.sendWhatsapp) && <>, auto-sent by {[p.sendEmail ? 'email' : null, p.sendWhatsapp ? 'WhatsApp' : null].filter(Boolean).join(' & ')}</>}
             . Next run <b>{date(p.nextDate)}</b>.
           </div>
           {p.lastRunAt && <div className="small muted">Last run {date(p.lastRunAt)}{p.runs ? ` · ${p.runs} invoice${p.runs === 1 ? '' : 's'} so far` : ''}{p.lastDocId ? <> · <Link to={`/o/invoice/${p.lastDocId}`}>view last</Link></> : null}</div>}
@@ -627,6 +628,11 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
   const [gst, setGst] = useState<string>(profile?.taxRate != null ? String(profile.taxRate) : '18');
   const [taxInclusive, setTaxInclusive] = useState<boolean>(profile?.taxInclusive ?? true);
   const [autoIssue, setAutoIssue] = useState<boolean>(profile ? !!profile.autoIssue : false);
+  const [billOn, setBillOn] = useState<string>(profile?.billOn ?? 'month_end');
+  const [sendEmail, setSendEmail] = useState<boolean>(!!profile?.sendEmail);
+  const [sendWhatsapp, setSendWhatsapp] = useState<boolean>(!!profile?.sendWhatsapp);
+  const [waTemplateId, setWaTemplateId] = useState<string>(profile?.waTemplateId ?? '');
+  const waTpls = useQuery({ queryKey: ['books', 'wa-templates'], queryFn: () => get<{ account: boolean; templates: { id: string; name: string; header_type: string | null }[] }>('/api/v1/books/wa-templates'), enabled: sendWhatsapp });
   const [busy, setBusy] = useState(false);
   const pickMode = (m: 'time' | 'fixed') => {
     setMode(m);
@@ -643,6 +649,10 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
         mode,
         frequency,
         autoIssue,
+        billOn,
+        sendEmail,
+        sendWhatsapp,
+        waTemplateId: sendWhatsapp ? (waTemplateId || null) : null,
         paymentTerms: paymentTerms || null,
         currency: currency.trim() ? currency.trim().toUpperCase() : null,
         ...(mode === 'time'
@@ -681,11 +691,19 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
         <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
           <label className="field">How often
             <select value={frequency} onChange={(e) => setFrequency(e.target.value)}>
-              <option value="monthly">Monthly (month-end)</option>
+              <option value="monthly">Monthly</option>
               <option value="weekly">Weekly (Fridays)</option>
               <option value="quarterly">Quarterly</option>
             </select>
           </label>
+          {frequency === 'monthly' && (
+            <label className="field">Raise on
+              <select value={billOn} onChange={(e) => setBillOn(e.target.value)}>
+                <option value="month_start">The 1st of the month</option>
+                <option value="month_end">Month-end</option>
+              </select>
+            </label>
+          )}
           <label className="field">Currency<input type="text" maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} placeholder="INR" /><span className="muted small">non-INR = export, zero-rated under LUT</span></label>
           <label className="field">Payment due
             <select value={paymentTerms} onChange={(e) => setPaymentTerms(e.target.value)}>
@@ -730,8 +748,36 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
         )}
         <label className="row" style={{ gap: 8, alignItems: 'center' }}>
           <input type="checkbox" checked={autoIssue} onChange={(e) => setAutoIssue(e.target.checked)} />
-          <span>Finalize each invoice automatically (assign GST number &amp; post). Leave off to get a draft to review first.</span>
+          <span>Finalize each invoice automatically (assign GST number &amp; post, and apply your saved signature). Leave off to get a draft to review first.</span>
         </label>
+        {autoIssue && (
+          <div className="panel stack" style={{ padding: '8px 12px', gap: 6 }}>
+            <b className="small">Auto-send once issued</b>
+            <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} />
+              <span>Email the invoice (PDF attached) to the customer's contacts</span>
+            </label>
+            <label className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <input type="checkbox" checked={sendWhatsapp} onChange={(e) => setSendWhatsapp(e.target.checked)} />
+              <span>WhatsApp the invoice to the customer's number</span>
+            </label>
+            {sendWhatsapp && (
+              !waTpls.data ? <span className="muted small">Loading templates…</span> : !waTpls.data.account ? (
+                <span className="small bad">No WhatsApp Business account connected — connect one in Settings.</span>
+              ) : waTpls.data.templates.length === 0 ? (
+                <span className="small bad">No approved WhatsApp template. Get an invoice utility template approved in Meta (ideally with a document header for the PDF), then pick it here.</span>
+              ) : (
+                <label className="field">WhatsApp template
+                  <select value={waTemplateId} onChange={(e) => setWaTemplateId(e.target.value)}>
+                    <option value="">Choose a template…</option>
+                    {waTpls.data.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.header_type === 'document' ? ' (with PDF)' : ''}</option>)}
+                  </select>
+                </label>
+              )
+            )}
+            <span className="muted small">Business-initiated WhatsApp needs an approved template (Meta rule); email just needs your mail key configured.</span>
+          </div>
+        )}
       </div>
     </Modal>
   );
