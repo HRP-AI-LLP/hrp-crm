@@ -632,7 +632,7 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
   const [sendEmail, setSendEmail] = useState<boolean>(!!profile?.sendEmail);
   const [sendWhatsapp, setSendWhatsapp] = useState<boolean>(!!profile?.sendWhatsapp);
   const [waTemplateId, setWaTemplateId] = useState<string>(profile?.waTemplateId ?? '');
-  const waTpls = useQuery({ queryKey: ['books', 'wa-templates'], queryFn: () => get<{ account: boolean; templates: { id: string; name: string; header_type: string | null }[] }>('/api/v1/books/wa-templates'), enabled: sendWhatsapp });
+  const waTpls = useQuery({ queryKey: ['books', 'wa-templates'], queryFn: () => get<{ account: boolean; templates: { id: string; name: string; header_type: string | null }[]; pending: { name: string; status: string; reason: string | null }[] }>('/api/v1/books/wa-templates'), enabled: sendWhatsapp });
   const [busy, setBusy] = useState(false);
   const pickMode = (m: 'time' | 'fixed') => {
     setMode(m);
@@ -764,18 +764,24 @@ function AutoBillModal({ id, profile, terms, onClose, onSaved }: { id: string; p
             {sendWhatsapp && (
               !waTpls.data ? <span className="muted small">Loading templates…</span> : !waTpls.data.account ? (
                 <span className="small bad">No WhatsApp Business account connected — connect one in Settings.</span>
-              ) : waTpls.data.templates.length === 0 ? (
-                <div className="stack" style={{ gap: 4 }}>
-                  <span className="small muted">No approved WhatsApp template yet.</span>
-                  <button type="button" className="btn sm" disabled={busy} onClick={async () => { setBusy(true); try { const r = await post<{ status: string }>('/api/v1/books/wa-templates/create-invoice', {}); toast(`Template submitted to WhatsApp (${r.status.toLowerCase()}). It appears here once approved.`); waTpls.refetch(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } }}>Create an invoice template for approval</button>
-                </div>
               ) : (
-                <label className="field">WhatsApp template
-                  <select value={waTemplateId} onChange={(e) => setWaTemplateId(e.target.value)}>
-                    <option value="">Choose a template…</option>
-                    {waTpls.data.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.header_type === 'document' ? ' (with PDF)' : ''}</option>)}
-                  </select>
-                </label>
+                <div className="stack" style={{ gap: 4 }}>
+                  {waTpls.data.templates.length > 0 && (
+                    <label className="field">WhatsApp template
+                      <select value={waTemplateId} onChange={(e) => setWaTemplateId(e.target.value)}>
+                        <option value="">Choose a template…</option>
+                        {waTpls.data.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.header_type === 'document' ? ' (with PDF)' : ''}</option>)}
+                      </select>
+                    </label>
+                  )}
+                  {waTpls.data.pending.map((p) => (
+                    <span key={p.name} className="small muted">Template <b>{p.name}</b> is {p.status.toLowerCase() === 'rejected' ? `rejected by Meta${p.reason ? `: ${p.reason}` : ''}` : `${p.status.toLowerCase()} with Meta — selectable once approved`}.</span>
+                  ))}
+                  {!waTpls.data.templates.some((t) => t.name === 'invoice_ready') && !waTpls.data.pending.some((p) => p.name === 'invoice_ready') && (
+                    <button type="button" className="btn sm" disabled={busy} onClick={async () => { setBusy(true); try { const r = await post<{ status: string }>('/api/v1/books/wa-templates/create-invoice', {}); toast(`Template submitted to WhatsApp (${r.status.toLowerCase()}). It appears here once approved.`); waTpls.refetch(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } }}>Create an invoice template for approval</button>
+                  )}
+                  {waTpls.data.templates.length === 0 && <span className="small muted">No approved template yet — submit one and wait for Meta's approval.</span>}
+                </div>
               )
             )}
             <span className="muted small">Business-initiated WhatsApp needs an approved template (Meta rule); email just needs your mail key configured.</span>

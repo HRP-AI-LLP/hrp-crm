@@ -6,7 +6,7 @@ import { Modal, Spinner, useToast } from '../ui';
 
 type Json = Record<string, any>;
 type Recipients = { invoiceNumber: string | null; buyerName: string | null; buyerEmail: string | null; buyerPhone: string | null; contacts: { id: string; name: string; email: string | null; phone: string | null }[] };
-type Templates = { account: boolean; templates: { id: string; name: string; category: string; header_type: string | null; body_text: string | null }[] };
+type Templates = { account: boolean; templates: { id: string; name: string; category: string; header_type: string | null; body_text: string | null }[]; pending: { name: string; status: string; reason: string | null }[] };
 
 export function SendInvoiceButton({ invoiceId }: { invoiceId: string }) {
   const [open, setOpen] = useState(false);
@@ -144,18 +144,26 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
             </label>
             {!tpl.data ? <Spinner /> : !tpl.data.account ? (
               <p className="small bad">No WhatsApp Business account is connected. Connect one in Settings to send on WhatsApp.</p>
-            ) : tpl.data.templates.length === 0 ? (
-              <div className="stack" style={{ gap: 6 }}>
-                <p className="small muted">No approved WhatsApp template yet. Submit a ready-made invoice template for approval (Meta usually approves in a few minutes), then it appears here. You can still send free text if the customer messaged you in the last 24 hours.</p>
-                <button className="btn sm" disabled={busy} onClick={createTpl}>Create an invoice template for approval</button>
-              </div>
             ) : (
-              <label className="field">Template
-                <select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
-                  <option value="">Free text (24h window only)</option>
-                  {tpl.data.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.header_type === 'document' ? ' (with PDF)' : ''}</option>)}
-                </select>
-              </label>
+              <div className="stack" style={{ gap: 6 }}>
+                {tpl.data.templates.length > 0 && (
+                  <label className="field">Template
+                    <select value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+                      <option value="">Free text (24h window only)</option>
+                      {tpl.data.templates.map((t) => <option key={t.id} value={t.id}>{t.name}{t.header_type === 'document' ? ' (with PDF)' : ''}</option>)}
+                    </select>
+                  </label>
+                )}
+                {tpl.data.pending.map((p) => (
+                  <div key={p.name} className="small muted">
+                    Template <b>{p.name}</b> is {p.status.toLowerCase() === 'rejected' ? `rejected by Meta${p.reason ? `: ${p.reason}` : ''}` : `${p.status.toLowerCase()} with Meta — it becomes selectable here once approved`}.
+                  </div>
+                ))}
+                {!tpl.data.templates.some((t) => t.name === 'invoice_ready') && !tpl.data.pending.some((p) => p.name === 'invoice_ready') && (
+                  <button className="btn sm" disabled={busy} onClick={createTpl}>Create an invoice template for approval</button>
+                )}
+                {tpl.data.templates.length === 0 && <span className="small muted">No approved invoice template yet — submit one above and wait for Meta, or send free text if the customer messaged you in the last 24 hours.</span>}
+              </div>
             )}
           </>
         )}
