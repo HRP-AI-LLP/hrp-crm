@@ -727,7 +727,7 @@ function CodeView({ step, projectId }: { step: Json; projectId: string | null })
     <div className="stack">
       {queued.length ? (
         <>
-          <b>Sent to the coding agent</b>
+          <b>Queued for the coding agent — not committed yet</b>
           <ul className="sd-list">
             {queued.map((q) => (
               <li key={q.id}>
@@ -735,9 +735,14 @@ function CodeView({ step, projectId }: { step: Json; projectId: string | null })
               </li>
             ))}
           </ul>
-          <p className="small muted">
-            Claude Code or Codex picks them up over MCP, implements and tests each, then asks you to verify before committing — follow it in {projectId ? <Link to={`/projects/${projectId}?s_project=agent`}>Project → Coding agent</Link> : 'the project\'s Coding agent tab'}.
-          </p>
+          <div className="notice" style={{ borderColor: 'var(--warn, var(--accent))' }}>
+            <p className="small" style={{ margin: 0 }}>
+              <b>No code is in your repository yet.</b> These stories are <b>queued</b> — a coding agent (Claude Code or Codex, connected over MCP) still has to pick them up, implement and test each, and push the result.
+            </p>
+            <p className="small" style={{ margin: '6px 0 0' }}>
+              Run and track the agent in {projectId ? <Link to={`/projects/${projectId}?s_project=agent`}>Project → Coding agent</Link> : "the project's Coding agent tab"}. Turn on <b>Auto-push</b> there to commit &amp; push automatically, or leave it off to review each item and approve it before it's pushed.
+            </p>
+          </div>
         </>
       ) : items.length ? (
         <>

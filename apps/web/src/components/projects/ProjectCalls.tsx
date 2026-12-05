@@ -723,10 +723,12 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
       if (!/^(audio|video)\//.test(picked.mimeType)) return toast('Pick an audio or video recording', true);
       setBusy(`Downloading ${picked.name} from Google Drive…`);
       const blob = await downloadPicked(picked);
+      // register it as a Drive-backed recording so it shows in the Recordings list (Open in Drive),
+      // and anchor the transcript parts to its file id
+      const reg = await post<Json>(`/api/v1/calls/${id}/recording/drive-ref`, { driveFileId: picked.id, name: picked.name, mime: picked.mimeType, size: picked.sizeBytes });
       setBusy('Reading the recording…');
       const { prepareWavParts } = await import('../../lib/audio');
       const parts = await prepareWavParts(blob);
-      const sessionId = crypto.randomUUID();
       const task = progress.task('Transcribing recording…', parts.total);
       let last: Json | null = null;
       try {
@@ -734,7 +736,7 @@ function Recordings({ id, count, canEdit, hasTranscript, onChanged }: { id: stri
           task.update(p, `Transcribing part ${p + 1} of ${parts.total}`);
           setBusy(`Transcribing part ${p + 1} of ${parts.total}…`);
           const w = parts.part(p);
-          last = await upload<Json>(`/api/v1/calls/${id}/drive-recording/${sessionId}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
+          last = await upload<Json>(`/api/v1/calls/${id}/recordings/${reg.file.id}/parts?index=${p}&total=${parts.total}&offset=${w.offset.toFixed(2)}&speakers=${speakers ? 1 : 0}&analyse=${analyse ? 1 : 0}`, w.blob);
         }
         task.update(parts.total);
       } finally {

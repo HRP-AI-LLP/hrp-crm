@@ -824,6 +824,28 @@ export async function recordingDriveStart(a: CallEnv, eventId: string, meta: { n
   });
 }
 
+/**
+ * Registers a recording the browser picked from Drive (via the Google Picker), trusting the Picker's
+ * metadata so the server needn't re-fetch it — the Picker already proved the file exists and granted
+ * access. Returns the file id to anchor the transcript parts to, and it shows in the Recordings list.
+ */
+export async function saveDriveRecordingRef(a: CallEnv, eventId: string, input: { driveFileId: string; name: string; mime: string; size: number }) {
+  const { saveDriveFile } = await import('./files');
+  return a.db.tx(scopeOf(a), async (tx) => {
+    const ctx = ctxOf(a, tx);
+    await loadCall(ctx, eventId, 'member');
+    const type = input.mime || 'audio/mpeg';
+    if (!DRIVE_MEDIA.test(type)) throw badRequest('That file is not audio or video — pick a call recording.');
+    const f = await saveDriveFile(
+      ctx,
+      { objectKey: 'event', recordId: eventId, name: input.name || 'Recording', contentType: type, sizeBytes: input.size || 1, driveFileId: input.driveFileId, driveLink: `https://drive.google.com/file/d/${input.driveFileId}/view`, kind: 'attachment', description: 'Call recording (Google Drive)' },
+      { system: true },
+    );
+    await tx.query(`update events set status = case when status = 'scheduled' and starts_at < now() then 'done' else status end where tenant_id = $1 and id = $2`, [a.tenantId, eventId]);
+    return { file: { id: f.id, type } };
+  });
+}
+
 /** Registers a recording the browser just uploaded to Drive (kept there, not in R2), ready to transcribe. */
 export async function saveDriveRecording(a: CallEnv, eventId: string, input: { driveFileId: string; name: string; mime: string; size: number }) {
   const { tenantDriveToken, driveMeta } = await import('./drive');
