@@ -4,9 +4,10 @@
  * results — documents, diagrams, backlog, test cases, code — land in the project.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { del, get, patch, post, put } from '../../lib/api';
+import { progress } from '../../lib/progress';
 import { assistSignal, useSuggest } from '../../lib/assist';
 import { relative } from '../../lib/format';
 
@@ -284,6 +285,52 @@ function NewRun({ projectId, onClose, onCreated }: { projectId?: string; onClose
   );
 }
 
+/** The banner shown when a run is paused: Continue (accept the current version), or tick specific
+ *  sent-back documents to rework while accepting the rest, or Stop. */
+function PausedBanner({ id, run, steps, canAct }: { id: string; run: Json; steps: Json[]; canAct: boolean }) {
+  const act = useAct();
+  const flagged = steps.filter((s) => s.status === 'pending' && s.feedback && ['document', 'diagram'].includes(s.kind));
+  const [redo, setRedo] = useState<Set<string>>(() => new Set());
+  const toggle = (sid: string) =>
+    setRedo((p) => {
+      const n = new Set(p);
+      if (n.has(sid)) n.delete(sid);
+      else n.add(sid);
+      return n;
+    });
+  return (
+    <div className="notice" style={{ borderColor: 'var(--warn, var(--accent))' }}>
+      <div className="pre-wrap">{run.error || 'This run is paused — it would keep looping on reviews. Continue to accept the current version and carry on, or stop.'}</div>
+      {flagged.length > 0 && (
+        <div className="stack" style={{ gap: 4, marginTop: 10 }}>
+          <span className="small muted">The reviewer sent these back. Tick any you'd rather have reworked — the rest are accepted as they are:</span>
+          {flagged.map((s) => (
+            <label key={s.id} className="row" style={{ gap: 8, alignItems: 'baseline' }}>
+              <input type="checkbox" checked={redo.has(s.id)} disabled={!canAct} onChange={() => toggle(s.id)} />
+              <span>{s.title}</span>
+              {s.feedback ? <span className="small muted">— {String(s.feedback).slice(0, 140)}</span> : null}
+            </label>
+          ))}
+        </div>
+      )}
+      {canAct && (
+        <div className="row" style={{ gap: 6, marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn primary"
+            onClick={() => act(() => post(`/api/v1/sdlc/runs/${id}/resume`, { action: 'continue', redo: [...redo] }), redo.size ? `Reworking ${redo.size}, accepting the rest` : 'Continuing with the current version')}
+          >
+            {redo.size ? `Rework ${redo.size}, accept the rest` : 'Continue with the current version'}
+          </button>
+          <button type="button" className="btn ghost" onClick={() => confirm('Stop this run? Finished documents stay.') && act(() => post(`/api/v1/sdlc/runs/${id}/resume`, { action: 'stop' }), 'Stopped')}>
+            Stop
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   const act = useAct();
   const { data, isLoading } = useQuery({
@@ -297,6 +344,33 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const steps: Json[] = data?.steps ?? [];
   const pending = steps.filter((s) => s.status === 'pending');
+
+  // show AI-delivery progress in the global bar while the run is working (step N of M)
+  const runTask = useRef<ReturnType<typeof progress.task> | null>(null);
+  const runStatus: string | undefined = data?.run?.status;
+  const stepSig = steps.map((s) => s.status).join(',');
+  useEffect(() => {
+    const working = runStatus === 'running' || runStatus === 'planning';
+    if (!working) {
+      runTask.current?.end();
+      runTask.current = null;
+      return;
+    }
+    const total = steps.length || 1;
+    const doneN = steps.filter((s) => ['approved', 'skipped'].includes(s.status)).length;
+    const current = steps.find((s) => s.status === 'running') ?? steps.find((s) => s.status === 'pending');
+    const lbl = `AI delivery — ${current?.title ?? 'working'} (${Math.min(doneN + 1, total)} of ${total})`;
+    if (!runTask.current) runTask.current = progress.task(lbl, total);
+    runTask.current.update(doneN, lbl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [runStatus, stepSig]);
+  useEffect(
+    () => () => {
+      runTask.current?.end();
+      runTask.current = null;
+    },
+    [],
+  );
   const togglePick = (sid: string) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -377,21 +451,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         <div className="pre-wrap small">{run.goal}</div>
       </details>
       {run.error && run.status === 'failed' && <div className="notice" style={{ borderColor: 'var(--bad)' }}>{run.error}</div>}
-      {(run.status === 'paused' || (run.status === 'cancelled' && /^(Auto-stopped|Paused):/.test(run.error ?? ''))) && (
-        <div className="notice" style={{ borderColor: 'var(--warn, var(--accent))' }}>
-          <div className="pre-wrap">{run.error || 'This run is paused — it would keep looping on reviews. Continue to accept the current version and evaluation and carry on, or stop.'}</div>
-          {data.canAct && (
-            <div className="row" style={{ gap: 6, marginTop: 10 }}>
-              <button type="button" className="btn primary" onClick={() => act(() => post(`/api/v1/sdlc/runs/${id}/resume`, { action: 'continue' }), 'Continuing with the current version — moving the delivery forward')}>
-                Continue with the current version
-              </button>
-              <button type="button" className="btn ghost" onClick={() => confirm('Stop this run? Finished documents stay.') && act(() => post(`/api/v1/sdlc/runs/${id}/resume`, { action: 'stop' }), 'Stopped')}>
-                Stop
-              </button>
-            </div>
-          )}
-        </div>
-      )}
+      {(run.status === 'paused' || (run.status === 'cancelled' && /^(Auto-stopped|Paused):/.test(run.error ?? ''))) && <PausedBanner id={id} run={run} steps={steps} canAct={!!data.canAct} />}
       {run.status === 'planning' && (
         <div className="panel panel-body row" style={{ gap: 10 }}>
           <Spinner /> The delivery lead is planning the steps…

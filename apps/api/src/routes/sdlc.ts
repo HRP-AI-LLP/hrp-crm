@@ -76,8 +76,8 @@ export const sdlcRoutes = new Hono<AppEnv>()
   })
   .post('/sdlc/runs/:id/cancel', async (c) => c.json(await run(c, (ctx) => sd.cancelRun(ctx, id(c)))))
   .post('/sdlc/runs/:id/resume', async (c) => {
-    const b = z.object({ action: z.enum(['stop', 'continue']) }).parse(await c.req.json());
-    const r = await run(c, (ctx) => sd.resumePausedRun(ctx, id(c), b.action));
+    const b = z.object({ action: z.enum(['stop', 'continue']), redo: z.array(z.string().uuid()).max(50).optional() }).parse(await c.req.json());
+    const r = await run(c, (ctx) => sd.resumePausedRun(ctx, id(c), b.action, b.redo ?? []));
     if (r.advance) await advance(c, id(c));
     return c.json({ ok: true, status: r.status });
   })

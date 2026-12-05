@@ -464,7 +464,7 @@ export async function cancelRun(ctx: RecordCtx, runId: string) {
  * looping review is approved with its current score — then clears the tripped counters and resumes,
  * so the delivery carries forward to completion.
  */
-export async function resumePausedRun(ctx: RecordCtx, runId: string, action: 'stop' | 'continue') {
+export async function resumePausedRun(ctx: RecordCtx, runId: string, action: 'stop' | 'continue', redoStepIds: string[] = []) {
   const run = await mustAct(ctx, runId);
   // a run auto-stopped by an older guardrail is 'cancelled' with an Auto-stopped/Paused reason — it can
   // still be revived with Continue so a delivery that stopped before this change can be carried forward
@@ -476,10 +476,19 @@ export async function resumePausedRun(ctx: RecordCtx, runId: string, action: 'st
     await ctx.tx.query(`update sdlc_steps set status = 'skipped' where tenant_id = $1 and run_id = $2 and status in ('pending', 'running')`, [ctx.tenantId, runId]);
     return { status: 'cancelled' as const, advance: false };
   }
-  // accept the current versions: documents/diagrams a review sent back keep their last artifact
-  await ctx.tx.query(`update sdlc_steps set status = 'approved', feedback = null, finished_at = coalesce(finished_at, now()) where tenant_id = $1 and run_id = $2 and status = 'pending' and feedback is not null and kind in ('document', 'diagram')`, [ctx.tenantId, runId]);
-  // a looping review is accepted with its current score
-  await ctx.tx.query(`update sdlc_steps set status = 'approved', finished_at = coalesce(finished_at, now()), reviewed_at = coalesce(reviewed_at, now()) where tenant_id = $1 and run_id = $2 and kind = 'review' and status in ('pending', 'awaiting_review') and output is not null`, [ctx.tenantId, runId]);
+  // Partial acceptance: accept the sent-back documents/diagrams the user did NOT mark for redo (they
+  // keep their current artifact). The ones in redoStepIds stay pending with their feedback so they get
+  // reworked, and the review stays pending so it re-reviews — only when nothing is left to redo is the
+  // looping review accepted with its current score and the run carried past the gate.
+  const redo = redoStepIds.filter(Boolean);
+  await ctx.tx.query(
+    `update sdlc_steps set status = 'approved', feedback = null, finished_at = coalesce(finished_at, now())
+       where tenant_id = $1 and run_id = $2 and status = 'pending' and feedback is not null and kind in ('document', 'diagram') and not (id = any($3::uuid[]))`,
+    [ctx.tenantId, runId, redo],
+  );
+  if (!redo.length) {
+    await ctx.tx.query(`update sdlc_steps set status = 'approved', finished_at = coalesce(finished_at, now()), reviewed_at = coalesce(reviewed_at, now()) where tenant_id = $1 and run_id = $2 and kind = 'review' and status in ('pending', 'awaiting_review') and output is not null`, [ctx.tenantId, runId]);
+  }
   await ctx.tx.query(`update sdlc_artifacts set status = 'approved' where tenant_id = $1 and run_id = $2 and step_id in (select id from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'approved' and kind in ('document', 'diagram', 'review'))`, [ctx.tenantId, runId]);
   // clear the counters that tripped and restart the time budget, then carry on
   await ctx.tx.query(`update sdlc_runs set status = 'running', advances = 0, revisions = 0, clock_reset_at = now(), error = null, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId]);

@@ -107,33 +107,44 @@ export const del = <T,>(p: string) => api<T>(p, { method: 'DELETE' });
 
 /** Authenticated file download (e.g. CSV export). Returns response headers for row counts. */
 export async function download(path: string, fallbackName: string, retry = true): Promise<Headers> {
-  const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
-  if (res.status === 401 && retry && (await refreshSession())) return download(path, fallbackName, false);
-  if (!res.ok) {
-    const j = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+  // a labeled task so exports / generated PDFs / reports show real progress in the global bar
+  const task = progress.task(`Preparing ${fallbackName || 'download'}…`);
+  try {
+    const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
+    if (res.status === 401 && retry && (await refreshSession())) return download(path, fallbackName, false);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+    }
+    const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return res.headers;
+  } finally {
+    task.end();
   }
-  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallbackName;
-  const url = URL.createObjectURL(await res.blob());
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  return res.headers;
 }
 
 /** An authenticated text download kept in memory (e.g. a CSV to turn into a PDF report). */
 export async function getText(path: string, retry = true): Promise<{ text: string; headers: Headers }> {
-  const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
-  if (res.status === 401 && retry && (await refreshSession())) return getText(path, false);
-  if (!res.ok) {
-    const j = await res.json().catch(() => ({}));
-    throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+  progress.reqStart();
+  try {
+    const res = await fetch(path, { headers: headers(), credentials: 'same-origin' });
+    if (res.status === 401 && retry && (await refreshSession())) return getText(path, false);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Download failed (${res.status})`);
+    }
+    return { text: await res.text(), headers: res.headers };
+  } finally {
+    progress.reqEnd();
   }
-  return { text: await res.text(), headers: res.headers };
 }
 
 /** Authenticated binary download kept in memory (e.g. a recording streamed from a Drive link). */
