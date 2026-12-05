@@ -23,7 +23,7 @@ export function foundingDoc(constitution?: string | null): [string, string] | nu
 }
 const PERSON_CORE = ['pan', 'aadhaar', 'uan', 'pf'];
 const PARTNER_CORE = ['pan', 'aadhaar', 'din'];
-const MAX = 25 * 1024 * 1024;
+const MAX = 95 * 1024 * 1024;
 
 export function OrgDocuments({ d }: { d: Json }) {
   const q = useQuery({ queryKey: ['organisation', 'documents'], queryFn: () => get<Json>('/api/v1/organisation/documents'), retry: false });
@@ -115,7 +115,7 @@ function DocRow({ doc, onEdit }: { doc: Json; onEdit: () => void }) {
   const [busy, setBusy] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: ['organisation', 'documents'] });
   const send = async (f: File) => {
-    if (f.size > MAX) return toast('Files can be at most 25 MB', true);
+    if (f.size > MAX) return toast('Files can be at most 95 MB', true);
     setBusy(true);
     try {
       await upload(`/api/v1/organisation/documents/${doc.id}/file?name=${encodeURIComponent(f.name)}`, f);
@@ -194,7 +194,7 @@ function DocModal({ doc, kind, personId, userId, kinds, profile, onClose }: { do
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const save = async () => {
-    if (file && file.size > MAX) return toast('Files can be at most 25 MB', true);
+    if (file && file.size > MAX) return toast('Files can be at most 95 MB', true);
     setBusy(true);
     try {
       const body = { ...f, number: f.number || null, label: f.label || null, notes: f.notes || null };
@@ -274,7 +274,7 @@ export function DocSlot({ kind, number, label = 'certificate' }: { kind: string;
   if (q.error || !q.data) return null;
   const doc = ((q.data.documents ?? []) as Json[]).find((d) => !d.personId && !d.userId && d.kind === kind);
   const send = async (f: File) => {
-    if (f.size > MAX) return toast('Files can be at most 25 MB', true);
+    if (f.size > MAX) return toast('Files can be at most 95 MB', true);
     setBusy(true);
     try {
       let id = doc?.id as string | undefined;

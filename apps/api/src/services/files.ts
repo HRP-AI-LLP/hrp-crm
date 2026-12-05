@@ -13,7 +13,10 @@ import { hmacSha256Hex, timingSafeEqual } from '../lib/crypto';
 import { ApiError, badRequest, forbidden, notFound } from '../lib/errors';
 import { loadRow, type RecordCtx } from './records';
 
-export const MAX_FILE_BYTES = 25 * 1024 * 1024;
+// Uploads stream through the Worker (buffered), so the practical ceiling is the Cloudflare per-request
+// body limit (~100 MB); 95 MB keeps a margin. The files table itself now allows far more (migration
+// 0109) for Drive-backed rows, which carry no R2 bytes.
+export const MAX_FILE_BYTES = 95 * 1024 * 1024;
 const DEFAULT_QUOTA_MB = 1024;
 export const FILE_KINDS = ['attachment', 'photo', 'proof', 'signature', 'document'] as const;
 export type FileKind = (typeof FILE_KINDS)[number];

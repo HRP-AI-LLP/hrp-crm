@@ -13,7 +13,7 @@ import { Modal, Spinner, useToast } from '../ui';
 const IDEA_REVIEW_LABEL: Record<string, string> = { key: 'The key documents and the backlog', each: 'Every step', none: 'Only the backlog and the build' };
 
 type Json = Record<string, any>;
-const MAX = 25 * 1024 * 1024;
+const MAX = 95 * 1024 * 1024;
 
 const KINDS: [string, string][] = [
   ['web_app', 'Web application'],
@@ -63,7 +63,7 @@ export function IdeaStudio({ onClose }: { onClose: () => void }) {
     try {
       for (const file of Array.from(list)) {
         if (file.size > MAX) {
-          toast(`${file.name} is over 25 MB`, true);
+          toast(`${file.name} is over 95 MB`, true);
           continue;
         }
         const r = await upload<{ id: string; name: string }>(`/api/v1/sdlc/studio/files?name=${encodeURIComponent(file.name)}`, file);

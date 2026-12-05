@@ -1284,7 +1284,7 @@ const MIME: Record<string, string> = {
   xls: "application/vnd.ms-excel",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
-const MAX_FILE = 25 * 1024 * 1024;
+const MAX_FILE = 95 * 1024 * 1024;
 
 function ImportChat({
   projectId,
@@ -1423,7 +1423,7 @@ function ImportChat({
             ): <b>{result.added} new</b>
             {result.skipped ? `, ${result.skipped} already here` : ""}.
             {result.media
-              ? ` ${result.media} photos, voice notes, videos and documents in the chat; ${result.uploaded} uploaded${result.mediaSkipped ? ` (${result.mediaSkipped} too large or failed — videos over 25 MB stay out)` : ""}.`
+              ? ` ${result.media} photos, voice notes, videos and documents in the chat; ${result.uploaded} uploaded${result.mediaSkipped ? ` (${result.mediaSkipped} too large or failed — videos over 95 MB stay out)` : ""}.`
               : ""}{" "}
             The AI listens to the voice notes, looks at the photos and
             screenshots, reads the PDFs, then reads the chat and proposes tasks,
@@ -1441,7 +1441,7 @@ function ImportChat({
               <li>
                 Send the .zip to yourself (mail, Drive) and choose it below.
                 Photos, screenshots, voice notes and PDFs are read too; each
-                file up to 25 MB.
+                file up to 95 MB.
               </li>
               <li>
                 Later, export again and use <b>Upload newer export</b>: only new

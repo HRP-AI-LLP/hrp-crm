@@ -35,6 +35,12 @@ export interface ChatRequest {
   images?: { mime: 'image/png' | 'image/jpeg' | 'image/webp'; data: string }[];
   /** longer than the default 20 s (reading documents) */
   timeoutMs?: number;
+  /**
+   * For a json request: a check on the parsed output. If it returns false the response is treated as a
+   * provider failure and the next provider is tried — so a model that returns valid-but-empty JSON
+   * (e.g. {"epics":[]}) rotates to a better provider instead of being accepted.
+   */
+  validate?: (parsed: unknown) => boolean;
 }
 
 export interface ChatResult {
@@ -311,7 +317,10 @@ export async function chatWith(providerList: Provider[], req: ChatRequest, onAtt
     try {
       const r = await Promise.race([p.call(req, ctrl.signal), new Promise<never>((_, rej) => ctrl.signal.addEventListener('abort', () => rej(new Error('timeout'))))]);
       if (!r.text.trim()) throw new Error('empty response');
-      if (req.json) extractJson(r.text); // throws → fall through to next provider
+      if (req.json) {
+        const parsed = extractJson(r.text); // throws on unparseable → fall through to next provider
+        if (req.validate && !req.validate(parsed)) throw new Error('response failed validation'); // wrong shape → next provider
+      }
       const result: ChatResult = { ...r, provider: p.tenantOwned ? `${p.kind} (your key)` : p.name, model: p.model, latencyMs: Date.now() - started };
       onAttempt?.({ provider: p.name, kind: p.kind, model: p.model, ok: true, tenantOwned: p.tenantOwned, latencyMs: result.latencyMs, inputTokens: r.inputTokens, outputTokens: r.outputTokens });
       return result;

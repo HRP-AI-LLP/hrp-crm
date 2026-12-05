@@ -236,6 +236,8 @@ export interface TokenSet {
   accessToken: string;
   refreshToken?: string;
   expiresAt: number; // epoch ms
+  /** space-separated scopes the user actually granted (Google returns this on the token response) */
+  scope?: string;
 }
 
 export async function exchangeCode(env: Env, p: OAuthProvider, code: string, redirect: string): Promise<TokenSet> {
@@ -259,7 +261,7 @@ export async function exchangeCode(env: Env, p: OAuthProvider, code: string, red
       method: 'POST',
       body: form({ code, client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }),
     });
-    return { accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (Number(t.expires_in) || 3600) * 1000 };
+    return { accessToken: t.access_token, refreshToken: t.refresh_token, expiresAt: Date.now() + (Number(t.expires_in) || 3600) * 1000, scope: t.scope };
   }
   if (p === 'microsoft') {
     const t = await providerFetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
