@@ -20,6 +20,7 @@ import type { Db, Tx } from '../lib/db';
 import { hasAdmin } from '@synapse/shared';
 import { nextDocumentNumber } from './numbering';
 import { signedFileUrl } from './files';
+import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
 
 const MAX_FAILED = 5;
@@ -31,6 +32,49 @@ export interface PortalPrincipal {
   accountId: string;
   sessionId: string;
   tenantId: string;
+}
+
+/* ─────────────────────────── client project access ─────────────────────────── */
+
+/** Client roles map onto the same access levels the internal project services already enforce. */
+export type PortalRole = 'client_admin' | 'client_collaborator' | 'client_viewer';
+export type PortalLevel = 'manage' | 'member' | 'view';
+const PORTAL_RANK: Record<PortalLevel, number> = { view: 1, member: 2, manage: 3 };
+export function portalRoleLevel(role: string): PortalLevel {
+  return role === 'client_admin' ? 'manage' : role === 'client_collaborator' ? 'member' : 'view';
+}
+
+/** The client projects this portal user may see, with their role. Scoped hard to their own account. */
+export async function portalProjects(tx: Tx, p: PortalPrincipal) {
+  return tx.query<{ id: string; name: string; project_code: string | null; status: string; start_date: string | null; end_date: string | null; role: PortalRole }>(
+    `select pr.id, pr.name, pr.project_code, pr.status, pr.start_date, pr.end_date, m.role
+       from portal_project_members m
+       join projects pr on pr.tenant_id = m.tenant_id and pr.id = m.project_id
+      where m.tenant_id = $1 and m.portal_user_id = $2 and pr.account_id = $3
+        and pr.deleted_at is null and pr.project_kind = 'client'
+      order by pr.name`,
+    [p.tenantId, p.portalUserId, p.accountId],
+  );
+}
+
+/**
+ * Assert the portal user has at least `need` on a project, and that the project is a client project
+ * belonging to their own account. Returns the role + level. Throws notFound (never leaks existence)
+ * when there is no membership, forbidden when the level is too low.
+ */
+export async function portalProjectAccess(tx: Tx, p: PortalPrincipal, projectId: string, need: PortalLevel = 'view'): Promise<{ role: PortalRole; level: PortalLevel }> {
+  const m = await tx.one<{ role: PortalRole }>(
+    `select m.role
+       from portal_project_members m
+       join projects pr on pr.tenant_id = m.tenant_id and pr.id = m.project_id
+      where m.tenant_id = $1 and m.portal_user_id = $2 and m.project_id = $3 and pr.account_id = $4
+        and pr.deleted_at is null and pr.project_kind = 'client'`,
+    [p.tenantId, p.portalUserId, projectId, p.accountId],
+  );
+  if (!m) throw notFound('Project not found');
+  const level = portalRoleLevel(m.role);
+  if (PORTAL_RANK[level] < PORTAL_RANK[need]) throw forbidden(need === 'manage' ? 'Only a client admin can do that' : 'You do not have permission to change this');
+  return { role: m.role, level };
 }
 
 /* ─────────────────────────── staff (admin) side ─────────────────────────── */
@@ -89,6 +133,83 @@ async function issueToken(tx: Tx, tenantId: string, portalUserId: string, kind: 
     [tenantId, portalUserId, await sha256Hex(token), kind, INVITE_TTL_SECONDS],
   );
   return token;
+}
+
+/* ─── staff: client access to a project (client projects only; gated by project 'manage') ─── */
+
+const CLIENT_ROLES: readonly PortalRole[] = ['client_admin', 'client_collaborator', 'client_viewer'];
+
+/** The client (portal) users with access to a project, with role and portal status. */
+export async function listProjectClients(ctx: RecordCtx, projectId: string) {
+  await projectAccess(ctx, projectId, 'member');
+  return ctx.tx.query<{ portal_user_id: string; email: string; full_name: string | null; status: string; role: PortalRole; last_login_at: string | null; created_at: string }>(
+    `select m.portal_user_id, u.email, u.full_name, u.status, m.role, u.last_login_at, m.created_at
+       from portal_project_members m join portal_users u on u.tenant_id = m.tenant_id and u.id = m.portal_user_id
+      where m.tenant_id = $1 and m.project_id = $2 order by u.full_name nulls last, u.email`,
+    [ctx.tenantId, projectId],
+  );
+}
+
+/**
+ * Grant a client access to a project. The project must be a client project linked to a customer
+ * account; the portal user is that account's external login — created & invited if new, reused if it
+ * already exists for the same account. Returns an invite token when a fresh invite was issued.
+ */
+export async function addProjectClient(ctx: RecordCtx, projectId: string, input: { email: string; fullName?: string | null; role?: PortalRole }) {
+  const { project } = await projectAccess(ctx, projectId, 'manage');
+  if (project.project_kind !== 'client') throw badRequest('Client access is only for client projects, not in-house projects');
+  if (!project.account_id) throw badRequest('Link this project to a customer account first, then add client users');
+  const role: PortalRole = CLIENT_ROLES.includes(input.role as PortalRole) ? (input.role as PortalRole) : 'client_viewer';
+  const email = input.email.trim().toLowerCase();
+  if (email.length < 3 || !email.includes('@')) throw badRequest('A valid email is required');
+
+  const existing = await ctx.tx.one<{ id: string; account_id: string; status: string }>(`select id, account_id, status from portal_users where tenant_id = $1 and lower(email) = $2`, [ctx.tenantId, email]);
+  let portalUserId: string;
+  let inviteToken: string | null = null;
+  if (existing) {
+    if (existing.account_id !== project.account_id) throw badRequest('This email already has portal access under a different customer account');
+    portalUserId = existing.id;
+  } else {
+    const u = await ctx.tx.one<{ id: string }>(
+      `insert into portal_users (tenant_id, account_id, email, full_name, status) values ($1, $2, $3, $4, 'invited') returning id`,
+      [ctx.tenantId, project.account_id, email, input.fullName?.trim() || null],
+    );
+    portalUserId = u!.id;
+    inviteToken = await issueToken(ctx.tx, ctx.tenantId, portalUserId, 'invite');
+  }
+  await ctx.tx.query(
+    `insert into portal_project_members (tenant_id, project_id, portal_user_id, role) values ($1, $2, $3, $4)
+       on conflict (tenant_id, project_id, portal_user_id) do update set role = excluded.role`,
+    [ctx.tenantId, projectId, portalUserId, role],
+  );
+  return { portalUserId, email, role, inviteToken, invited: inviteToken != null };
+}
+
+export async function setProjectClientRole(ctx: RecordCtx, projectId: string, portalUserId: string, role: PortalRole) {
+  await projectAccess(ctx, projectId, 'manage');
+  if (!CLIENT_ROLES.includes(role)) throw badRequest('Unknown role');
+  const r = await ctx.tx.one<{ portal_user_id: string }>(`update portal_project_members set role = $4 where tenant_id = $1 and project_id = $2 and portal_user_id = $3 returning portal_user_id`, [ctx.tenantId, projectId, portalUserId, role]);
+  if (!r) throw notFound('This client is not on the project');
+  return { portalUserId, role };
+}
+
+/** Remove a client's access to one project. Their portal login and any other projects are untouched. */
+export async function removeProjectClient(ctx: RecordCtx, projectId: string, portalUserId: string) {
+  await projectAccess(ctx, projectId, 'manage');
+  await ctx.tx.query(`delete from portal_project_members where tenant_id = $1 and project_id = $2 and portal_user_id = $3`, [ctx.tenantId, projectId, portalUserId]);
+  return { ok: true };
+}
+
+/** A fresh one-time link for a client who hasn't set a password yet (invite) or needs a reset. */
+export async function reinviteProjectClient(ctx: RecordCtx, projectId: string, portalUserId: string) {
+  await projectAccess(ctx, projectId, 'manage');
+  const u = await ctx.tx.one<{ id: string; status: string }>(
+    `select u.id, u.status from portal_users u join portal_project_members m on m.tenant_id = u.tenant_id and m.portal_user_id = u.id
+      where u.tenant_id = $1 and m.project_id = $2 and u.id = $3`,
+    [ctx.tenantId, projectId, portalUserId],
+  );
+  if (!u) throw notFound('This client is not on the project');
+  return { portalUserId, kind: u.status === 'active' ? 'reset' : 'invite', token: await issueToken(ctx.tx, ctx.tenantId, portalUserId, u.status === 'active' ? 'reset' : 'invite') };
 }
 
 /* ─────────────────────────── portal (customer) side ─────────────────────────── */

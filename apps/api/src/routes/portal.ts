@@ -17,7 +17,7 @@ import type { AppEnv } from '../env';
 import { notFound, unauthorized } from '../lib/errors';
 import { scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { invitePortalUser, listPortalUsers, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalRefresh, portalSetPassword, portalTicket, portalTickets, resetPortalUser, setPortalUserStatus } from '../services/portal';
+import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
 import { actionEmail, appOrigin, mailerConfigured, sendPlatformMail } from '../services/mailer';
 
 const uuid = z.string().uuid();
@@ -148,4 +148,23 @@ export const portalAdminRoutes = new Hono<AppEnv>()
   .put('/portal-users/:id/status', async (c) => {
     const b = z.object({ status: z.enum(['active', 'disabled']) }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => setPortalUserStatus(rctx(c, tx), qUuid(c), b.status)));
+  })
+  /* client access to a project (managed by the project's team; client projects only) */
+  .get('/projects/:id/clients', async (c) => c.json({ items: await c.var.db.tx(scope(c, true), (tx) => listProjectClients(rctx(c, tx), qUuid(c))) }))
+  .post('/projects/:id/clients', async (c) => {
+    const b = z.object({ email: z.string().trim().min(3).max(254), fullName: z.string().trim().max(160).nullish(), role: z.enum(['client_admin', 'client_collaborator', 'client_viewer']).optional() }).parse(await c.req.json());
+    const r = await c.var.db.tx(scope(c), (tx) => addProjectClient(rctx(c, tx), qUuid(c), b));
+    const emailed = r.inviteToken ? await sendPortalLink(c, r.email, r.inviteToken, 'invite') : false;
+    return c.json({ ...r, emailed }, 201);
+  })
+  .put('/projects/:id/clients/:uid/role', async (c) => {
+    const b = z.object({ role: z.enum(['client_admin', 'client_collaborator', 'client_viewer']) }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => setProjectClientRole(rctx(c, tx), qUuid(c), qUuid(c, 'uid'), b.role)));
+  })
+  .delete('/projects/:id/clients/:uid', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => removeProjectClient(rctx(c, tx), qUuid(c), qUuid(c, 'uid')))))
+  .post('/projects/:id/clients/:uid/reinvite', async (c) => {
+    const r = await c.var.db.tx(scope(c), (tx) => reinviteProjectClient(rctx(c, tx), qUuid(c), qUuid(c, 'uid')));
+    const email = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ email: string }>(`select email from portal_users where tenant_id = $1 and id = $2`, [c.var.tenant.id, r.portalUserId]));
+    const emailed = email ? await sendPortalLink(c, email.email, r.token, r.kind as 'invite' | 'reset') : false;
+    return c.json({ ...r, emailed });
   });
