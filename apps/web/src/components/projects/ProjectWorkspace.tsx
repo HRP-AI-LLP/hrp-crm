@@ -68,9 +68,9 @@ const COMMISSION_HELP: Record<string, string> = {
   profit_after_all: 'Collected − direct costs − team cost − commissions on invoiced / collected',
 };
 
-type Tab = 'overview' | 'docs' | 'tasks' | 'boards' | 'agile' | 'hierarchy' | 'queries' | 'releases' | 'changes' | 'gantt' | 'milestones' | 'calls' | 'whatsapp' | 'agent' | 'delivery' | 'issues' | 'tests' | 'dashboards' | 'time' | 'billing' | 'costs' | 'team' | 'worksetup' | 'automation' | 'rules';
+type Tab = 'overview' | 'docs' | 'tasks' | 'boards' | 'agile' | 'hierarchy' | 'queries' | 'releases' | 'changes' | 'gantt' | 'milestones' | 'calls' | 'whatsapp' | 'agent' | 'delivery' | 'issues' | 'tests' | 'dashboards' | 'time' | 'billing' | 'costs' | 'team' | 'clients' | 'worksetup' | 'automation' | 'rules';
 
-const PROJECT_ICON: Record<string, string> = { docs: 'folder', boards: 'board', hierarchy: 'layers', queries: 'search', tests: 'check', dashboards: 'chart', worksetup: 'gear', automation: 'repeat', overview: 'gauge', tasks: 'check', agile: 'repeat', releases: 'layers', changes: 'contract', gantt: 'board', milestones: 'target', calls: 'video', whatsapp: 'inbox', agent: 'spark', delivery: 'layers', rules: 'contract', issues: 'ticket', time: 'clock', billing: 'rupee', costs: 'wallet', team: 'users' };
+const PROJECT_ICON: Record<string, string> = { docs: 'folder', boards: 'board', hierarchy: 'layers', queries: 'search', tests: 'check', dashboards: 'chart', worksetup: 'gear', automation: 'repeat', overview: 'gauge', tasks: 'check', agile: 'repeat', releases: 'layers', changes: 'contract', gantt: 'board', milestones: 'target', calls: 'video', whatsapp: 'inbox', agent: 'spark', delivery: 'layers', rules: 'contract', issues: 'ticket', time: 'clock', billing: 'rupee', costs: 'wallet', team: 'users', clients: 'users' };
 
 export function ProjectWorkspace({ id }: { id: string }) {
   const { data, isLoading, error } = useQuery({ queryKey: ['project', id], queryFn: () => get<Json>(`/api/v1/projects/${id}`) });
@@ -95,10 +95,10 @@ export function ProjectWorkspace({ id }: { id: string }) {
   const member = manage || data.level === 'member';
   const tabs: [Tab, string][] = [
     ['overview', 'Overview'], ['tasks', 'Tasks'], ['boards', 'Boards'], ['agile', 'Backlog & sprints'], ['hierarchy', 'Epics & hierarchy'], ['queries', 'Queries'], ['releases', 'Releases'], ['gantt', 'Gantt'],
-    ['docs', 'Client documents'], ['milestones', 'Milestones'], ['changes', 'Changes & portal'], ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['delivery', 'AI delivery'], ['rules', 'Rules for the AI'], ['agent', 'Coding agent'], ['issues', 'Issues'], ['tests', 'Test plans'], ['dashboards', 'Dashboards'], ['time', 'Time'],
+    ['docs', 'Client documents'], ['milestones', 'Milestones'], ['changes', 'Changes & portal'], ...(data.project.project_kind === 'client' ? ([['clients', 'Client access']] as [Tab, string][]) : []), ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['delivery', 'AI delivery'], ['rules', 'Rules for the AI'], ['agent', 'Coding agent'], ['issues', 'Issues'], ['tests', 'Test plans'], ['dashboards', 'Dashboards'], ['time', 'Time'],
     ...(manage ? ([['billing', 'Billing']] as [Tab, string][]) : []), ['costs', 'Costs & expenses'], ['team', 'Team'], ['automation', 'Automation'], ['worksetup', 'Work setup'],
   ];
-  const GROUP: Record<string, string> = { overview: 'Work', tasks: 'Work', boards: 'Work', agile: 'Work', hierarchy: 'Work', queries: 'Work', releases: 'Work', gantt: 'Work', docs: 'Delivery', milestones: 'Delivery', changes: 'Delivery', calls: 'Delivery', whatsapp: 'Delivery', agent: 'Delivery', delivery: 'Delivery', rules: 'Delivery', issues: 'Delivery', tests: 'Delivery', dashboards: 'Insights', time: 'People & money', billing: 'People & money', costs: 'People & money', team: 'People & money', automation: 'Settings', worksetup: 'Settings' };
+  const GROUP: Record<string, string> = { overview: 'Work', tasks: 'Work', boards: 'Work', agile: 'Work', hierarchy: 'Work', queries: 'Work', releases: 'Work', gantt: 'Work', docs: 'Delivery', milestones: 'Delivery', changes: 'Delivery', clients: 'Delivery', calls: 'Delivery', whatsapp: 'Delivery', agent: 'Delivery', delivery: 'Delivery', rules: 'Delivery', issues: 'Delivery', tests: 'Delivery', dashboards: 'Insights', time: 'People & money', billing: 'People & money', costs: 'People & money', team: 'People & money', automation: 'Settings', worksetup: 'Settings' };
   return (
     <div style={{ marginBottom: 20 }}>
     <RepoBanner id={id} manage={manage} status={data.project.status} onOpen={() => setTab('worksetup')} />
@@ -143,6 +143,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
           </Suspense>
         )}
         {tab === 'team' && <Team id={id} data={data} manage={manage} />}
+        {tab === 'clients' && <ClientAccess id={id} manage={manage} />}
       </div>
     </SideTabs>
     {item && /^[0-9a-f-]{36}$/i.test(item) && <WorkItemModal projectId={id} id={item} onClose={() => openItem(null)} onOpen={openItem} />}
@@ -1969,6 +1970,153 @@ function Billing({ id }: { id: string }) {
 }
 
 /* ───────────────────────── team ───────────────────────── */
+
+const CLIENT_ROLES: [string, string][] = [
+  ['client_admin', 'Client Admin'],
+  ['client_collaborator', 'Collaborator'],
+  ['client_viewer', 'Viewer'],
+];
+const CLIENT_ROLE_LABEL: Record<string, string> = { client_admin: 'Client Admin', client_collaborator: 'Collaborator', client_viewer: 'Viewer' };
+
+/** Staff panel: grant client (portal) users access to this client project, with a role. */
+function ClientAccess({ id, manage }: { id: string; manage: boolean }) {
+  const act = useAct([['project', id, 'clients']]);
+  const toast = useToast();
+  const { data, isLoading } = useQuery({ queryKey: ['project', id, 'clients'], queryFn: () => get<{ items: Json[] }>(`/api/v1/projects/${id}/clients`) });
+  const [adding, setAdding] = useState(false);
+  const [email, setEmail] = useState('');
+  const [name, setName] = useState('');
+  const [role, setRole] = useState('client_collaborator');
+  const [link, setLink] = useState<{ title: string; intro: string; url: string } | null>(null);
+  const inviteUrl = (token: string) => `${window.location.origin}/customer-portal?token=${token}`;
+
+  const submitAdd = async () => {
+    const r = (await act(() => post<Json>(`/api/v1/projects/${id}/clients`, { email: email.trim(), fullName: name.trim() || null, role }), 'Client added')) as Json | null;
+    if (!r) return;
+    setAdding(false);
+    setEmail('');
+    setName('');
+    setRole('client_collaborator');
+    if (r.inviteToken && !r.emailed) setLink({ title: 'Invitation link', intro: `Send this to ${r.email as string}. It lets them set a portal password and is valid for 7 days.`, url: inviteUrl(r.inviteToken as string) });
+    else if (r.invited && r.emailed) toast(`Invitation emailed to ${r.email as string}`);
+  };
+  const reinvite = async (uid: string, who: string) => {
+    const r = (await act(() => post<Json>(`/api/v1/projects/${id}/clients/${uid}/reinvite`), 'Link created')) as Json | null;
+    if (!r) return;
+    if (!r.emailed) setLink({ title: r.kind === 'reset' ? 'Password reset link' : 'Invitation link', intro: `Send this to ${who}. It is valid for 7 days.`, url: inviteUrl(r.token as string) });
+    else toast(`Link emailed to ${who}`);
+  };
+
+  if (isLoading) return <Spinner />;
+  const items = data?.items ?? [];
+  return (
+    <div className="stack">
+      <p className="small muted" style={{ margin: 0 }}>
+        Give your client access to this project through the customer portal. They sign in separately and only ever see the project(s) you share. <b>Client Admin</b> manages client members and edits work; <b>Collaborator</b> creates and edits work and logs time; <b>Viewer</b> can only look. Clients choose whether to turn on an authenticator app when they sign up.
+      </p>
+      {manage &&
+        (adding ? (
+          <div className="card stack" style={{ padding: 12, gap: 8 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <input type="email" placeholder="client@email.com" value={email} onChange={(e) => setEmail(e.target.value)} style={{ minWidth: 220 }} />
+              <input placeholder="Full name (optional)" value={name} onChange={(e) => setName(e.target.value)} style={{ minWidth: 180 }} />
+              <select value={role} onChange={(e) => setRole(e.target.value)} style={{ width: 'auto' }}>
+                {CLIENT_ROLES.map(([v, l]) => (
+                  <option key={v} value={v}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <button className="btn primary" disabled={!email.includes('@')} onClick={submitAdd}>
+                Send invite
+              </button>
+              <button className="btn sm ghost" onClick={() => setAdding(false)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <button className="btn primary" onClick={() => setAdding(true)}>
+              Add client
+            </button>
+          </div>
+        ))}
+      {items.length === 0 ? (
+        <Empty title="No client access yet">{manage ? 'Add a client by email to invite them to the portal for this project.' : 'No clients have been given access to this project.'}</Empty>
+      ) : (
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Client</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th>Last sign-in</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((c) => (
+              <tr key={c.portal_user_id as string}>
+                <td>
+                  {(c.full_name as string) || '—'}
+                  <div className="muted small">{c.email as string}</div>
+                </td>
+                <td>
+                  {manage ? (
+                    <select value={c.role as string} onChange={(e) => act(() => put(`/api/v1/projects/${id}/clients/${c.portal_user_id}/role`, { role: e.target.value }), 'Role updated')} style={{ width: 'auto' }}>
+                      {CLIENT_ROLES.map(([v, l]) => (
+                        <option key={v} value={v}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    CLIENT_ROLE_LABEL[c.role as string] ?? (c.role as string)
+                  )}
+                </td>
+                <td>
+                  <span className={`pill ${c.status === 'active' ? 'good' : c.status === 'disabled' ? 'bad' : 'warn'}`}>{c.status as string}</span>
+                </td>
+                <td className="muted small">{c.last_login_at ? date(c.last_login_at as string) : '—'}</td>
+                <td>
+                  {manage && (
+                    <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                      <button className="btn sm ghost" onClick={() => reinvite(c.portal_user_id as string, (c.full_name as string) || (c.email as string))} title="Create or email a fresh sign-in link">
+                        {c.status === 'invited' ? 'Resend invite' : 'Reset link'}
+                      </button>
+                      <button
+                        className="btn sm ghost"
+                        onClick={() => {
+                          if (confirm("Remove this client's access to the project? Their portal login and any other projects are kept.")) act(() => del(`/api/v1/projects/${id}/clients/${c.portal_user_id}`), 'Access removed');
+                        }}
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {link && (
+        <Modal title={link.title} onClose={() => setLink(null)} footer={<button className="btn primary" onClick={() => setLink(null)}>Done</button>}>
+          <div className="stack">
+            <p className="small">{link.intro}</p>
+            <input readOnly value={link.url} onFocus={(e) => e.currentTarget.select()} />
+            <div className="row" style={{ justifyContent: 'flex-end' }}>
+              <button className="btn sm" onClick={() => { navigator.clipboard?.writeText(link.url); toast('Copied'); }}>
+                Copy link
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
 
 function Team({ id, data, manage }: { id: string; data: Json; manage: boolean }) {
   const { data: users } = useUsers();
