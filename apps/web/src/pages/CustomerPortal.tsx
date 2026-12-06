@@ -5,7 +5,8 @@
  * refresh cookie at /api/portal), never the staff session. On load it tries /api/portal/refresh; if
  * that fails the visitor sees the login form. ?token=… switches to the set-a-password flow.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import qrcode from 'qrcode-generator';
 
 let portalToken: string | null = null;
 
@@ -36,7 +37,7 @@ async function refreshPortal(): Promise<boolean> {
   }
 }
 
-type Me = { id: string; email: string; name: string | null; account: { id: string; name: string | null } };
+type Me = { id: string; email: string; name: string | null; mfaEnabled: boolean; account: { id: string; name: string | null } };
 type Invoice = { id: string; invoice_number: string | null; doc_type: string; invoice_date: string; due_date: string | null; status: string; grand_total: number; balance_due: number; currency: string };
 
 const money = (n: number, ccy = 'INR') => new Intl.NumberFormat('en-IN', { style: 'currency', currency: ccy, maximumFractionDigits: 2 }).format(n || 0);
@@ -77,7 +78,7 @@ export function CustomerPortalPage() {
         {phase === 'loading' && <p className="muted">Loading…</p>}
         {phase === 'activate' && <ActivateForm token={token!} />}
         {phase === 'login' && <LoginForm onIn={(m) => { setMe(m); setPhase('in'); }} />}
-        {phase === 'in' && me && <PortalHome me={me} onOut={() => { portalToken = null; setMe(null); setPhase('login'); }} />}
+        {phase === 'in' && me && <PortalHome me={me} onMe={setMe} onOut={() => { portalToken = null; setMe(null); setPhase('login'); }} />}
       </div>
     </div>
   );
@@ -86,14 +87,17 @@ export function CustomerPortalPage() {
 function LoginForm({ onIn }: { onIn: (m: Me) => void }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [mfa, setMfa] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
     setBusy(true);
     setErr(null);
     try {
-      const r = await pfetch<{ accessToken: string }>('/api/portal/login', { method: 'POST', body: { email, password } });
-      portalToken = r.accessToken;
+      const r = await pfetch<{ accessToken?: string; mfaRequired?: boolean }>('/api/portal/login', { method: 'POST', body: { email, password, code: code.trim() || undefined } });
+      if (r.mfaRequired) { setMfa(true); setBusy(false); return; }
+      portalToken = r.accessToken!;
       onIn(await pfetch<Me>('/api/portal/me'));
     } catch (e) {
       setErr((e as Error).message);
@@ -104,12 +108,92 @@ function LoginForm({ onIn }: { onIn: (m: Me) => void }) {
   return (
     <form className="portal-form" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
       <h1>Customer portal</h1>
-      <p className="muted">Sign in to view your invoices and account.</p>
+      <p className="muted">Sign in to view your projects, invoices and account.</p>
       {err && <div className="portal-err">{err}</div>}
-      <label>Email<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
-      <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-      <button className="portal-btn" disabled={busy || !email || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      <label>Email<input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} disabled={mfa} required /></label>
+      <label>Password<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} disabled={mfa} required /></label>
+      {mfa && (
+        <label>Authenticator code<input inputMode="numeric" autoComplete="one-time-code" autoFocus value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code or a recovery code" required /></label>
+      )}
+      <button className="portal-btn" disabled={busy || !email || !password || (mfa && !code)}>{busy ? 'Signing in…' : mfa ? 'Verify & sign in' : 'Sign in'}</button>
+      {mfa && (
+        <button type="button" className="portal-link" onClick={() => { setMfa(false); setCode(''); setErr(null); }}>Back</button>
+      )}
     </form>
+  );
+}
+
+function Qr({ text }: { text: string }) {
+  const svg = useMemo(() => {
+    const q = qrcode(0, 'M');
+    q.addData(text);
+    q.make();
+    return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+  }, [text]);
+  // generated locally from the otpauth URI; never sent to a third-party QR service
+  return <div className="portal-qr" role="img" aria-label="QR code for your authenticator app" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+
+function Security({ me, onMe }: { me: Me; onMe: (m: Me) => void }) {
+  const [setup, setSetup] = useState<{ secret: string; uri: string } | null>(null);
+  const [code, setCode] = useState('');
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [disabling, setDisabling] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<void>) => { setErr(null); setBusy(true); try { await fn(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
+  const begin = () => run(async () => setSetup(await pfetch<{ secret: string; uri: string }>('/api/portal/mfa/setup', { method: 'POST' })));
+  const enable = () => run(async () => { const r = await pfetch<{ recoveryCodes: string[] }>('/api/portal/mfa/enable', { method: 'POST', body: { code: code.trim() } }); setCodes(r.recoveryCodes); setSetup(null); setCode(''); onMe(await pfetch<Me>('/api/portal/me')); });
+  const disable = () => run(async () => { await pfetch('/api/portal/mfa/disable', { method: 'POST', body: { code: code.trim() } }); setDisabling(false); setCode(''); onMe(await pfetch<Me>('/api/portal/me')); });
+
+  if (codes)
+    return (
+      <div className="portal-panel">
+        <h2>Save your recovery codes</h2>
+        <p className="muted">Store these somewhere safe. Each one works once to sign in if you lose your authenticator app.</p>
+        <div className="portal-codes">{codes.map((c) => <code key={c}>{c}</code>)}</div>
+        <button className="portal-btn" onClick={() => setCodes(null)}>Done</button>
+      </div>
+    );
+  return (
+    <div>
+      <div className="portal-row"><h2>Two-factor sign-in</h2><span className={me.mfaEnabled ? 'portal-tag on' : 'portal-tag'}>{me.mfaEnabled ? 'On' : 'Off'}</span></div>
+      {err && <div className="portal-err">{err}</div>}
+      {!me.mfaEnabled && !setup && (
+        <div className="portal-panel">
+          <p className="muted">Add an authenticator app (Google Authenticator, Authy, 1Password and the like) for a one-time code at sign-in. This is optional — you choose whether to use it.</p>
+          <button className="portal-btn" disabled={busy} onClick={begin}>{busy ? '…' : 'Set up authenticator app'}</button>
+        </div>
+      )}
+      {!me.mfaEnabled && setup && (
+        <div className="portal-panel">
+          <p className="muted">Scan this with your authenticator app, or enter the key by hand, then type the 6-digit code to turn it on.</p>
+          <Qr text={setup.uri} />
+          <label>Setup key<input readOnly value={setup.secret} onFocus={(e) => e.currentTarget.select()} /></label>
+          <label>Code from your app<input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit code" /></label>
+          <div className="portal-row">
+            <button className="portal-btn" disabled={busy || code.trim().length < 6} onClick={enable}>{busy ? '…' : 'Turn on'}</button>
+            <button className="portal-link" onClick={() => { setSetup(null); setCode(''); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+      {me.mfaEnabled && !disabling && (
+        <div className="portal-panel">
+          <p className="muted">An authenticator app is protecting your sign-in.</p>
+          <button className="portal-btn sm" onClick={() => setDisabling(true)}>Turn off</button>
+        </div>
+      )}
+      {me.mfaEnabled && disabling && (
+        <div className="portal-panel">
+          <p className="muted">Enter a current code or a recovery code to turn two-factor off.</p>
+          <label>Code<input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="6-digit or recovery code" /></label>
+          <div className="portal-row">
+            <button className="portal-btn" disabled={busy || code.trim().length < 6} onClick={disable}>{busy ? '…' : 'Turn off two-factor'}</button>
+            <button className="portal-link" onClick={() => { setDisabling(false); setCode(''); }}>Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -155,15 +239,15 @@ function ActivateForm({ token }: { token: string }) {
 type Order = { id: string; order_number: string | null; status: string; fulfilment_status: string; payment_status: string; order_date: string; expected_delivery_date: string | null; grand_total: number; currency: string };
 type Ticket = { id: string; ticket_number: string | null; name: string; status: string; priority: string; created_at: string };
 type Doc = { id: string; name: string; content_type: string; size: number; kind: string; object_key: string; created_at: string };
-type Tab = 'invoices' | 'orders' | 'tickets' | 'documents';
+type Tab = 'invoices' | 'orders' | 'tickets' | 'documents' | 'security';
 
-function PortalHome({ me, onOut }: { me: Me; onOut: () => void }) {
+function PortalHome({ me, onMe, onOut }: { me: Me; onMe: (m: Me) => void; onOut: () => void }) {
   const [tab, setTab] = useState<Tab>('invoices');
   const logout = async () => {
     await pfetch('/api/portal/logout', { method: 'POST' }).catch(() => {});
     onOut();
   };
-  const TABS: [Tab, string][] = [['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['documents', 'Documents']];
+  const TABS: [Tab, string][] = [['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['documents', 'Documents'], ['security', 'Security']];
   return (
     <div>
       <div className="portal-top">
@@ -182,6 +266,7 @@ function PortalHome({ me, onOut }: { me: Me; onOut: () => void }) {
       {tab === 'orders' && <Orders />}
       {tab === 'tickets' && <Tickets />}
       {tab === 'documents' && <Documents />}
+      {tab === 'security' && <Security me={me} onMe={onMe} />}
     </div>
   );
 }
@@ -352,6 +437,12 @@ const portalCss = `
 .portal-panel label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#475569}
 .portal-panel input,.portal-panel select,.portal-panel textarea{padding:9px 11px;border:1px solid #cbd5e1;border-radius:9px;font-size:14px;font-family:inherit}
 .portal-btn.sm{padding:7px 12px;font-size:13px}
+.portal-panel h2{font-size:16px;margin:0}
+.portal-qr{align-self:center;width:180px;height:180px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:6px}
+.portal-qr svg{width:100%;height:100%;display:block}
+.portal-codes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.portal-codes code{background:#0b1120;color:#e2e8f0;border-radius:8px;padding:8px 10px;font-size:14px;letter-spacing:.06em;text-align:center}
+.portal-tag.on{background:#dcfce7;color:#166534}
 .muted{color:#64748b}
 @media (prefers-color-scheme:dark){.portal-wrap{background:#0b1120;color:#e2e8f0}.portal-card{background:#111827;border-color:#1f2937}.portal-kpi>div,.portal-form input,.portal-panel,.portal-panel input,.portal-panel select,.portal-panel textarea{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-table th{color:#94a3b8}.portal-tabs{border-color:#1f2937}}
 `;

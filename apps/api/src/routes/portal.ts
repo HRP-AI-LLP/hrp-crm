@@ -17,7 +17,7 @@ import type { AppEnv } from '../env';
 import { notFound, unauthorized } from '../lib/errors';
 import { scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalOrder, portalOrders, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
+import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalMfaDisable, portalMfaEnable, portalMfaSetup, portalOrder, portalOrders, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
 import { actionEmail, appOrigin, mailerConfigured, sendPlatformMail } from '../services/mailer';
 
 const uuid = z.string().uuid();
@@ -59,8 +59,9 @@ const portalAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 /* public: login + set-password (no portal session yet) */
 export const portalPublicRoutes = new Hono<AppEnv>()
   .post('/portal/login', async (c) => {
-    const b = z.object({ email: z.string().trim().min(3).max(254), password: z.string().min(1).max(200) }).parse(await c.req.json());
-    const r = await portalLogin(c.env, c.var.db, c.var.tenant.id, b.email, b.password, { ua: c.req.header('user-agent') ?? null, ip: clientIp(c) });
+    const b = z.object({ email: z.string().trim().min(3).max(254), password: z.string().min(1).max(200), code: z.string().trim().max(40).optional() }).parse(await c.req.json());
+    const r = await portalLogin(c.env, c.var.db, c.var.tenant.id, b.email, b.password, { ua: c.req.header('user-agent') ?? null, ip: clientIp(c) }, b.code ?? null);
+    if ('mfaRequired' in r) return c.json({ mfaRequired: true });
     setPortalRefresh(c, r.refresh);
     return c.json({ accessToken: r.accessToken, user: r.user });
   })
@@ -81,6 +82,7 @@ export const portalPublicRoutes = new Hono<AppEnv>()
 export const portalAuthedRoutes = new Hono<AppEnv>()
   .use('/portal/me', portalAuth)
   .use('/portal/logout', portalAuth)
+  .use('/portal/mfa/*', portalAuth)
   .use('/portal/invoices', portalAuth)
   .use('/portal/invoices/*', portalAuth)
   .get('/portal/me', async (c) => c.json(await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalMe(tx, portalOf(c)))))
@@ -88,6 +90,15 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
     const r = await portalLogout(c.var.db, portalOf(c));
     deleteCookie(c, portalCookie(c), { path: '/api/portal' });
     return c.json(r);
+  })
+  .post('/portal/mfa/setup', async (c) => c.json(await portalMfaSetup(c.env, c.var.db, portalOf(c))))
+  .post('/portal/mfa/enable', async (c) => {
+    const b = z.object({ code: z.string().trim().min(6).max(40) }).parse(await c.req.json());
+    return c.json(await portalMfaEnable(c.env, c.var.db, portalOf(c), b.code));
+  })
+  .post('/portal/mfa/disable', async (c) => {
+    const b = z.object({ code: z.string().trim().min(6).max(40) }).parse(await c.req.json());
+    return c.json(await portalMfaDisable(c.env, c.var.db, portalOf(c), b.code));
   })
   .get('/portal/invoices', async (c) => c.json({ items: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalInvoices(tx, portalOf(c))) }))
   .get('/portal/invoices/:id', async (c) => {

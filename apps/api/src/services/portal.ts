@@ -13,7 +13,8 @@
  */
 import { hashPassword, passwordPolicyError, verifyPassword } from '@synapse/shared';
 import { badRequest, forbidden, notFound, unauthorized } from '../lib/errors';
-import { randomToken, sha256Hex } from '../lib/crypto';
+import { decryptSecret, encryptSecret, randomToken, sha256Hex } from '../lib/crypto';
+import { newTotpSecret, otpauthUri, recoveryCodes, verifyTotp } from '../lib/totp';
 import { REFRESH_TTL_SECONDS, signPortalToken, verifyPortalToken } from '../lib/jwt';
 import type { Env } from '../env';
 import type { Db, Tx } from '../lib/db';
@@ -231,11 +232,11 @@ export async function portalSetPassword(db: Db, tenantId: string, tokenPlain: st
   });
 }
 
-export async function portalLogin(env: Env, db: Db, tenantId: string, email: string, password: string, meta: { ua?: string | null; ip?: string | null }) {
+export async function portalLogin(env: Env, db: Db, tenantId: string, email: string, password: string, meta: { ua?: string | null; ip?: string | null }, code?: string | null) {
   const fail = unauthorized(`Invalid email or password. After ${MAX_FAILED} failed attempts sign-in is paused for ${LOCK_MINUTES} minutes.`);
-  const { token, refresh, accountId, userId, name } = await db.tx({ tenantId }, async (tx) => {
-    const u = await tx.one<{ id: string; account_id: string; password_hash: string | null; status: string; full_name: string | null; locked_until: Date | null; failed_logins: number }>(
-      `select id, account_id, password_hash, status, full_name, locked_until, failed_logins from portal_users where tenant_id = $1 and lower(email) = $2 for update`,
+  const result = await db.tx({ tenantId }, async (tx) => {
+    const u = await tx.one<{ id: string; account_id: string; password_hash: string | null; status: string; full_name: string | null; locked_until: Date | null; failed_logins: number; totp_enabled: boolean; totp_secret: string | null; totp_last_step: string | number | null; totp_recovery_hashes: string[] }>(
+      `select id, account_id, password_hash, status, full_name, locked_until, failed_logins, totp_enabled, totp_secret, totp_last_step, totp_recovery_hashes from portal_users where tenant_id = $1 and lower(email) = $2 for update`,
       [tenantId, email.trim().toLowerCase()],
     );
     if (u && (u.locked_until && new Date(u.locked_until).getTime() > Date.now())) throw fail;
@@ -249,6 +250,11 @@ export async function portalLogin(env: Env, db: Db, tenantId: string, email: str
       }
       throw fail;
     }
+    // password ok — if the client turned on an authenticator, require a code before issuing a session
+    if (u.totp_enabled) {
+      if (!code) return { mfaRequired: true as const };
+      if (!(await verifyPortalTotp(env, tenantId, u, code, tx))) throw unauthorized('That code is not right. Enter the current 6-digit code or a recovery code.');
+    }
     await tx.query(`update portal_users set failed_logins = 0, locked_until = null, last_login_at = now() where tenant_id = $1 and id = $2`, [tenantId, u.id]);
     const refresh = randomToken(32);
     const s = await tx.one<{ id: string }>(
@@ -256,9 +262,10 @@ export async function portalLogin(env: Env, db: Db, tenantId: string, email: str
       [tenantId, u.id, await sha256Hex(refresh), REFRESH_TTL_SECONDS, meta.ua?.slice(0, 300) ?? null, meta.ip ?? null],
     );
     const token = await signPortalToken(env.JWT_SECRET, { sub: u.id, tid: tenantId, acc: u.account_id, sid: s!.id });
-    return { token, refresh, accountId: u.account_id, userId: u.id, name: u.full_name };
+    return { mfaRequired: false as const, token, refresh, accountId: u.account_id, userId: u.id, name: u.full_name };
   });
-  return { accessToken: token, refresh, user: { id: userId, name, accountId } };
+  if (result.mfaRequired) return { mfaRequired: true as const };
+  return { accessToken: result.token, refresh: result.refresh, user: { id: result.userId, name: result.name, accountId: result.accountId } };
 }
 
 /** Rotate a portal refresh token and issue a fresh access token (mirrors the staff refresh flow). */
@@ -301,10 +308,72 @@ export async function portalLogout(db: Db, p: PortalPrincipal) {
 }
 
 export async function portalMe(tx: Tx, p: PortalPrincipal) {
-  const u = await tx.one<{ id: string; email: string; full_name: string | null; account_id: string }>(`select id, email, full_name, account_id from portal_users where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId]);
+  const u = await tx.one<{ id: string; email: string; full_name: string | null; account_id: string; totp_enabled: boolean }>(`select id, email, full_name, account_id, totp_enabled from portal_users where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId]);
   if (!u) throw notFound('Portal user not found');
   const acc = await tx.one<{ name: string }>(`select name from accounts where tenant_id = $1 and id = $2`, [p.tenantId, p.accountId]);
-  return { id: u.id, email: u.email, name: u.full_name, account: { id: u.account_id, name: acc?.name ?? null } };
+  return { id: u.id, email: u.email, name: u.full_name, mfaEnabled: u.totp_enabled, account: { id: u.account_id, name: acc?.name ?? null } };
+}
+
+/* ─────────────────────────── portal self-service TOTP (optional) ─────────────────────────── */
+
+const portalMfaAad = (tenantId: string, portalUserId: string) => `${tenantId}:portal:${portalUserId}:mfa`;
+
+type PortalTotpRow = { id: string; totp_secret: string | null; totp_last_step: string | number | null; totp_recovery_hashes: string[] };
+
+/** Verify a 6-digit TOTP (with replay guard) or a one-time recovery code. Consumes what it uses. */
+async function verifyPortalTotp(env: Env, tenantId: string, u: PortalTotpRow, code: string, tx: Tx): Promise<boolean> {
+  const c = code.replace(/\s+/g, '');
+  if (/^\d{6}$/.test(c) && u.totp_secret && env.DATA_ENCRYPTION_KEY) {
+    const secret = await decryptSecret(env.DATA_ENCRYPTION_KEY, u.totp_secret, portalMfaAad(tenantId, u.id));
+    const step = await verifyTotp(secret, c);
+    if (step === null) return false;
+    if (u.totp_last_step !== null && step <= Number(u.totp_last_step)) return false; // already used
+    await tx.query(`update portal_users set totp_last_step = $3 where tenant_id = $1 and id = $2`, [tenantId, u.id, step]);
+    return true;
+  }
+  const h = await sha256Hex(c);
+  if ((u.totp_recovery_hashes ?? []).includes(h)) {
+    await tx.query(`update portal_users set totp_recovery_hashes = array_remove(totp_recovery_hashes, $3) where tenant_id = $1 and id = $2`, [tenantId, u.id, h]);
+    return true;
+  }
+  return false;
+}
+
+/** Begin enrolment: store a pending (not-yet-enabled) secret and return it + an otpauth:// URI for the QR. */
+export async function portalMfaSetup(env: Env, db: Db, p: PortalPrincipal) {
+  if (!env.DATA_ENCRYPTION_KEY) throw badRequest('An authenticator app is not available on this workspace yet');
+  const u = await db.tx({ tenantId: p.tenantId, readOnly: true }, (tx) => tx.one<{ email: string; totp_enabled: boolean }>(`select email, totp_enabled from portal_users where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId]));
+  if (!u) throw notFound('Portal user not found');
+  if (u.totp_enabled) throw badRequest('An authenticator is already on');
+  const secret = newTotpSecret();
+  const cipher = await encryptSecret(env.DATA_ENCRYPTION_KEY, secret, portalMfaAad(p.tenantId, p.portalUserId));
+  await db.tx({ tenantId: p.tenantId }, (tx) => tx.query(`update portal_users set totp_secret = $3, totp_last_step = null where tenant_id = $1 and id = $2 and totp_enabled = false`, [p.tenantId, p.portalUserId, cipher]));
+  return { secret, uri: otpauthUri(secret, u.email, 'SanchalanOS portal') };
+}
+
+/** Confirm enrolment with a code; turns it on and returns one-time recovery codes (shown once). */
+export async function portalMfaEnable(env: Env, db: Db, p: PortalPrincipal, code: string) {
+  return db.tx({ tenantId: p.tenantId }, async (tx) => {
+    const u = await tx.one<PortalTotpRow & { totp_enabled: boolean }>(`select id, totp_enabled, totp_secret, totp_last_step, totp_recovery_hashes from portal_users where tenant_id = $1 and id = $2 for update`, [p.tenantId, p.portalUserId]);
+    if (!u) throw notFound('Portal user not found');
+    if (u.totp_enabled) throw badRequest('An authenticator is already on');
+    if (!u.totp_secret) throw badRequest('Start the setup first');
+    if (!(await verifyPortalTotp(env, p.tenantId, u, code, tx))) throw badRequest('That code is not right — enter the current 6-digit code from your app');
+    const codes = recoveryCodes();
+    await tx.query(`update portal_users set totp_enabled = true, totp_recovery_hashes = $3 where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId, await Promise.all(codes.map((x) => sha256Hex(x)))]);
+    return { recoveryCodes: codes };
+  });
+}
+
+/** Turn the authenticator off. Requires a current code or a recovery code so a stray session can't. */
+export async function portalMfaDisable(env: Env, db: Db, p: PortalPrincipal, code: string) {
+  return db.tx({ tenantId: p.tenantId }, async (tx) => {
+    const u = await tx.one<PortalTotpRow & { totp_enabled: boolean }>(`select id, totp_enabled, totp_secret, totp_last_step, totp_recovery_hashes from portal_users where tenant_id = $1 and id = $2 for update`, [p.tenantId, p.portalUserId]);
+    if (!u || !u.totp_enabled) throw badRequest('Two-factor is not on');
+    if (!(await verifyPortalTotp(env, p.tenantId, u, code, tx))) throw badRequest('Enter a current code or a recovery code to turn it off');
+    await tx.query(`update portal_users set totp_enabled = false, totp_secret = null, totp_recovery_hashes = '{}', totp_last_step = null where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId]);
+    return { ok: true };
+  });
 }
 
 /** The customer's own invoices (issued only — never drafts). Scoped hard to the portal user's account. */
