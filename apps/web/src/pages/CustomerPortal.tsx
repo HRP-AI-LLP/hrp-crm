@@ -239,15 +239,15 @@ function ActivateForm({ token }: { token: string }) {
 type Order = { id: string; order_number: string | null; status: string; fulfilment_status: string; payment_status: string; order_date: string; expected_delivery_date: string | null; grand_total: number; currency: string };
 type Ticket = { id: string; ticket_number: string | null; name: string; status: string; priority: string; created_at: string };
 type Doc = { id: string; name: string; content_type: string; size: number; kind: string; object_key: string; created_at: string };
-type Tab = 'invoices' | 'orders' | 'tickets' | 'documents' | 'security';
+type Tab = 'projects' | 'invoices' | 'orders' | 'tickets' | 'documents' | 'security';
 
 function PortalHome({ me, onMe, onOut }: { me: Me; onMe: (m: Me) => void; onOut: () => void }) {
-  const [tab, setTab] = useState<Tab>('invoices');
+  const [tab, setTab] = useState<Tab>('projects');
   const logout = async () => {
     await pfetch('/api/portal/logout', { method: 'POST' }).catch(() => {});
     onOut();
   };
-  const TABS: [Tab, string][] = [['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['documents', 'Documents'], ['security', 'Security']];
+  const TABS: [Tab, string][] = [['projects', 'Projects'], ['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['documents', 'Documents'], ['security', 'Security']];
   return (
     <div>
       <div className="portal-top">
@@ -262,6 +262,7 @@ function PortalHome({ me, onMe, onOut }: { me: Me; onMe: (m: Me) => void; onOut:
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>
         ))}
       </div>
+      {tab === 'projects' && <Projects />}
       {tab === 'invoices' && <Invoices />}
       {tab === 'orders' && <Orders />}
       {tab === 'tickets' && <Tickets />}
@@ -408,6 +409,266 @@ function Documents() {
   );
 }
 
+/* ─────────────────────────── client project workspace ─────────────────────────── */
+
+type PProjectRow = { id: string; name: string; project_code: string | null; status: string; start_date: string | null; end_date: string | null; role: string };
+type PProject = { id: string; name: string; project_code: string | null; work_key: string | null; status: string; start_date: string | null; end_date: string | null; description: string | null; role: string };
+type WItem = { id: string; task_number: number; work_type: string; name: string; status: string; state: string | null; priority: string; assigneeNames: string[]; start_date: string | null; due_date: string | null; progress: number; story_points: number | null; sprint_id: string | null; epic_id: string | null; release_id: string | null; milestone_id: string | null };
+
+const WSTAT: Record<string, string> = { open: 'Open', in_progress: 'In progress', review: 'Review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' };
+const WTYPE: Record<string, string> = { epic: 'Epic', story: 'Story', task: 'Task', bug: 'Bug', feature: 'Feature', spike: 'Spike', chore: 'Chore', subtask: 'Subtask' };
+const ROLE_LABEL: Record<string, string> = { manager: 'Manager', member: 'Member', viewer: 'Viewer', client_admin: 'Client Admin', client_collaborator: 'Collaborator', client_viewer: 'Viewer' };
+const itemKey = (wk: string | null, n: number) => (wk ? `${wk}-${n}` : `#${n}`);
+
+function useObj<T>(path: string) {
+  const [data, setData] = useState<T | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let on = true;
+    pfetch<T>(path).then((r) => on && setData(r)).catch((e) => on && setErr((e as Error).message));
+    return () => { on = false; };
+  }, [path]);
+  return { data, err };
+}
+
+function Projects() {
+  const { data, err } = useObj<{ items: PProjectRow[] }>('/api/portal/projects');
+  const [open, setOpen] = useState<string | null>(null);
+  if (open) return <ProjectView id={open} onBack={() => setOpen(null)} />;
+  return (
+    <>
+      {err && <div className="portal-err">{err}</div>}
+      {!data ? <p className="muted">Loading…</p> : data.items.length === 0 ? <p className="muted">No projects have been shared with you yet.</p> : (
+        <div className="portal-proj-grid">
+          {data.items.map((p) => (
+            <button key={p.id} className="portal-proj" onClick={() => setOpen(p.id)}>
+              <b>{p.name}</b>
+              <span className="muted">{p.project_code ?? ''} · {p.status.replace(/_/g, ' ')}</span>
+              <span className="portal-tag">{ROLE_LABEL[p.role] ?? p.role}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
+type Mod = 'tasks' | 'board' | 'sprints' | 'epics' | 'queries' | 'releases' | 'gantt' | 'milestones' | 'time' | 'team';
+const MODS: [Mod, string][] = [['tasks', 'Tasks'], ['board', 'Boards'], ['sprints', 'Backlog & sprints'], ['epics', 'Epics'], ['queries', 'Queries'], ['releases', 'Releases'], ['gantt', 'Gantt'], ['milestones', 'Milestones'], ['time', 'Time'], ['team', 'Team']];
+
+function ProjectView({ id, onBack }: { id: string; onBack: () => void }) {
+  const { data: proj, err } = useObj<PProject>(`/api/portal/projects/${id}`);
+  const [mod, setMod] = useState<Mod>('tasks');
+  const wk = proj?.work_key ?? null;
+  return (
+    <div>
+      <div className="portal-row"><button className="portal-link" onClick={onBack}>← Projects</button></div>
+      {err && <div className="portal-err">{err}</div>}
+      {!proj ? <p className="muted">Loading…</p> : (
+        <>
+          <div className="portal-top"><div><h1>{proj.name}</h1><p className="muted">{proj.project_code ?? ''} · {proj.status.replace(/_/g, ' ')} · you are {ROLE_LABEL[proj.role] ?? proj.role}</p></div></div>
+          <div className="portal-pm">
+            <nav>{MODS.map(([k, l]) => <button key={k} className={mod === k ? 'on' : ''} onClick={() => setMod(k)}>{l}</button>)}</nav>
+            <div className="portal-pm-body">
+              {mod === 'tasks' && <Tasks id={id} wk={wk} />}
+              {mod === 'board' && <Boards id={id} wk={wk} />}
+              {mod === 'sprints' && <Sprints id={id} wk={wk} />}
+              {mod === 'epics' && <Epics id={id} wk={wk} />}
+              {mod === 'queries' && <Queries id={id} />}
+              {mod === 'releases' && <Releases id={id} />}
+              {mod === 'gantt' && <Gantt id={id} wk={wk} />}
+              {mod === 'milestones' && <Milestones id={id} />}
+              {mod === 'time' && <Time id={id} />}
+              {mod === 'team' && <TeamView id={id} />}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function ItemRow({ it, wk }: { it: WItem; wk: string | null }) {
+  return (
+    <tr>
+      <td className="mono">{itemKey(wk, it.task_number)}</td>
+      <td>{WTYPE[it.work_type] ?? it.work_type}</td>
+      <td>{it.name}</td>
+      <td><span className={`portal-pill s-${it.status}`}>{WSTAT[it.status] ?? it.status}</span></td>
+      <td>{it.assigneeNames.length ? it.assigneeNames.join(', ') : '—'}</td>
+      <td>{it.due_date ?? '—'}</td>
+    </tr>
+  );
+}
+const ItemTable = ({ items, wk, empty }: { items: WItem[]; wk: string | null; empty: string }) =>
+  items.length === 0 ? <p className="muted">{empty}</p> : (
+    <table className="portal-table"><thead><tr><th>Key</th><th>Type</th><th>Name</th><th>Status</th><th>Assignees</th><th>Due</th></tr></thead><tbody>{items.map((it) => <ItemRow key={it.id} it={it} wk={wk} />)}</tbody></table>
+  );
+
+function Tasks({ id, wk }: { id: string; wk: string | null }) {
+  const { data, err } = useObj<{ items: WItem[] }>(`/api/portal/projects/${id}/tasks`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return <ItemTable items={data.items} wk={wk} empty="No work items yet." />;
+}
+
+function Boards({ id, wk }: { id: string; wk: string | null }) {
+  const { data, err } = useObj<{ boards: { id: string; name: string; columns: { name: string; states?: string[] }[] }[]; items: WItem[] }>(`/api/portal/projects/${id}/board`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  if (!data.boards.length) return <p className="muted">No boards configured.</p>;
+  const colFor = (cols: { states?: string[] }[], it: WItem) => {
+    if (!it.state) return 0;
+    const i = cols.findIndex((c) => (c.states ?? []).includes(it.state!));
+    return i >= 0 ? i : 0;
+  };
+  return (
+    <>
+      {data.boards.map((b) => {
+        const cols = Array.isArray(b.columns) ? b.columns : [];
+        const buckets: WItem[][] = cols.map(() => []);
+        for (const it of data.items) if (it.status !== 'cancelled') buckets[colFor(cols, it)]?.push(it);
+        return (
+          <div key={b.id} className="portal-sub">
+            <h3>{b.name}</h3>
+            <div className="portal-board">
+              {cols.map((c, i) => (
+                <div key={i} className="portal-col">
+                  <div className="portal-col-h">{c.name} <span className="muted">{buckets[i]?.length ?? 0}</span></div>
+                  {(buckets[i] ?? []).map((it) => (
+                    <div key={it.id} className="portal-card2"><span className="mono">{itemKey(wk, it.task_number)}</span> {it.name}</div>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function Sprints({ id, wk }: { id: string; wk: string | null }) {
+  const { data, err } = useObj<{ sprints: { id: string; name: string; goal: string | null; start_date: string; end_date: string; status: string }[]; items: WItem[] }>(`/api/portal/projects/${id}/sprints`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  const backlog = data.items.filter((i) => !i.sprint_id && i.status !== 'done' && i.status !== 'cancelled');
+  return (
+    <>
+      {data.sprints.map((s) => (
+        <div key={s.id} className="portal-sub">
+          <h3>{s.name} <span className="portal-tag">{s.status}</span></h3>
+          <p className="muted">{s.start_date} → {s.end_date}{s.goal ? ` · ${s.goal}` : ''}</p>
+          <ItemTable items={data.items.filter((i) => i.sprint_id === s.id)} wk={wk} empty="No items in this sprint." />
+        </div>
+      ))}
+      <div className="portal-sub"><h3>Backlog</h3><ItemTable items={backlog} wk={wk} empty="Backlog is empty." /></div>
+    </>
+  );
+}
+
+function Epics({ id, wk }: { id: string; wk: string | null }) {
+  const { data, err } = useObj<{ items: { id: string; task_number: number; name: string; status: string; progress: number; due_date: string | null; child_count: number; child_done: number }[] }>(`/api/portal/projects/${id}/epics`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  if (!data.items.length) return <p className="muted">No epics yet.</p>;
+  return (
+    <table className="portal-table"><thead><tr><th>Key</th><th>Epic</th><th>Status</th><th>Children</th><th>Progress</th><th>Due</th></tr></thead><tbody>
+      {data.items.map((e) => (
+        <tr key={e.id}><td className="mono">{itemKey(wk, e.task_number)}</td><td>{e.name}</td><td><span className={`portal-pill s-${e.status}`}>{WSTAT[e.status] ?? e.status}</span></td><td>{e.child_done}/{e.child_count}</td><td>{e.child_count ? Math.round((e.child_done / e.child_count) * 100) : e.progress}%</td><td>{e.due_date ?? '—'}</td></tr>
+      ))}
+    </tbody></table>
+  );
+}
+
+function Queries({ id }: { id: string }) {
+  const { data, err } = useObj<{ items: { id: string; name: string }[] }>(`/api/portal/projects/${id}/queries`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return data.items.length === 0 ? <p className="muted">No shared saved views.</p> : (
+    <ul className="portal-list">{data.items.map((q) => <li key={q.id}>{q.name}</li>)}</ul>
+  );
+}
+
+function Releases({ id }: { id: string }) {
+  const { data, err } = useObj<{ items: { id: string; name: string; version: string | null; target_date: string | null; status: string; released_at: string | null; item_count: number }[] }>(`/api/portal/projects/${id}/releases`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return data.items.length === 0 ? <p className="muted">No releases yet.</p> : (
+    <table className="portal-table"><thead><tr><th>Release</th><th>Version</th><th>Status</th><th>Target</th><th>Released</th><th>Items</th></tr></thead><tbody>
+      {data.items.map((r) => <tr key={r.id}><td>{r.name}</td><td>{r.version ?? '—'}</td><td>{r.status.replace(/_/g, ' ')}</td><td>{r.target_date ?? '—'}</td><td>{r.released_at ?? '—'}</td><td>{r.item_count}</td></tr>)}
+    </tbody></table>
+  );
+}
+
+function Gantt({ id, wk }: { id: string; wk: string | null }) {
+  const { data, err } = useObj<{ items: WItem[] }>(`/api/portal/projects/${id}/gantt`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  if (!data.items.length) return <p className="muted">No scheduled items (give work items a start and due date to see them here).</p>;
+  const t = (d: string) => Date.parse(`${d}T00:00:00Z`);
+  const min = Math.min(...data.items.map((i) => t(i.start_date!)));
+  const max = Math.max(...data.items.map((i) => t(i.due_date!)));
+  const span = Math.max(max - min, 86400000);
+  return (
+    <div className="portal-gantt">
+      {data.items.map((i) => {
+        const left = ((t(i.start_date!) - min) / span) * 100;
+        const width = Math.max(((t(i.due_date!) - t(i.start_date!)) / span) * 100, 1.5);
+        return (
+          <div key={i.id} className="portal-gantt-row">
+            <div className="portal-gantt-label"><span className="mono">{itemKey(wk, i.task_number)}</span> {i.name}</div>
+            <div className="portal-gantt-track"><div className={`portal-gantt-bar s-${i.status}`} style={{ left: `${left}%`, width: `${width}%` }} title={`${i.start_date} → ${i.due_date}`} /></div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Milestones({ id }: { id: string }) {
+  const { data, err } = useObj<{ items: { id: string; name: string; start_date: string | null; due_date: string | null; status: string; task_count: number; task_done: number }[] }>(`/api/portal/projects/${id}/milestones`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return data.items.length === 0 ? <p className="muted">No milestones yet.</p> : (
+    <table className="portal-table"><thead><tr><th>Milestone</th><th>Status</th><th>Start</th><th>Due</th><th>Progress</th></tr></thead><tbody>
+      {data.items.map((m) => <tr key={m.id}><td>{m.name}</td><td>{m.status === 'done' ? 'Done' : 'Open'}</td><td>{m.start_date ?? '—'}</td><td>{m.due_date ?? '—'}</td><td>{m.task_done}/{m.task_count}</td></tr>)}
+    </tbody></table>
+  );
+}
+
+function Time({ id }: { id: string }) {
+  const { data, err } = useObj<{ items: { id: string; work_date: string; minutes: number; notes: string | null; billable: boolean; person: string | null; task: string | null; task_number: number | null }[]; totalHours: number }>(`/api/portal/projects/${id}/time`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return (
+    <>
+      <div className="portal-kpi"><div><span>Logged hours</span><b>{data.totalHours}</b></div><div><span>Entries</span><b>{data.items.length}</b></div></div>
+      {data.items.length === 0 ? <p className="muted">No time logged yet.</p> : (
+        <table className="portal-table"><thead><tr><th>Date</th><th>Who</th><th>Task</th><th>Hours</th><th>Note</th></tr></thead><tbody>
+          {data.items.map((e) => <tr key={e.id}><td>{e.work_date}</td><td>{e.person ?? '—'}</td><td>{e.task ?? '—'}</td><td>{Math.round((e.minutes / 60) * 10) / 10}</td><td>{e.notes ?? ''}</td></tr>)}
+        </tbody></table>
+      )}
+    </>
+  );
+}
+
+function TeamView({ id }: { id: string }) {
+  const { data, err } = useObj<{ staff: { full_name: string | null; role: string }[]; clients: { full_name: string | null; email: string; role: string }[] }>(`/api/portal/projects/${id}/team`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return (
+    <>
+      <div className="portal-sub"><h3>Project team</h3>
+        {data.staff.length === 0 ? <p className="muted">No team members.</p> : <ul className="portal-list">{data.staff.map((s, i) => <li key={i}>{s.full_name ?? '—'} <span className="muted">· {ROLE_LABEL[s.role] ?? s.role}</span></li>)}</ul>}
+      </div>
+      <div className="portal-sub"><h3>Client access</h3>
+        {data.clients.length === 0 ? <p className="muted">No client members.</p> : <ul className="portal-list">{data.clients.map((c, i) => <li key={i}>{c.full_name ?? c.email} <span className="muted">· {ROLE_LABEL[c.role] ?? c.role}</span></li>)}</ul>}
+      </div>
+    </>
+  );
+}
+
 const portalCss = `
 .portal-wrap{min-height:100vh;background:#f1f5f9;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
 .portal-card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 10px 40px rgba(15,23,42,.08);width:min(820px,100%);padding:28px}
@@ -443,6 +704,31 @@ const portalCss = `
 .portal-codes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .portal-codes code{background:#0b1120;color:#e2e8f0;border-radius:8px;padding:8px 10px;font-size:14px;letter-spacing:.06em;text-align:center}
 .portal-tag.on{background:#dcfce7;color:#166534}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#64748b}
+.portal-proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:8px}
+.portal-proj{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;cursor:pointer;font:inherit;color:inherit}
+.portal-proj b{font-size:15px}
+.portal-pm{display:flex;gap:16px;align-items:flex-start}
+.portal-pm nav{display:flex;flex-direction:column;gap:2px;min-width:160px;flex:0 0 auto}
+.portal-pm nav button{text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;font-size:14px;color:#475569;cursor:pointer;font-weight:500}
+.portal-pm nav button.on{background:#eef2ff;color:#4f46e5;font-weight:600}
+.portal-pm-body{flex:1;min-width:0}
+.portal-sub{margin-bottom:18px}
+.portal-sub h3{font-size:15px;margin:0 0 6px}
+.portal-list{margin:4px 0;padding-left:18px;font-size:14px;line-height:1.7}
+.portal-board{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px}
+.portal-col{flex:0 0 200px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:8px}
+.portal-col-h{font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:#64748b;margin-bottom:6px}
+.portal-card2{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:7px 9px;font-size:13px;margin-bottom:6px}
+.portal-pill{display:inline-block;font-size:12px;border-radius:6px;padding:1px 7px;background:#f1f5f9;color:#475569}
+.portal-pill.s-done{background:#dcfce7;color:#166534}.portal-pill.s-in_progress{background:#dbeafe;color:#1e40af}.portal-pill.s-review{background:#fef9c3;color:#854d0e}.portal-pill.s-blocked{background:#fee2e2;color:#b91c1c}.portal-pill.s-cancelled{background:#f1f5f9;color:#94a3b8}
+.portal-gantt{font-size:13px}
+.portal-gantt-row{display:flex;align-items:center;gap:10px;margin-bottom:5px}
+.portal-gantt-label{flex:0 0 220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.portal-gantt-track{position:relative;flex:1;height:16px;background:#f1f5f9;border-radius:6px}
+.portal-gantt-bar{position:absolute;top:2px;height:12px;border-radius:6px;background:#4f46e5}
+.portal-gantt-bar.s-done{background:#22c55e}.portal-gantt-bar.s-blocked{background:#ef4444}.portal-gantt-bar.s-review{background:#eab308}
+@media (max-width:640px){.portal-pm{flex-direction:column}.portal-pm nav{flex-direction:row;flex-wrap:wrap;min-width:0}.portal-gantt-label{flex-basis:120px}}
 .muted{color:#64748b}
-@media (prefers-color-scheme:dark){.portal-wrap{background:#0b1120;color:#e2e8f0}.portal-card{background:#111827;border-color:#1f2937}.portal-kpi>div,.portal-form input,.portal-panel,.portal-panel input,.portal-panel select,.portal-panel textarea{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-table th{color:#94a3b8}.portal-tabs{border-color:#1f2937}}
+@media (prefers-color-scheme:dark){.portal-wrap{background:#0b1120;color:#e2e8f0}.portal-card{background:#111827;border-color:#1f2937}.portal-kpi>div,.portal-form input,.portal-panel,.portal-panel input,.portal-panel select,.portal-panel textarea{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-table th{color:#94a3b8}.portal-tabs{border-color:#1f2937}.portal-proj,.portal-col,.portal-card2{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-pm nav button{color:#94a3b8}.portal-pm nav button.on{background:#1e293b;color:#c7d2fe}.portal-gantt-track{background:#1f2937}.portal-pill{background:#1f2937;color:#cbd5e1}}
 `;

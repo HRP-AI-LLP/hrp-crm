@@ -17,7 +17,10 @@ import type { AppEnv } from '../env';
 import { notFound, unauthorized } from '../lib/errors';
 import { scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalMfaDisable, portalMfaEnable, portalMfaSetup, portalOrder, portalOrders, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
+import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalMfaDisable, portalMfaEnable, portalMfaSetup, portalOrder, portalOrders, portalProjects, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
+import * as pp from '../services/portal-projects';
+import type { PortalPrincipal } from '../services/portal';
+import type { Tx } from '../lib/db';
 import { actionEmail, appOrigin, mailerConfigured, sendPlatformMail } from '../services/mailer';
 
 const uuid = z.string().uuid();
@@ -41,6 +44,12 @@ async function sendPortalLink(c: Context<AppEnv>, email: string, token: string, 
   return sendPlatformMail(c.env, { to: email, subject: invite ? `Set up your ${c.var.tenant.name} portal access` : 'Reset your portal password', html: mail.html, text: mail.text }).catch(() => false);
 }
 const rctx = (c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id });
+/** Run a read-only portal query for /portal/projects/:id, validating the id and scoping the tx. */
+function portalRead<T>(c: Context<AppEnv>, fn: (tx: Tx, p: PortalPrincipal, id: string) => Promise<T>) {
+  const id = c.req.param('id');
+  if (!id || !uuid.safeParse(id).success) throw notFound();
+  return c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => fn(tx, portalOf(c), id)).then((r) => c.json(r));
+}
 const portalOf = (c: { var: AppEnv['Variables'] }) => {
   const p = c.var.portal;
   if (!p) throw unauthorized('Sign in to the portal');
@@ -112,6 +121,8 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
   .use('/portal/tickets/*', portalAuth)
   .use('/portal/documents', portalAuth)
   .use('/portal/documents/*', portalAuth)
+  .use('/portal/projects', portalAuth)
+  .use('/portal/projects/*', portalAuth)
   .get('/portal/orders', async (c) => c.json({ items: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalOrders(tx, portalOf(c))) }))
   .get('/portal/orders/:id', async (c) => {
     const id = c.req.param('id');
@@ -133,7 +144,20 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
     const id = c.req.param('id');
     if (!uuid.safeParse(id).success) throw notFound();
     return c.json({ url: await portalFileUrl(c.env, c.var.db, portalOf(c), id) });
-  });
+  })
+  /* client project workspace (read) */
+  .get('/portal/projects', async (c) => c.json({ items: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => portalProjects(tx, portalOf(c))) }))
+  .get('/portal/projects/:id', (c) => portalRead(c, (tx, p, id) => pp.portalProjectOne(tx, p, id)))
+  .get('/portal/projects/:id/tasks', (c) => portalRead(c, (tx, p, id) => pp.portalTasks(tx, p, id)))
+  .get('/portal/projects/:id/boards', (c) => portalRead(c, (tx, p, id) => pp.portalBoards(tx, p, id)))
+  .get('/portal/projects/:id/sprints', (c) => portalRead(c, (tx, p, id) => pp.portalSprints(tx, p, id)))
+  .get('/portal/projects/:id/epics', (c) => portalRead(c, (tx, p, id) => pp.portalEpics(tx, p, id)))
+  .get('/portal/projects/:id/queries', (c) => portalRead(c, (tx, p, id) => pp.portalQueries(tx, p, id)))
+  .get('/portal/projects/:id/releases', (c) => portalRead(c, (tx, p, id) => pp.portalReleases(tx, p, id)))
+  .get('/portal/projects/:id/gantt', (c) => portalRead(c, (tx, p, id) => pp.portalGantt(tx, p, id)))
+  .get('/portal/projects/:id/milestones', (c) => portalRead(c, (tx, p, id) => pp.portalMilestones(tx, p, id)))
+  .get('/portal/projects/:id/time', (c) => portalRead(c, (tx, p, id) => pp.portalTime(tx, p, id)))
+  .get('/portal/projects/:id/team', (c) => portalRead(c, (tx, p, id) => pp.portalTeam(tx, p, id)));
 
 const qUuid = (c: { req: { param: (k: string) => string } }, k = 'id') => {
   const v = c.req.param(k);
