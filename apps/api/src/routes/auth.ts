@@ -441,8 +441,11 @@ export const authRoutes = new Hono<AppEnv>()
   .get('/me', authenticate, async (c) => {
     const p = c.var.principal;
     const avatarUrl = p.user.avatarKey ? await signedFileUrl(c.env, c.var.tenant.id, p.user.avatarKey, true).catch(() => null) : null;
+    // external finance people (CA / accountant / auditor / bookkeeper / tax consultant) get a trimmed,
+    // read-only view in a few places; the UI keys off this flag.
+    const professional = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ kind: string }>(`select kind from professionals where tenant_id = $1 and user_id = $2`, [c.var.tenant.id, p.user.id]));
     return c.json({
-      user: { ...p.user, avatarUrl },
+      user: { ...p.user, avatarUrl, professional: professional ? { kind: professional.kind } : null },
       tenant: { id: c.var.tenant.id, slug: c.var.tenant.slug, name: c.var.tenant.name },
       permissions: p.permissions,
       security: { mfaEnabled: !!p.user.mfaEnabled, mfaRequired: !!c.var.meta.tenant.security?.requireMfa },

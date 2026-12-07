@@ -27,6 +27,15 @@ interface SavedView {
 
 type ViewKey = 'all' | 'mine' | string;
 
+// External finance people (CA / accountant) see only settled records on these lists, read-only.
+const FINANCE_SETTLED: Record<string, { op: string; value: unknown }> = {
+  invoice: { op: 'eq', value: 'paid' },
+  bill: { op: 'eq', value: 'paid' },
+  expense: { op: 'in', value: ['reimbursed', 'recorded'] },
+  payment: { op: 'eq', value: 'paid' },
+  vendor_payment: { op: 'eq', value: 'paid' },
+};
+
 export function RecordListPage() {
   const { object = '' } = useParams();
   const obj = useObject(object);
@@ -88,7 +97,13 @@ export function RecordListPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [object]);
 
-  const effectiveFilters = useMemo(() => (view === 'mine' ? [{ field: 'owner_id', op: 'eq', value: '$me' }, ...filters] : filters), [view, filters]);
+  // a professional (CA/accountant) gets a trimmed, settled-only, read-only view of finance lists
+  const restricted = !!me?.user.professional && object in FINANCE_SETTLED;
+  const effectiveFilters = useMemo(() => {
+    const base = view === 'mine' ? [{ field: 'owner_id', op: 'eq', value: '$me' }, ...filters] : filters;
+    const rule = restricted ? FINANCE_SETTLED[object] : undefined;
+    return rule ? [...base, { field: 'status', op: rule.op, value: rule.value }] : base;
+  }, [view, filters, restricted, object]);
   const listParams = {
     q: debounced,
     sort: sort.field,
@@ -231,7 +246,7 @@ export function RecordListPage() {
           </p>
         </div>
         <div className="row">
-          {pipelines.length > 0 && (
+          {pipelines.length > 0 && !restricted && (
             <button className="btn" onClick={() => nav(`/pipeline/${object}`)}>
               Board view
             </button>
@@ -241,21 +256,23 @@ export function RecordListPage() {
               Import
             </button>
           )}
-          <div className="export-menu" style={{ position: 'relative' }}>
-            <button className="btn" aria-haspopup="menu" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>
-              Export ▾
-            </button>
-            {exportMenu && (
-              <div className="menu" role="menu" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 30, minWidth: 220 }}>
-                <button role="menuitem" onClick={() => exportPdf()}>
-                  PDF report (for sharing)
-                </button>
-                <button role="menuitem" onClick={() => exportNow()}>
-                  CSV (for Excel)
-                </button>
-              </div>
-            )}
-          </div>
+          {!restricted && (
+            <div className="export-menu" style={{ position: 'relative' }}>
+              <button className="btn" aria-haspopup="menu" aria-expanded={exportMenu} onClick={() => setExportMenu(!exportMenu)}>
+                Export ▾
+              </button>
+              {exportMenu && (
+                <div className="menu" role="menu" style={{ position: 'absolute', right: 0, top: '100%', zIndex: 30, minWidth: 220 }}>
+                  <button role="menuitem" onClick={() => exportPdf()}>
+                    PDF report (for sharing)
+                  </button>
+                  <button role="menuitem" onClick={() => exportNow()}>
+                    CSV (for Excel)
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           {canCreate && (
             <button className="btn primary" onClick={() => setDialog('create')}>
               New {obj.label.toLowerCase()}
@@ -264,6 +281,7 @@ export function RecordListPage() {
         </div>
       </div>
 
+      {!restricted && (
       <nav className="viewbar" aria-label="Saved views">
         <button className={view === 'all' ? 'on' : ''} onClick={() => applyView('all')}>
           All {obj.plural.toLowerCase()}
@@ -296,6 +314,7 @@ export function RecordListPage() {
           </button>
         )}
       </nav>
+      )}
 
       <section className="panel">
         {selected.size > 0 ? (
@@ -344,12 +363,16 @@ export function RecordListPage() {
                 ))}
               </select>
             )}
-            <button className={`btn sm${filters.length ? ' active' : ''}`} onClick={() => setDialog('filter')}>
-              Filter{filters.length ? ` (${filters.length})` : ''}
-            </button>
-            <button className="btn sm" onClick={() => setDialog('columns')}>
-              Columns
-            </button>
+            {!restricted && (
+              <>
+                <button className={`btn sm${filters.length ? ' active' : ''}`} onClick={() => setDialog('filter')}>
+                  Filter{filters.length ? ` (${filters.length})` : ''}
+                </button>
+                <button className="btn sm" onClick={() => setDialog('columns')}>
+                  Columns
+                </button>
+              </>
+            )}
             {filters.map((f, i) => (
               <span key={i} className="chip filter-chip">
                 {describeFilter(obj, f)}
@@ -370,18 +393,20 @@ export function RecordListPage() {
             <table className="data" data-export="off">
               <thead>
                 <tr>
-                  <th className="check">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all on this page"
-                      checked={allOnPage}
-                      onChange={(e) => setSelected((s) => {
-                        const n = new Set(s);
-                        for (const r of items) e.target.checked ? n.add(r.id) : n.delete(r.id);
-                        return n;
-                      })}
-                    />
-                  </th>
+                  {!restricted && (
+                    <th className="check">
+                      <input
+                        type="checkbox"
+                        aria-label="Select all on this page"
+                        checked={allOnPage}
+                        onChange={(e) => setSelected((s) => {
+                          const n = new Set(s);
+                          for (const r of items) e.target.checked ? n.add(r.id) : n.delete(r.id);
+                          return n;
+                        })}
+                      />
+                    </th>
+                  )}
                   <th>Name</th>
                   {columns.map(header)}
                   <th>Updated</th>
@@ -390,18 +415,20 @@ export function RecordListPage() {
               <tbody>
                 {items.map((r) => (
                   <tr key={r.id} className={`click${selected.has(r.id) ? ' selected' : ''}`} onClick={() => nav(`/o/${object}/${r.id}`)}>
-                    <td className="check" onClick={(e) => e.stopPropagation()}>
-                      <input
-                        type="checkbox"
-                        aria-label={`Select ${r.title || 'record'}`}
-                        checked={selected.has(r.id)}
-                        onChange={(e) => setSelected((s) => {
-                          const n = new Set(s);
-                          e.target.checked ? n.add(r.id) : n.delete(r.id);
-                          return n;
-                        })}
-                      />
-                    </td>
+                    {!restricted && (
+                      <td className="check" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select ${r.title || 'record'}`}
+                          checked={selected.has(r.id)}
+                          onChange={(e) => setSelected((s) => {
+                            const n = new Set(s);
+                            e.target.checked ? n.add(r.id) : n.delete(r.id);
+                            return n;
+                          })}
+                        />
+                      </td>
+                    )}
                     <td>
                       <a href={`/o/${object}/${r.id}`} onClick={(e) => e.preventDefault()} style={{ fontWeight: 600 }}>
                         {r.title || 'Untitled'}

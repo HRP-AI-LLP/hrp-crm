@@ -5,7 +5,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AuditTrail } from '../components/books/AuditTrail';
 import { Compliance } from '../components/books/Compliance';
 import { TdsReturns } from '../components/books/TdsReturns';
 import { Empty } from '../components/ui';
@@ -13,12 +12,11 @@ import { get } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Reports } from './Books';
 
-type Tab = 'filings' | 'statements' | 'tds' | 'audit' | 'documents';
+type Tab = 'filings' | 'statements' | 'tds' | 'documents';
 const TABS: [Tab, string][] = [
   ['filings', 'Filings'],
   ['statements', 'Financial statements & GST'],
   ['tds', 'TDS returns'],
-  ['audit', 'Audit trail'],
   ['documents', 'Invoices, bills & payments'],
 ];
 
@@ -67,7 +65,6 @@ export function CaPortalPage() {
           {tab === 'filings' && <Compliance manage={can('books')} />}
           {tab === 'statements' && <Reports />}
           {tab === 'tds' && <TdsReturns />}
-          {tab === 'audit' && <AuditTrail />}
           {tab === 'documents' && (
             <div className="home-grid">
               {[
