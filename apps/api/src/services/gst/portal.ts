@@ -34,6 +34,15 @@ export function assertGstAdmin(ctx: RecordCtx) {
   if (!hasAdmin(p, 'books') && !hasAdmin(p, 'billing') && !hasAdmin(p, 'compliance')) throw forbidden('The GST portal needs the books, billing or compliance permission');
 }
 
+/**
+ * Adding, changing or removing a GST connection (a GSTIN) is finance-staff work, NOT the CA's —
+ * a compliance-only professional can view and file, but cannot register another GSTIN or delete one.
+ */
+export function assertGstConnectionAdmin(ctx: RecordCtx) {
+  const p = ctx.principal.permissions;
+  if (!hasAdmin(p, 'books') && !hasAdmin(p, 'billing')) throw forbidden('Only a books or billing admin can add, change or remove a GST connection');
+}
+
 /* ───────────────────────── forms ───────────────────────── */
 
 interface FormInfo {
@@ -242,7 +251,7 @@ export async function saveConnection(deps: GstDeps, id: string | null, input: Co
   const pan = input.signatoryPan?.trim().toUpperCase() || null;
   if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) throw badRequest('The signatory PAN is not valid');
   return deps.run(async (ctx) => {
-    assertGstAdmin(ctx);
+    assertGstConnectionAdmin(ctx);
     const old = id ? await loadConn(ctx, id, true) : null;
     if (old && old.gstin !== gstin) {
       const used = await ctx.tx.one<{ n: number }>(`select count(*)::int as n from gst_filings where tenant_id = $1 and connection_id = $2`, [ctx.tenantId, old.id]);
@@ -300,7 +309,7 @@ export async function saveConnection(deps: GstDeps, id: string | null, input: Co
 
 export async function deleteConnection(deps: GstDeps, id: string) {
   return deps.run(async (ctx) => {
-    assertGstAdmin(ctx);
+    assertGstConnectionAdmin(ctx);
     const c = await loadConn(ctx, id, true);
     const filed = await ctx.tx.one<{ n: number }>(`select count(*)::int as n from gst_filings where tenant_id = $1 and connection_id = $2 and status = 'filed'`, [ctx.tenantId, id]);
     if (filed!.n > 0) throw conflict('Returns have been filed for this GSTIN; disconnect it instead of removing it');

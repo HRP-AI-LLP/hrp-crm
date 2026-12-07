@@ -35,6 +35,12 @@ export function assertDepositAdmin(ctx: RecordCtx) {
   if (!hasAdmin(p, 'books') && !hasAdmin(p, 'billing')) throw forbidden('Deposits and guarantees need the books or billing permission');
 }
 
+/** Reading deposits is also open to the compliance area (the CA / accountant), read-only. */
+export function assertDepositRead(ctx: RecordCtx) {
+  const p = ctx.principal.permissions;
+  if (!hasAdmin(p, 'books') && !hasAdmin(p, 'billing') && !hasAdmin(p, 'compliance')) throw forbidden('Deposits need the books, billing or compliance permission');
+}
+
 /** Changes post journals when SanchalanOS keeps the books: then they are for books admins only. */
 async function assertDepositWriter(ctx: RecordCtx) {
   assertDepositAdmin(ctx);
@@ -104,7 +110,7 @@ export interface DepositInput {
 }
 
 export async function listDeposits(ctx: RecordCtx, q: { status?: string | null; accountId?: string | null; projectId?: string | null; expiringDays?: number | null }) {
-  assertDepositAdmin(ctx);
+  assertDepositRead(ctx);
   return ctx.tx.query(
     `select d.id, d.deposit_number, d.kind, d.instrument, d.account_id, a.name as customer, d.project_id, p.name as project, d.sales_order_id, o.order_number, d.deal_id,
             d.payment_id, d.reference, d.issuing_bank, d.amount::float8 as amount, d.margin_amount::float8 as margin_amount, d.issue_date, d.expiry_date, d.claim_until,
@@ -120,7 +126,7 @@ export async function listDeposits(ctx: RecordCtx, q: { status?: string | null; 
 }
 
 export async function getDeposit(ctx: RecordCtx, id: string) {
-  assertDepositAdmin(ctx);
+  assertDepositRead(ctx);
   const [d] = (await ctx.tx.query(
     `select d.*, d.amount::float8 as amount, d.margin_amount::float8 as margin_amount, d.released_amount::float8 as released_amount, d.forfeited_amount::float8 as forfeited_amount,
             (d.amount - d.released_amount - d.forfeited_amount)::float8 as held, a.name as customer, p.name as project, o.order_number, g.name as paid_from_name
