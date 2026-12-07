@@ -155,14 +155,7 @@ export function LoginPage() {
               ))}
             </div>
           )}
-          <p className="muted small">
-            <Link to={`/forgot-password${ws ? `?workspace=${encodeURIComponent(ws)}` : ''}`}>Forgot your password?</Link>
-            {probe.data?.signupEnabled && (
-              <>
-                {' · '}New to SanchalanOS? <Link to="/signup">Create a workspace</Link>
-              </>
-            )}
-          </p>
+          <p className="muted small">Forgot your password? Ask your workspace admin to send you a reset link.</p>
         </form>
         )}
       </div>

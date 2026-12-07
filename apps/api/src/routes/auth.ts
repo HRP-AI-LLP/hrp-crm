@@ -322,31 +322,9 @@ export const authRoutes = new Hono<AppEnv>()
     await invalidatePrincipal(c.env, c.var.tenant, result.user.id);
     return sessionResponse(c, result);
   })
-  .post('/password/forgot', async (c) => {
-    const b = z.object({ email: z.string().trim().toLowerCase().max(254) }).parse(await c.req.json());
-    const emailed = mailerConfigured(c.env);
-    if (emailed) {
-      const found = await c.var.db.tx(scope(c), async (tx) => {
-        const u = await tx.one<{ id: string; full_name: string; email: string }>(`select id, full_name, email from users where tenant_id = $1 and lower(email) = $2 and status = 'active'`, [c.var.tenant.id, b.email]);
-        if (!u) return null;
-        // at most 3 reset mails per hour per person
-        const recent = await tx.one<{ n: number }>(`select count(*)::int n from user_tokens where tenant_id = $1 and user_id = $2 and kind = 'reset' and created_at > now() - interval '1 hour'`, [c.var.tenant.id, u.id]);
-        if ((recent?.n ?? 0) >= 3) return null;
-        return { ...u, token: await createUserToken(tx, c.var.tenant.id, u.id, 'reset', 3600) };
-      });
-      if (found) {
-        const url = `${appOrigin(c.env, c.req.url)}/reset-password?workspace=${c.var.tenant.slug}&token=${found.token}`;
-        const mail = actionEmail({ heading: 'Reset your password', intro: `Hi ${found.full_name}, someone asked to reset the password for your ${c.var.tenant.name} account on SanchalanOS.`, cta: 'Choose a new password', url, footer: 'The link works for one hour. If you did not ask for this, you can ignore this email.' });
-        const sending = sendPlatformMail(c.env, { to: found.email, subject: 'Reset your SanchalanOS password', ...mail });
-        try {
-          c.executionCtx.waitUntil(sending);
-        } catch {
-          await sending;
-        }
-      }
-    }
-    // same answer whether or not the address exists
-    return c.json({ ok: true, emailed });
+  .post('/password/forgot', async () => {
+    // invite-only: no self-service password reset — a workspace admin sends a reset link instead
+    throw forbidden('Password resets are sent by your workspace admin. Ask them for a reset link.');
   })
   .post('/password/reset', async (c) => {
     const b = z.object({ token: z.string().max(100), password: z.string().max(200) }).parse(await c.req.json());

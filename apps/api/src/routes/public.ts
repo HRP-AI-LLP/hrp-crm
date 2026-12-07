@@ -67,29 +67,9 @@ export const publicRoutes = new Hono<AppEnv>()
     });
   })
 
-  .post('/signup', async (c) => {
-    if (c.env.SIGNUP_ENABLED !== 'true') throw new ApiError(403, 'signup_disabled', 'Self-service signup is disabled');
-    const body = signupSchema.parse(await c.req.json());
-    if (RESERVED_SLUGS.has(body.slug)) throw badRequest('That workspace address is reserved');
-    const policy = passwordPolicyError(body.password);
-    if (policy) throw badRequest(policy);
-    if (!(await verifyTurnstile(c.env.TURNSTILE_SECRET, body.turnstileToken, c.req.header('cf-connecting-ip')))) throw badRequest('Bot check failed');
-    const existing = await c.var.db.platform(`select 1 from app.resolve_tenant_by_slug($1)`, [body.slug]);
-    if (existing.length) throw conflict('That workspace address is taken');
-    const hash = await hashPassword(body.password);
-    const vanity = vanityEnabled(c.env);
-    const rows = await c.var.db.platform<{ id: string }>(`select app.create_tenant($1,$2,$3,$4,$5,$6) as id`, [body.slug, body.workspaceName, vanity ? c.env.BASE_DOMAIN : null, body.email, body.fullName, hash]);
-    const tenantId = rows[0]!.id;
-    let hasVanity = false;
-    if (vanity) {
-      const r = await attachWorkerDomain(c.env, vanityHost(c.env, body.slug));
-      hasVanity = r.ok;
-      if (!r.ok) {
-        await c.var.db.tx({ tenantId }, (tx) => tx.query(`select app.set_domain_status($1, 'failed', $2)`, [vanityHost(c.env, body.slug), JSON.stringify({ error: r.error })]));
-      }
-    }
-    // a freshly issued certificate can take a minute; the shared app host works immediately
-    return c.json({ tenant: { id: tenantId, slug: body.slug }, url: signInUrl(c.env, body.slug, false), vanityUrl: hasVanity ? signInUrl(c.env, body.slug, true) : null }, 201);
+  .post('/signup', async () => {
+    // invite-only product: no public sign-up / workspace creation
+    throw new ApiError(403, 'signup_disabled', 'Workspace creation is by invitation only');
   })
 
   // ---------------------------------------------------------------------------------------------

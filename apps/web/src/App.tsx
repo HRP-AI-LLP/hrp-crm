@@ -5,7 +5,7 @@ import { AutoDscSign } from './components/AutoDscSign';
 import { Shell } from './components/Shell';
 import { Spinner } from './components/ui';
 import { useAuth } from './lib/auth';
-import { AcceptInvitePage, ForgotPasswordPage, LoginPage, ResetPasswordPage, SignupPage } from './pages/Auth';
+import { AcceptInvitePage, LoginPage, ResetPasswordPage } from './pages/Auth';
 import { AccountPage, MfaOfferGate, MfaRequiredGate } from './pages/Account';
 
 
@@ -171,8 +171,9 @@ export function App() {
         }
       />
       <Route path="/login" element={ready && me ? <Navigate to="/" replace /> : <LoginPage />} />
-      <Route path="/signup" element={<SignupPage />} />
-      <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      {/* invite-only: no public sign-up or self-service password reset */}
+      <Route path="/signup" element={<Navigate to="/login" replace />} />
+      <Route path="/forgot-password" element={<Navigate to="/login" replace />} />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/accept-invite" element={<AcceptInvitePage />} />
       <Route
