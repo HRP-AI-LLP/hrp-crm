@@ -314,6 +314,25 @@ export async function portalMe(tx: Tx, p: PortalPrincipal) {
   return { id: u.id, email: u.email, name: u.full_name, mfaEnabled: u.totp_enabled, account: { id: u.account_id, name: acc?.name ?? null } };
 }
 
+/**
+ * Admin "View as" for an external client: mint a portal session for a portal user so a staff admin can
+ * open /customer-portal as them. Caller MUST have already checked the admin is allowed (see view-as route);
+ * this only creates the session and returns the raw refresh token for the portal cookie. Audited upstream.
+ */
+export async function adminMintPortalSession(db: Db, tenantId: string, portalUserId: string, meta: { ua?: string | null; ip?: string | null }) {
+  return db.tx({ tenantId }, async (tx) => {
+    const u = await tx.one<{ id: string; account_id: string; status: string; full_name: string | null; email: string }>(`select id, account_id, status, full_name, email from portal_users where tenant_id = $1 and id = $2`, [tenantId, portalUserId]);
+    if (!u) throw notFound('Client not found');
+    if (u.status !== 'active') throw badRequest('That client has not activated their portal login yet');
+    const refresh = randomToken(32);
+    await tx.query(
+      `insert into portal_sessions (tenant_id, portal_user_id, refresh_hash, expires_at, user_agent, ip) values ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)`,
+      [tenantId, u.id, await sha256Hex(refresh), REFRESH_TTL_SECONDS, meta.ua?.slice(0, 300) ?? null, meta.ip ?? null],
+    );
+    return { refresh, name: u.full_name ?? u.email };
+  });
+}
+
 /* ─────────────────────────── portal self-service TOTP (optional) ─────────────────────────── */
 
 const portalMfaAad = (tenantId: string, portalUserId: string) => `${tenantId}:portal:${portalUserId}:mfa`;

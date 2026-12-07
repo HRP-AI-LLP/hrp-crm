@@ -2082,6 +2082,22 @@ function ClientAccess({ id, manage }: { id: string; manage: boolean }) {
                 <td>
                   {manage && (
                     <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                      {c.status === 'active' && (
+                        <button
+                          className="btn sm ghost"
+                          title="Open the customer portal as this client"
+                          onClick={async () => {
+                            try {
+                              await post('/api/admin/view-as/portal', { portalUserId: c.portal_user_id });
+                              window.location.href = '/customer-portal';
+                            } catch (e) {
+                              toast((e as Error).message);
+                            }
+                          }}
+                        >
+                          View as
+                        </button>
+                      )}
                       <button className="btn sm ghost" onClick={() => reinvite(c.portal_user_id as string, (c.full_name as string) || (c.email as string))} title="Create or email a fresh sign-in link">
                         {c.status === 'invited' ? 'Resend invite' : 'Reset link'}
                       </button>

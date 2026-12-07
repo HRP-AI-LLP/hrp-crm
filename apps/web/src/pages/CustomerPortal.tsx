@@ -48,6 +48,14 @@ export function CustomerPortalPage() {
   const [me, setMe] = useState<Me | null>(null);
 
   const token = new URLSearchParams(window.location.search).get('token');
+  // set by an admin "View as" of this client — shows an exit-to-admin banner (just the client's name)
+  const viewAsCookie = (() => { try { return document.cookie.match(/(?:^|; )(portal_viewas_[^=]+)=([^;]*)/); } catch { return null; } })();
+  const viewAs = viewAsCookie?.[2] ? decodeURIComponent(viewAsCookie[2]) : null;
+  const exitViewAs = async () => {
+    try { await pfetch('/api/portal/logout', { method: 'POST' }); } catch { /* ignore */ }
+    if (viewAsCookie) document.cookie = `${viewAsCookie[1]}=; Max-Age=0; path=/`;
+    window.location.href = '/';
+  };
 
   const boot = useCallback(async () => {
     if (token) {
@@ -74,6 +82,12 @@ export function CustomerPortalPage() {
   return (
     <div className="portal-wrap">
       <style>{portalCss}</style>
+      {viewAs && (
+        <div className="portal-viewas">
+          <span>Admin preview — viewing as <b>{viewAs}</b></span>
+          <button className="portal-btn sm" onClick={exitViewAs}>Exit view as</button>
+        </div>
+      )}
       <div className="portal-card">
         {phase === 'loading' && <p className="muted">Loading…</p>}
         {phase === 'activate' && <ActivateForm token={token!} />}
@@ -704,6 +718,8 @@ const portalCss = `
 .portal-codes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .portal-codes code{background:#0b1120;color:#e2e8f0;border-radius:8px;padding:8px 10px;font-size:14px;letter-spacing:.06em;text-align:center}
 .portal-tag.on{background:#dcfce7;color:#166534}
+.portal-viewas{max-width:1000px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:#b45309;color:#fff;border-radius:10px;font-size:14px}
+.portal-viewas .portal-btn{background:#fff;color:#b45309}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#64748b}
 .portal-proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:8px}
 .portal-proj{display:flex;flex-direction:column;gap:4px;align-items:flex-start;text-align:left;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;cursor:pointer;font:inherit;color:inherit}
