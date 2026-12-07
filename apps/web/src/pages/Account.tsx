@@ -261,6 +261,8 @@ export function AccountPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const sessions = useQuery({ queryKey: ['my-sessions'], queryFn: () => get<{ items: { family_id: string; created_at: string; last_seen: string; user_agent: string | null; ip: string | null; current: boolean }[] }>('/api/auth/sessions') });
+  // external finance people (CA / accountant) don't run calls, mailboxes or AI suggestions here
+  const professional = !!me?.user.professional;
   const [pw, setPw] = useState({ current: '', next: '' });
   const [dialog, setDialog] = useState<null | 'disable' | 'codes'>(null);
   const [newCodes, setNewCodes] = useState<string[] | null>(null);
@@ -285,20 +287,22 @@ export function AccountPage() {
       </div>
       <div className="account-grid">
         <AvatarSection />
-        <MailboxPanel />
-        <MeetingAppsPanel />
-        <section className="panel">
-          <details>
-            <summary className="panel-head" style={{ cursor: 'pointer' }}>
-              <h2 style={{ display: 'inline' }}>Setup guides</h2> <span className="muted small">— how to connect WhatsApp, mailboxes, meeting apps, Claude Code / Codex and everything else</span>
-            </summary>
-            <div className="panel-body">
-              <GuidesDirectory />
-            </div>
-          </details>
-        </section>
+        {!professional && <MailboxPanel />}
+        {!professional && <MeetingAppsPanel />}
+        {!professional && (
+          <section className="panel">
+            <details>
+              <summary className="panel-head" style={{ cursor: 'pointer' }}>
+                <h2 style={{ display: 'inline' }}>Setup guides</h2> <span className="muted small">— how to connect WhatsApp, mailboxes, meeting apps, Claude Code / Codex and everything else</span>
+              </summary>
+              <div className="panel-body">
+                <GuidesDirectory />
+              </div>
+            </details>
+          </section>
+        )}
         <WorkAlertPrefs />
-        <AssistPrefsPanel />
+        {!professional && <AssistPrefsPanel />}
         <PushDevices />
         <section className="panel">
           <div className="panel-head">
