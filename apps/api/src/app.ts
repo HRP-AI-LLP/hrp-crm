@@ -107,10 +107,11 @@ export function createApp() {
   app.use('/api/auth/*', tenantResolver);
   app.route('/api/auth', authRoutes);
 
-  // customer self-service portal: tenant resolved by host, then its own token audience (not staff auth)
+  // customer self-service portal: tenant resolved by host, then its own token audience (not staff auth).
+  // Routes inside already carry the /portal/ prefix, so they mount at /api (→ /api/portal/...).
   app.use('/api/portal/*', tenantResolver);
-  app.route('/api/portal', portalPublicRoutes);
-  app.route('/api/portal', portalAuthedRoutes);
+  app.route('/api', portalPublicRoutes);
+  app.route('/api', portalAuthedRoutes);
 
   // SCIM provisioning: tenant resolved by host, then the workspace's SCIM bearer token (not staff auth)
   app.use('/scim/*', tenantResolver);
