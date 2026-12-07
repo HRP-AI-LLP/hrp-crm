@@ -168,12 +168,12 @@ export function ProjectBilling({ id, unbilled }: { id: string; unbilled: ReactNo
                       </td>
                       <td>{i.invoice_date ? date(i.invoice_date) : '—'}</td>
                       <td className={overdue ? 'bad-text' : ''}>{i.due_date ? date(i.due_date) : '—'}</td>
-                      <td className="num">{money2(i.taxable)}</td>
-                      <td className="num" title={`CGST ${money2(i.cgst)} · SGST ${money2(i.sgst)} · IGST ${money2(i.igst)}`}>
-                        {money2(i.tax)}
+                      <td className="num">{money2(i.taxable, String(i.currency ?? 'INR'))}</td>
+                      <td className="num" title={`CGST ${money2(i.cgst, String(i.currency ?? 'INR'))} · SGST ${money2(i.sgst, String(i.currency ?? 'INR'))} · IGST ${money2(i.igst, String(i.currency ?? 'INR'))}`}>
+                        {money2(i.tax, String(i.currency ?? 'INR'))}
                       </td>
-                      <td className="num">{money2(i.total)}</td>
-                      <td className="num">{Number(i.balance) > 0.5 ? <b>{money2(i.balance)}</b> : '—'}</td>
+                      <td className="num">{money2(i.total, String(i.currency ?? 'INR'))}</td>
+                      <td className="num">{Number(i.balance) > 0.5 ? <b>{money2(i.balance, String(i.currency ?? 'INR'))}</b> : '—'}</td>
                       <td>
                         <span className={`chip ${overdue ? 'bad' : (INV_STATUS[i.status] ?? '')}`}>{overdue ? 'overdue' : String(i.status).replace('_', ' ')}</span>
                       </td>
