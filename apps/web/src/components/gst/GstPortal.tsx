@@ -7,7 +7,7 @@
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { useRef, useState } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import { del, get, patch, post } from "../../lib/api";
 import { date, dateTime, money2 } from "../../lib/format";
 import { Empty, Modal, Spinner, useToast } from "../ui";
@@ -118,7 +118,10 @@ function saveJson(value: unknown, name: string) {
 
 /* ───────────────────────── page ───────────────────────── */
 
-export function GstPortal() {
+// true inside the CA's read-only Billing & GST view: hide add-GSTIN, delete/reset, Activity & Registration
+const GstRestrictedCtx = createContext(false);
+
+export function GstPortal({ restricted = false }: { restricted?: boolean } = {}) {
   const { data, isLoading } = useQuery({
     queryKey: ["gst", "connections"],
     queryFn: () =>
@@ -138,8 +141,9 @@ export function GstPortal() {
   const conn =
     data.connections.find((c) => c.id === sel) ?? data.connections[0];
   return (
+    <GstRestrictedCtx.Provider value={restricted}>
     <div className="panel-body stack">
-      <Guide id="gst" label="How the GST portal connection works" />
+      {!restricted && <Guide id="gst" label="How the GST portal connection works" />}
       {!data.gsp.configured && (
         <div
           className="panel"
@@ -168,7 +172,25 @@ export function GstPortal() {
             " E-invoice and e-way bill go to its test servers (test taxpayer)."}
         </div>
       )}
-      {!conn || adding ? (
+      {!conn ? (
+        restricted ? (
+          <section className="panel">
+            <div className="panel-body muted">No GSTIN is connected yet. Ask the business to register one in Settings → GST.</div>
+          </section>
+        ) : (
+          <section className="panel">
+            <div className="panel-head">
+              <h2>Add your GST registration</h2>
+            </div>
+            <RegistrationForm
+              onDone={(id) => {
+                setAdding(false);
+                setSel(id);
+              }}
+            />
+          </section>
+        )
+      ) : adding && !restricted ? (
         <section className="panel">
           <div className="panel-head">
             <h2>Add your GST registration</h2>
@@ -178,7 +200,7 @@ export function GstPortal() {
               setAdding(false);
               setSel(id);
             }}
-            onCancel={conn ? () => setAdding(false) : undefined}
+            onCancel={() => setAdding(false)}
           />
         </section>
       ) : (
@@ -200,9 +222,11 @@ export function GstPortal() {
                 {conn.gstin} {conn.legalName ? `· ${conn.legalName}` : ""}
               </b>
             )}
-            <button className="btn sm ghost" onClick={() => setAdding(true)}>
-              + Another GSTIN
-            </button>
+            {!restricted && (
+              <button className="btn sm ghost" onClick={() => setAdding(true)}>
+                + Another GSTIN
+              </button>
+            )}
           </div>
           <SessionBar
             conn={conn}
@@ -218,7 +242,9 @@ export function GstPortal() {
                 ["settings", "Registration"],
                 ["log", "Activity"],
               ] as const
-            ).map(([k, l]) => (
+            )
+              .filter(([k]) => !restricted || (k !== "settings" && k !== "log"))
+              .map(([k, l]) => (
               <button
                 key={k}
                 role="tab"
@@ -235,10 +261,11 @@ export function GstPortal() {
           {tab === "settings" && (
             <RegistrationForm conn={conn} onDone={() => undefined} />
           )}
-          {tab === "log" && <ActivityLog conn={conn} />}
+          {tab === "log" && !restricted && <ActivityLog conn={conn} />}
         </>
       )}
     </div>
+    </GstRestrictedCtx.Provider>
   );
 }
 
@@ -1235,6 +1262,7 @@ function FilingWizard({
   onClose: () => void;
 }) {
   const gsp = useGsp();
+  const restricted = useContext(GstRestrictedCtx);
   const steps: Json = gsp.steps ?? {};
   const otpOnSave = !!steps.gstr1OtpOnSave;
   const act = useAct([["gst"]]);
@@ -1376,7 +1404,8 @@ function FilingWizard({
                 Check status
               </button>
             )}
-            {["GSTR1", "GSTR1A"].includes(f.returnType) &&
+            {!restricted &&
+              ["GSTR1", "GSTR1A"].includes(f.returnType) &&
               ["saved", "error"].includes(st) && (
                 <button
                   className="btn sm ghost"

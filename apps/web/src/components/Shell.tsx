@@ -44,7 +44,7 @@ function roleLabel(me: Me): string {
 /** Which work area each screen belongs to (screens not listed are for everyone). */
 const NAV_AREAS: [string, string][] = [
   ['/copilot', 'crm'], ['/sales-ops', 'sales'], ['/forecast', 'crm'], ['/field', 'operations'], ['/inventory', 'operations'], ['/schedule', 'operations'],
-  ['/after-sales', 'service'], ['/billing', 'billing'], ['/books', 'books'], ['/reconcile', 'billing'], ['/ca', 'gst'], ['/manufacturing', 'manufacturing'],
+  ['/after-sales', 'service'], ['/billing', 'billing'], ['/books', 'books'], ['/reconcile', 'billing'], ['/ca', 'gst'], ['/ca-billing', 'gst'], ['/manufacturing', 'manufacturing'],
   ['/projects', 'projects'], ['/work', 'projects'], ['/sdlc', 'projects'], ['/timesheet', 'projects'], ['/calls', 'calls'], ['/it', 'it'],
   ['/inbox', 'inbox'], ['/campaigns', 'marketing'], ['/intake', 'intake'], ['/health', 'insights'], ['/reports', 'insights'], ['/dashboards', 'insights'],
   ['/knowledge', 'knowledge'],
@@ -415,7 +415,14 @@ export function Shell() {
     .filter((g) => g.items.length);
   if (caOnly)
     groups.splice(0, groups.length,
-      { key: 'top', label: null, items: [{ to: '/ca', label: 'Filings', icon: 'stamp', end: false } as Item] },
+      {
+        key: 'top',
+        label: null,
+        items: [
+          { to: '/ca', label: 'Filings', icon: 'stamp', end: false } as Item,
+          { to: '/ca-billing', label: 'Billing & GST', icon: 'rupee' } as Item,
+        ],
+      },
       {
         key: 'ca',
         label: 'Records',

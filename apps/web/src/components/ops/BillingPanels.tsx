@@ -705,7 +705,7 @@ export function BillingPage({ isAccounts }: { isAccounts: boolean }) {
   );
 }
 
-function Receivables() {
+export function Receivables() {
   const { data } = useQuery({ queryKey: ['receivables'], queryFn: () => get<{ items: Json[]; totals: Json }>('/api/v1/billing/receivables') });
   if (!data) return <div className="panel-body">Loading…</div>;
   const t = data.totals;

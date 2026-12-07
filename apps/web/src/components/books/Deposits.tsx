@@ -55,7 +55,7 @@ function BankSelect({ value, onChange, label = 'Bank / cash account' }: { value:
   );
 }
 
-export function Deposits() {
+export function Deposits({ readOnly = false }: { readOnly?: boolean } = {}) {
   const [status, setStatus] = useState('active');
   const [open, setOpen] = useState<string | 'new' | null>(null);
   const { data } = useQuery({ queryKey: ['deposits', status], queryFn: () => get<Json[]>(`/api/v1/deposits${status ? `?status=${status}` : ''}`) });
@@ -86,9 +86,11 @@ export function Deposits() {
           <option value="cancelled">Cancelled</option>
           <option value="">All</option>
         </select>
-        <button className="btn primary" onClick={() => setOpen('new')}>
-          Record EMD / guarantee / deposit
-        </button>
+        {!readOnly && (
+          <button className="btn primary" onClick={() => setOpen('new')}>
+            Record EMD / guarantee / deposit
+          </button>
+        )}
       </div>
       {!data ? (
         <Spinner />
@@ -143,8 +145,8 @@ export function Deposits() {
           </table>
         </div>
       )}
-      {open === 'new' && <NewDeposit onClose={() => setOpen(null)} onDone={(id) => setOpen(id)} />}
-      {open && open !== 'new' && <DepositModal id={open} onClose={() => setOpen(null)} />}
+      {!readOnly && open === 'new' && <NewDeposit onClose={() => setOpen(null)} onDone={(id) => setOpen(id)} />}
+      {open && open !== 'new' && <DepositModal id={open} onClose={() => setOpen(null)} readOnly={readOnly} />}
     </div>
   );
 }
@@ -291,7 +293,7 @@ function NewDeposit({ onClose, onDone, defaults }: { onClose: () => void; onDone
   );
 }
 
-function DepositModal({ id, onClose }: { id: string; onClose: () => void }) {
+function DepositModal({ id, onClose, readOnly = false }: { id: string; onClose: () => void; readOnly?: boolean }) {
   const key = ['deposit', id];
   const { data } = useQuery({ queryKey: key, queryFn: () => get<Json>(`/api/v1/deposits/${id}`) });
   const act = useAct([key, ['deposits']]);
@@ -317,7 +319,7 @@ function DepositModal({ id, onClose }: { id: string; onClose: () => void }) {
       onClose={onClose}
       wide
       footer={
-        active && !mode ? (
+        !readOnly && active && !mode ? (
           <>
             {!d.payment_id && Number(d.released_amount) === 0 && Number(d.forfeited_amount) === 0 && (
               <button

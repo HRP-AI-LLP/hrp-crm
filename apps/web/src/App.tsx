@@ -22,6 +22,7 @@ const RecordListPage = page(() => import('./pages/RecordList'), 'RecordListPage'
 const SettingsPage = page(() => import('./pages/Settings'), 'SettingsPage');
 const OrganisationPage = page(() => import('./pages/Organisation'), 'OrganisationPage');
 const CaPortalPage = page(() => import('./pages/CaPortal'), 'CaPortalPage');
+const CaBillingPage = page(() => import('./pages/CaBilling'), 'CaBillingPage');
 const MyAccessPage = page(() => import('./pages/MyAccess'), 'MyAccessPage');
 const TasksPage = page(() => import('./pages/Tasks'), 'TasksPage');
 const CalendarPage = page(() => import('./pages/Calendar'), 'CalendarPage');
@@ -214,6 +215,7 @@ export function App() {
         <Route path="settings" element={<SettingsPage />} />
         <Route path="organisation" element={<OrganisationPage />} />
         <Route path="ca" element={<CaPortalPage />} />
+        <Route path="ca-billing" element={<CaBillingPage />} />
         <Route path="my-access" element={<MyAccessPage />} />
         <Route path="inbox" element={<InboxPage />} />
         <Route path="health" element={<HealthPage />} />
