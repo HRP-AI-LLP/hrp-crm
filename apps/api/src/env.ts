@@ -52,6 +52,9 @@ export interface Env {
    *  Read pulls actual Workers usage for the account (CF_ACCOUNT_ID); a Neon API key pulls actual
    *  compute/storage for NEON_PROJECT_ID. Read-only; absent = the page shows estimates only. */
   CF_BILLING_API_TOKEN?: string;
+  /** preferred names for the live-billing Cloudflare token + account (fall back to CF_BILLING_API_TOKEN / CF_ACCOUNT_ID) */
+  CLOUDFLARE_API_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
   NEON_API_KEY?: string;
   NEON_PROJECT_ID?: string;
   /** optional: Resend API key for invitations and password resets (free tier: 3,000 mails/month) */

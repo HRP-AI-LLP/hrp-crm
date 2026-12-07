@@ -43,10 +43,10 @@ const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v)
 
 async function cloudflare(env: Env, period: { from: string; to: string }): Promise<LiveProvider> {
   const base: LiveProvider = { vendor: 'cloudflare', label: 'Cloudflare Workers', configured: false, period };
-  const token = env.CF_BILLING_API_TOKEN;
-  const account = env.CF_ACCOUNT_ID;
+  const token = env.CLOUDFLARE_API_TOKEN || env.CF_BILLING_API_TOKEN;
+  const account = env.CLOUDFLARE_ACCOUNT_ID || env.CF_ACCOUNT_ID;
   if (!token || !account)
-    return { ...base, note: 'Add a Cloudflare API token with “Account Analytics: Read” as CF_BILLING_API_TOKEN (and set CF_ACCOUNT_ID) to pull the account’s actual Workers usage.' };
+    return { ...base, note: 'Add a Cloudflare API token with “Account Analytics: Read” as CLOUDFLARE_API_TOKEN (and set CLOUDFLARE_ACCOUNT_ID) to pull the account’s actual Workers usage.' };
   try {
     const query = `query($acct:String!,$from:Time!,$to:Time!){
       viewer { accounts(filter:{accountTag:$acct}) {
@@ -84,26 +84,26 @@ async function neon(env: Env, period: { from: string; to: string }): Promise<Liv
   if (!key || !project)
     return { ...base, note: 'Add a Neon API key as NEON_API_KEY (and set NEON_PROJECT_ID) to pull the project’s actual compute and storage for the month.' };
   try {
-    const url = new URL('https://console.neon.tech/api/v2/consumption_history/projects');
-    url.searchParams.set('project_ids', project);
-    url.searchParams.set('from', period.from);
-    url.searchParams.set('to', period.to);
-    url.searchParams.set('granularity', 'monthly');
-    const res = await fetch(url, { headers: { authorization: `Bearer ${key}`, accept: 'application/json' } });
+    // the project object carries period-to-date consumption counters for the current billing period
+    // (no org scoping or date range needed) — exactly the month's usage Neon bills on.
+    const res = await fetch(`https://console.neon.tech/api/v2/projects/${encodeURIComponent(project)}`, {
+      headers: { authorization: `Bearer ${key}`, accept: 'application/json' },
+    });
     const body = (await res.json().catch(() => null)) as any;
-    if (!res.ok) return { ...base, configured: true, error: `Neon API returned ${res.status}` };
-    const periods = body?.projects?.[0]?.periods;
-    const rows: any[] = Array.isArray(periods) ? periods.flatMap((p: any) => (Array.isArray(p?.consumption) ? p.consumption : [])) : [];
-    if (!rows.length) return { ...base, configured: true, usage: {}, note: 'Neon reported no consumption for this period yet.' };
-    const sum = { compute_seconds: 0, active_seconds: 0, written_bytes: 0, transfer_bytes: 0, stored_bytes: 0 };
-    for (const r of rows) {
-      sum.compute_seconds += num(r?.compute_time_seconds);
-      sum.active_seconds += num(r?.active_time_seconds);
-      sum.written_bytes += num(r?.written_data_bytes);
-      sum.transfer_bytes += num(r?.data_transfer_bytes);
-      sum.stored_bytes = Math.max(sum.stored_bytes, num(r?.synthetic_storage_size_bytes));
-    }
-    return { ...base, configured: true, usage: sum, note: 'Neon bills compute hours and stored data per your plan; the plan fee is set in the price list.' };
+    if (!res.ok) return { ...base, configured: true, error: `Neon API returned ${res.status}${body?.message ? `: ${String(body.message).slice(0, 160)}` : ''}` };
+    const p = body?.project;
+    if (!p || typeof p !== 'object') return { ...base, configured: true, error: 'Neon returned an unexpected response (no project for this key/id).' };
+    const usage = {
+      compute_seconds: num(p.compute_time_seconds),
+      active_seconds: num(p.active_time_seconds),
+      stored_bytes: num(p.synthetic_storage_size),
+      written_bytes: num(p.written_data_bytes),
+      transfer_bytes: num(p.data_transfer_bytes),
+    };
+    // prefer the provider's own billing window when present
+    const from = typeof p.consumption_period_start === 'string' ? p.consumption_period_start : period.from;
+    const to = typeof p.consumption_period_end === 'string' ? p.consumption_period_end : period.to;
+    return { ...base, configured: true, period: { from, to }, usage, note: 'Neon bills compute hours and stored data per your plan; the plan fee is set in the price list.' };
   } catch (e) {
     return { ...base, configured: true, error: `Could not reach Neon: ${(e as Error).message.slice(0, 160)}` };
   }
