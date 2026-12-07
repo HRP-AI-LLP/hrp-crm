@@ -1,7 +1,9 @@
 import { WORK_AREAS } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { get, patch, post, put } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { relative } from '../../lib/format';
 import { blankIdentity, IdentitySection, persistIdentity, type IdentityValues } from '../IdentitySection';
 import { Modal, Spinner, useToast } from '../ui';
@@ -36,6 +38,8 @@ function LinkModal({ title, intro, url, onClose }: { title: string; intro: strin
 export function PeopleTab() {
   const qc = useQueryClient();
   const toast = useToast();
+  const { me, reload } = useAuth();
+  const nav = useNavigate();
   const { data, isLoading } = useQuery({ queryKey: ['admin-users'], queryFn: () => get<{ items: Json[] }>('/api/admin/users') });
   const { data: roles } = useQuery({ queryKey: ['admin-roles'], queryFn: () => get<{ items: Json[] }>('/api/admin/roles') });
   const { data: teams } = useQuery({ queryKey: ['admin-teams'], queryFn: () => get<{ items: Json[] }>('/api/admin/teams') });
@@ -146,6 +150,21 @@ export function PeopleTab() {
                   </button>
                   {menu?.id === u.id && (
                     <div className="menu" role="menu" style={{ position: 'fixed', top: menu!.top, right: menu!.right }} onClick={(e) => e.stopPropagation()}>
+                      {u.status === 'active' && u.id !== me?.user.id && (me?.user.isOwner || !u.is_owner) && (
+                        <button
+                          role="menuitem"
+                          onClick={async () => {
+                            setMenu(null);
+                            const r = await act(() => post(`/api/admin/view-as/start`, { targetUserId: u.id }), `Viewing as ${u.full_name}`);
+                            if (r) {
+                              await reload();
+                              nav('/');
+                            }
+                          }}
+                        >
+                          View as {u.full_name}
+                        </button>
+                      )}
                       {(u.status === 'profile' || u.status === 'invited') && (
                         <button role="menuitem" onClick={async () => {
                           setMenu(null);

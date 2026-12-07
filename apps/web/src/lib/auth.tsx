@@ -8,6 +8,7 @@ import { api, onExpired, onMfaRequired, post, refreshSession, setAccessToken, se
 
 export interface Me {
   user: { id: string; email: string; fullName: string; isOwner: boolean; roles: string[]; attributes: Record<string, unknown>; avatarUrl?: string | null; professional?: { kind: string } | null };
+  impersonating?: { id: string; name: string } | null;
   tenant: { id: string; slug: string; name: string };
   permissions: EffectivePermissions;
   security?: { mfaEnabled: boolean; mfaRequired: boolean };

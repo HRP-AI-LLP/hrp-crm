@@ -13,6 +13,7 @@ import { Icon, Spinner } from './ui';
 import { useApprovalCount } from './Approvals';
 import { useOnline } from '../lib/outbox';
 import { CommandPalette, type Command, useCommandPaletteShortcut } from './CommandPalette';
+import { ViewAsBanner } from './ViewAsBanner';
 import { NI, OBJECT_ICON } from './NavIcons';
 import { useTheme } from '../lib/theme';
 import { NavTrail } from './NavTrail';
@@ -497,6 +498,7 @@ export function Shell() {
         </div>
       </nav>
       <div className="main">
+        <ViewAsBanner />
         <header className="topbar">
           <button className="btn ghost sm mobile-only" onClick={() => setNavOpen((v) => !v)} aria-label="Menu">
             <Icon.menu />

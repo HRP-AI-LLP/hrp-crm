@@ -1842,3 +1842,8 @@ a.rc-ref:hover { border-color: var(--accent); }
   font-size: 16px; cursor: pointer; border-radius: 6px;
 }
 .assist-x:hover { background: var(--surface-2, #f1f5f9); color: var(--ink, #0f172a); }
+
+/* View as (impersonation) banner */
+.viewas-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:#b45309;color:#fff;font-size:14px;font-weight:500}
+.viewas-banner .btn{background:#fff;color:#b45309;border-color:#fff}
+.viewas-banner b{font-weight:700}
