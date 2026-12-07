@@ -156,6 +156,7 @@ export function LoginPage() {
             </div>
           )}
           <p className="muted small">Forgot your password? Ask your workspace admin to send you a reset link.</p>
+          <p className="muted small">A client or customer? <a href="/customer-portal">Sign in to your portal</a>.</p>
         </form>
         )}
       </div>

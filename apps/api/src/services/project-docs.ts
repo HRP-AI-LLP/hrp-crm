@@ -49,9 +49,10 @@ export const updateSchema = z.object({
   notes: z.string().max(4000).nullish(),
   sharedBy: z.string().trim().max(200).nullish(),
   sharedOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  clientVisible: z.boolean().optional(),
 });
 
-const COLS = `d.id, d.project_id, d.file_id, d.category, d.title, d.notes, d.shared_by, d.shared_on, d.read_status, d.read_error, d.summary, d.auto_category, d.created_at, d.updated_at,
+const COLS = `d.id, d.project_id, d.file_id, d.category, d.title, d.notes, d.shared_by, d.shared_on, d.read_status, d.read_error, d.summary, d.auto_category, d.client_visible, d.created_at, d.updated_at,
   f.name as file_name, f.content_type, f.size_bytes::float8 as size, f.drive_file_id, f.drive_link, u.full_name as uploaded_by, length(coalesce(d.text_content, '')) as text_length`;
 
 async function withLinks(env: Env, tenantId: string, rows: Record<string, any>[]) {
@@ -116,9 +117,10 @@ export async function updateDoc(ctx: RecordCtx, projectId: string, docId: string
   await projectAccess(ctx, projectId, 'member');
   const r = await ctx.tx.one(
     `update project_documents set category = coalesce($4, category), auto_category = case when $4::text is null then auto_category else false end, title = coalesce($5, title),
-            notes = case when $6 then $7 else notes end, shared_by = case when $8 then $9 else shared_by end, shared_on = case when $10 then $11::date else shared_on end, updated_at = now()
+            notes = case when $6 then $7 else notes end, shared_by = case when $8 then $9 else shared_by end, shared_on = case when $10 then $11::date else shared_on end,
+            client_visible = coalesce($12, client_visible), updated_at = now()
       where tenant_id = $1 and id = $2 and project_id = $3 returning id`,
-    [ctx.tenantId, docId, projectId, input.category ?? null, input.title ?? null, input.notes !== undefined, input.notes ?? null, input.sharedBy !== undefined, input.sharedBy ?? null, input.sharedOn !== undefined, input.sharedOn ?? null],
+    [ctx.tenantId, docId, projectId, input.category ?? null, input.title ?? null, input.notes !== undefined, input.notes ?? null, input.sharedBy !== undefined, input.sharedBy ?? null, input.sharedOn !== undefined, input.sharedOn ?? null, input.clientVisible ?? null],
   );
   if (!r) throw notFound('Document not found');
   return { ok: true };

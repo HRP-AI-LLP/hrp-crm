@@ -196,6 +196,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
                 <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                   <span className="chip">{label[d.category] ?? d.category}</span>
                   <span className={`chip ${tone}`}>{st}</span>
+                  {d.client_visible && <span className="chip good">Shared with client</span>}
                 </div>
                 {d.summary && <div className="small muted" style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden', whiteSpace: 'pre-wrap' }}>{d.summary}</div>}
                 <div className="small muted">
@@ -213,7 +214,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
 
 function DocModal({ d, projectId, categories, canEdit, onClose, onChanged }: { d: Json; projectId: string; categories: { key: string; label: string }[]; canEdit: boolean; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
-  const [f, setF] = useState({ title: d.title, category: d.category, sharedBy: d.shared_by ?? '', sharedOn: d.shared_on ? String(d.shared_on).slice(0, 10) : '', notes: d.notes ?? '' });
+  const [f, setF] = useState({ title: d.title, category: d.category, sharedBy: d.shared_by ?? '', sharedOn: d.shared_on ? String(d.shared_on).slice(0, 10) : '', notes: d.notes ?? '', clientVisible: !!d.client_visible });
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>, msg: string) => {
     setBusy(true);
@@ -249,7 +250,7 @@ function DocModal({ d, projectId, categories, canEdit, onClose, onChanged }: { d
               <button
                 className="btn primary"
                 disabled={busy || !f.title.trim()}
-                onClick={() => run(() => patch(`/api/v1/projects/${projectId}/client-docs/${d.id}`, { title: f.title.trim(), category: f.category, sharedBy: f.sharedBy.trim() || null, sharedOn: f.sharedOn || null, notes: f.notes.trim() || null }), 'Saved')}
+                onClick={() => run(() => patch(`/api/v1/projects/${projectId}/client-docs/${d.id}`, { title: f.title.trim(), category: f.category, sharedBy: f.sharedBy.trim() || null, sharedOn: f.sharedOn || null, notes: f.notes.trim() || null, clientVisible: f.clientVisible }), 'Saved')}
               >
                 Save
               </button>
@@ -313,6 +314,10 @@ function DocModal({ d, projectId, categories, canEdit, onClose, onChanged }: { d
         <label className="field">
           Note
           <textarea disabled={!canEdit} rows={2} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
+        </label>
+        <label className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <input type="checkbox" disabled={!canEdit} checked={f.clientVisible} onChange={(e) => setF({ ...f, clientVisible: e.target.checked })} style={{ width: 'auto' }} />
+          Share with the client (visible in their portal). Default: hidden.
         </label>
         <div className="small muted">
           {d.file_name} · {size(Number(d.size ?? 0))} · added by {d.uploaded_by ?? '—'} on {date(d.created_at)}

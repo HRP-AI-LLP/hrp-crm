@@ -6,6 +6,7 @@ import { notFound } from '../lib/errors';
 import { scope } from '../middleware';
 import * as pc from '../services/project-chats';
 import * as pd from '../services/project-docs';
+import * as pq from '../services/project-queries';
 import { enqueue } from '../services/jobs';
 import { safeCtx } from './public';
 import type { RecordCtx } from '../services/records';
@@ -52,6 +53,16 @@ export const projectChatRoutes = new Hono<AppEnv>()
     await c.var.db.tx(scope(c), (tx) => pd.rereadDoc(rctx(c, tx), id(c), id(c, 'did')));
     await enqueue(c.env, safeCtx(c), [{ type: 'projectdoc.read', tenantId: c.var.tenant.id, projectId: id(c), userId: c.var.principal.user.id }]);
     return c.json({ ok: true });
+  })
+  /* ───── client queries / feedback (answered by staff; raised in the portal) ───── */
+  .get('/projects/:id/client-queries', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pq.listQueries(rctx(c, tx), id(c)))))
+  .post('/projects/:id/client-queries/:qid/answer', async (c) => {
+    const b = pq.answerSchema.parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => pq.answerQuery(rctx(c, tx), id(c), id(c, 'qid'), b.answer)));
+  })
+  .patch('/projects/:id/client-queries/:qid/status', async (c) => {
+    const b = pq.statusSchema.parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => pq.setQueryStatus(rctx(c, tx), id(c), id(c, 'qid'), b.status)));
   })
   .get('/projects/:id/chats', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pc.listChats(rctx(c, tx), id(c)))))
   .get('/projects/:id/chats/choices', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pc.chatChoices(rctx(c, tx), id(c)))))

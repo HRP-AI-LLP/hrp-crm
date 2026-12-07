@@ -61,6 +61,7 @@ type Me = { id: string; email: string; name: string | null; mfaEnabled: boolean;
 type Invoice = { id: string; invoice_number: string | null; doc_type: string; invoice_date: string; due_date: string | null; status: string; grand_total: number; balance_due: number; currency: string };
 
 const money = (n: number, ccy = 'INR') => new Intl.NumberFormat('en-IN', { style: 'currency', currency: ccy, maximumFractionDigits: 2 }).format(n || 0);
+const fmtBytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`);
 const STATUS: Record<string, string> = { issued: 'Due', partially_paid: 'Part-paid', paid: 'Paid', cancelled: 'Cancelled' };
 
 export function CustomerPortalPage() {
@@ -458,12 +459,13 @@ const itemKey = (wk: string | null, n: number) => (wk ? `${wk}-${n}` : `#${n}`);
 function useObj<T>(path: string) {
   const [data, setData] = useState<T | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [n, setN] = useState(0);
   useEffect(() => {
     let on = true;
     pfetch<T>(path).then((r) => on && setData(r)).catch((e) => on && setErr((e as Error).message));
     return () => { on = false; };
-  }, [path]);
-  return { data, err };
+  }, [path, n]);
+  return { data, err, reload: () => setN((x) => x + 1) };
 }
 
 function Projects() {
@@ -488,13 +490,14 @@ function Projects() {
   );
 }
 
-type Mod = 'tasks' | 'board' | 'sprints' | 'epics' | 'queries' | 'releases' | 'gantt' | 'milestones' | 'time' | 'team';
-const MODS: [Mod, string][] = [['tasks', 'Tasks'], ['board', 'Boards'], ['sprints', 'Backlog & sprints'], ['epics', 'Epics'], ['queries', 'Queries'], ['releases', 'Releases'], ['gantt', 'Gantt'], ['milestones', 'Milestones'], ['time', 'Time'], ['team', 'Team']];
+type Mod = 'dashboard' | 'tasks' | 'board' | 'sprints' | 'epics' | 'queries' | 'releases' | 'documents' | 'gantt' | 'milestones' | 'time' | 'team';
+const MODS: [Mod, string][] = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['board', 'Boards'], ['sprints', 'Backlog & sprints'], ['epics', 'Epics'], ['queries', 'Queries/Feedback'], ['releases', 'Releases'], ['documents', 'Documents'], ['gantt', 'Gantt'], ['milestones', 'Milestones'], ['time', 'Time'], ['team', 'Team']];
 
 function ProjectView({ id, onBack }: { id: string; onBack: () => void }) {
   const { data: proj, err } = useObj<PProject>(`/api/portal/projects/${id}`);
-  const [mod, setMod] = useState<Mod>('tasks');
+  const [mod, setMod] = useState<Mod>('dashboard');
   const wk = proj?.work_key ?? null;
+  const canPost = !!proj && proj.role !== 'client_viewer';
   return (
     <div>
       <div className="portal-row"><button className="portal-link" onClick={onBack}>← Projects</button></div>
@@ -505,12 +508,14 @@ function ProjectView({ id, onBack }: { id: string; onBack: () => void }) {
           <div className="portal-pm">
             <nav>{MODS.map(([k, l]) => <button key={k} className={mod === k ? 'on' : ''} onClick={() => setMod(k)}>{l}</button>)}</nav>
             <div className="portal-pm-body">
-              {mod === 'tasks' && <Tasks id={id} wk={wk} />}
+              {mod === 'dashboard' && <Dashboard id={id} onOpen={setMod} />}
+              {mod === 'tasks' && <Tasks id={id} wk={wk} canPost={canPost} />}
               {mod === 'board' && <Boards id={id} wk={wk} />}
               {mod === 'sprints' && <Sprints id={id} wk={wk} />}
               {mod === 'epics' && <Epics id={id} wk={wk} />}
-              {mod === 'queries' && <Queries id={id} />}
+              {mod === 'queries' && <Queries id={id} canPost={canPost} />}
               {mod === 'releases' && <Releases id={id} />}
+              {mod === 'documents' && <ClientDocs id={id} />}
               {mod === 'gantt' && <Gantt id={id} wk={wk} />}
               {mod === 'milestones' && <Milestones id={id} />}
               {mod === 'time' && <Time id={id} />}
@@ -540,11 +545,47 @@ const ItemTable = ({ items, wk, empty }: { items: WItem[]; wk: string | null; em
     <table className="portal-table"><thead><tr><th>Key</th><th>Type</th><th>Name</th><th>Status</th><th>Assignees</th><th>Due</th></tr></thead><tbody>{items.map((it) => <ItemRow key={it.id} it={it} wk={wk} />)}</tbody></table>
   );
 
-function Tasks({ id, wk }: { id: string; wk: string | null }) {
-  const { data, err } = useObj<{ items: WItem[] }>(`/api/portal/projects/${id}/tasks`);
-  if (err) return <div className="portal-err">{err}</div>;
-  if (!data) return <p className="muted">Loading…</p>;
-  return <ItemTable items={data.items} wk={wk} empty="No work items yet." />;
+function Tasks({ id, wk, canPost }: { id: string; wk: string | null; canPost: boolean }) {
+  const { data, err, reload } = useObj<{ items: WItem[] }>(`/api/portal/projects/${id}/tasks`);
+  const [raise, setRaise] = useState(false);
+  return (
+    <>
+      {canPost && <div className="portal-row"><h3 style={{ margin: 0 }}>Work items</h3><button className="portal-btn sm" onClick={() => setRaise((v) => !v)}>{raise ? 'Close' : 'Raise a bug / request'}</button></div>}
+      {raise && <RaiseWork id={id} onDone={() => { setRaise(false); reload(); }} onCancel={() => setRaise(false)} />}
+      {err && <div className="portal-err">{err}</div>}
+      {!data ? <p className="muted">Loading…</p> : <ItemTable items={data.items} wk={wk} empty="No work items yet." />}
+    </>
+  );
+}
+
+function RaiseWork({ id, onDone, onCancel }: { id: string; onDone: () => void; onCancel: () => void }) {
+  const [kind, setKind] = useState<'bug' | 'feature'>('bug');
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [priority, setPriority] = useState('medium');
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true); setErr(null);
+    try {
+      await pfetch(`/api/portal/projects/${id}/work`, { method: 'POST', body: { kind, name, description: description || null, priority } });
+      onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="portal-panel">
+      {err && <div className="portal-err">{err}</div>}
+      <label>Type<select value={kind} onChange={(e) => setKind(e.target.value as 'bug' | 'feature')}><option value="bug">Bug</option><option value="feature">Feature request</option></select></label>
+      <label>Title<input value={name} onChange={(e) => setName(e.target.value)} placeholder={kind === 'bug' ? 'What went wrong?' : 'What would you like?'} /></label>
+      <label>Details<textarea rows={4} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+      <label>Priority<select value={priority} onChange={(e) => setPriority(e.target.value)}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+      <p className="muted">This goes straight to the team's current sprint and they'll be notified.</p>
+      <div className="portal-row">
+        <button className="portal-btn" disabled={busy || !name.trim()} onClick={() => void submit()}>{busy ? 'Submitting…' : 'Submit'}</button>
+        <button className="portal-link" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
 }
 
 function Boards({ id, wk }: { id: string; wk: string | null }) {
@@ -616,23 +657,160 @@ function Epics({ id, wk }: { id: string; wk: string | null }) {
   );
 }
 
-function Queries({ id }: { id: string }) {
-  const { data, err } = useObj<{ items: { id: string; name: string }[] }>(`/api/portal/projects/${id}/queries`);
-  if (err) return <div className="portal-err">{err}</div>;
-  if (!data) return <p className="muted">Loading…</p>;
-  return data.items.length === 0 ? <p className="muted">No shared saved views.</p> : (
-    <ul className="portal-list">{data.items.map((q) => <li key={q.id}>{q.name}</li>)}</ul>
+type PQuery = { id: string; kind: string; subject: string; body: string | null; rating: number | null; status: string; answer: string | null; answered_at: string | null; answered_by: string | null; raised_by: string | null; created_at: string };
+const QKIND: Record<string, string> = { query: 'Question', feedback: 'Feedback', support: 'Support' };
+
+function Queries({ id, canPost }: { id: string; canPost: boolean }) {
+  const { data, err, reload } = useObj<{ items: PQuery[]; canPost: boolean }>(`/api/portal/projects/${id}/queries`);
+  const [post, setPost] = useState(false);
+  return (
+    <>
+      {canPost && <div className="portal-row"><h3 style={{ margin: 0 }}>Questions & feedback</h3><button className="portal-btn sm" onClick={() => setPost((v) => !v)}>{post ? 'Close' : 'Ask / give feedback'}</button></div>}
+      {post && <PostQuery id={id} onDone={() => { setPost(false); reload(); }} onCancel={() => setPost(false)} />}
+      {err && <div className="portal-err">{err}</div>}
+      {!data ? <p className="muted">Loading…</p> : data.items.length === 0 ? <p className="muted">Nothing here yet. Ask a question or share feedback and the team will respond.</p> : (
+        <div className="portal-qlist">
+          {data.items.map((q) => (
+            <div key={q.id} className="portal-qitem">
+              <div className="portal-row"><b>{q.subject}</b><span className={`portal-pill s-${q.status === 'answered' ? 'done' : q.status === 'closed' ? 'cancelled' : 'open'}`}>{q.status}</span></div>
+              <p className="muted" style={{ margin: '2px 0' }}>{QKIND[q.kind] ?? q.kind}{q.rating ? ` · ${'★'.repeat(q.rating)}${'☆'.repeat(5 - q.rating)}` : ''} · {q.created_at.slice(0, 10)}{q.raised_by ? ` · ${q.raised_by}` : ''}</p>
+              {q.body && <p style={{ whiteSpace: 'pre-wrap', margin: '4px 0' }}>{q.body}</p>}
+              {q.answer && <div className="portal-answer"><b>Reply{q.answered_by ? ` · ${q.answered_by}` : ''}</b><p style={{ whiteSpace: 'pre-wrap', margin: '4px 0 0' }}>{q.answer}</p></div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
+function PostQuery({ id, onDone, onCancel }: { id: string; onDone: () => void; onCancel: () => void }) {
+  const [kind, setKind] = useState('query');
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [rating, setRating] = useState(0);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setBusy(true); setErr(null);
+    try {
+      await pfetch(`/api/portal/projects/${id}/queries`, { method: 'POST', body: { kind, subject, body: body || null, rating: kind === 'feedback' && rating ? rating : undefined } });
+      onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="portal-panel">
+      {err && <div className="portal-err">{err}</div>}
+      <label>Type<select value={kind} onChange={(e) => setKind(e.target.value)}><option value="query">Question</option><option value="feedback">Feedback</option><option value="support">Support</option></select></label>
+      <label>Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} /></label>
+      <label>Message<textarea rows={4} value={body} onChange={(e) => setBody(e.target.value)} /></label>
+      {kind === 'feedback' && (
+        <label>Rating<div className="portal-stars">{[1, 2, 3, 4, 5].map((n) => <button type="button" key={n} className={n <= rating ? 'on' : ''} onClick={() => setRating(n)}>★</button>)}</div></label>
+      )}
+      <div className="portal-row">
+        <button className="portal-btn" disabled={busy || !subject.trim()} onClick={() => void submit()}>{busy ? 'Sending…' : 'Send'}</button>
+        <button className="portal-link" onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+type PRelease = { id: string; name: string; version: string | null; target_date: string | null; status: string; released_at: string | null; item_count: number; artifacts: { id: string; name: string; content_type: string; size: number; platform: string }[] };
 function Releases({ id }: { id: string }) {
-  const { data, err } = useObj<{ items: { id: string; name: string; version: string | null; target_date: string | null; status: string; released_at: string | null; item_count: number }[] }>(`/api/portal/projects/${id}/releases`);
+  const { data, err } = useObj<{ items: PRelease[] }>(`/api/portal/projects/${id}/releases`);
+  const download = async (fileId: string) => {
+    try {
+      const r = await pfetch<{ url: string }>(`/api/portal/projects/${id}/releases/files/${fileId}/url`);
+      window.open(r.url, '_blank', 'noopener');
+    } catch (e) { alert((e as Error).message); }
+  };
   if (err) return <div className="portal-err">{err}</div>;
   if (!data) return <p className="muted">Loading…</p>;
   return data.items.length === 0 ? <p className="muted">No releases yet.</p> : (
-    <table className="portal-table"><thead><tr><th>Release</th><th>Version</th><th>Status</th><th>Target</th><th>Released</th><th>Items</th></tr></thead><tbody>
-      {data.items.map((r) => <tr key={r.id}><td>{r.name}</td><td>{r.version ?? '—'}</td><td>{r.status.replace(/_/g, ' ')}</td><td>{r.target_date ?? '—'}</td><td>{r.released_at ?? '—'}</td><td>{r.item_count}</td></tr>)}
+    <div className="portal-qlist">
+      {data.items.map((r) => (
+        <div key={r.id} className="portal-qitem">
+          <div className="portal-row"><b>{r.name}{r.version ? ` · ${r.version}` : ''}</b><span className={`portal-pill s-${r.status === 'released' ? 'done' : 'open'}`}>{r.status.replace(/_/g, ' ')}</span></div>
+          <p className="muted" style={{ margin: '2px 0' }}>{r.released_at ? `Released ${r.released_at}` : r.target_date ? `Target ${r.target_date}` : '—'} · {r.item_count} item{r.item_count === 1 ? '' : 's'}</p>
+          {r.artifacts.length > 0 && (
+            <div className="portal-arts">
+              {r.artifacts.map((a) => (
+                <button key={a.id} className="portal-art" onClick={() => void download(a.id)} title={`${a.platform} · ${fmtBytes(a.size)}`}>
+                  <span>⬇ {a.name}</span><span className="muted">{a.platform} · {fmtBytes(a.size)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ClientDocs({ id }: { id: string }) {
+  const { data, err } = useObj<{ items: { id: string; title: string; category: string; notes: string | null; file_name: string; content_type: string; size: number; created_at: string }[] }>(`/api/portal/projects/${id}/documents`);
+  const open = async (docId: string) => {
+    try {
+      const r = await pfetch<{ url: string }>(`/api/portal/projects/${id}/documents/${docId}/url`);
+      window.open(r.url, '_blank', 'noopener');
+    } catch (e) { alert((e as Error).message); }
+  };
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  return data.items.length === 0 ? <p className="muted">No documents have been shared with you yet.</p> : (
+    <table className="portal-table"><thead><tr><th>Title</th><th>Category</th><th>Added</th><th /></tr></thead><tbody>
+      {data.items.map((d) => (
+        <tr key={d.id}><td>{d.title}<div className="muted">{d.file_name} · {fmtBytes(d.size)}</div></td><td>{d.category}</td><td>{d.created_at.slice(0, 10)}</td><td style={{ textAlign: 'right' }}><button className="portal-link" onClick={() => void open(d.id)}>Download</button></td></tr>
+      ))}
     </tbody></table>
+  );
+}
+
+type Dash = {
+  totalItems: number; done: number; percentDone: number; statusCounts: Record<string, number>; openQueries: number;
+  activeSprint: { name: string; start_date: string; end_date: string; items: number; items_done: number } | null;
+  milestones: { total: number; done: number }; releases: { total: number; released: number };
+};
+const STATUS_COLOR: Record<string, string> = { open: '#94a3b8', in_progress: '#086fb8', review: '#eab308', blocked: '#ef4444', done: '#22c55e', cancelled: '#cbd5e1' };
+function Dashboard({ id, onOpen }: { id: string; onOpen: (m: Mod) => void }) {
+  const { data, err } = useObj<Dash>(`/api/portal/projects/${id}/dashboard`);
+  if (err) return <div className="portal-err">{err}</div>;
+  if (!data) return <p className="muted">Loading…</p>;
+  const order = ['open', 'in_progress', 'review', 'blocked', 'done', 'cancelled'];
+  const segs = order.filter((s) => (data.statusCounts[s] ?? 0) > 0);
+  const total = data.totalItems || 1;
+  return (
+    <div className="portal-dash">
+      <div className="portal-kpi">
+        <div><span>Overall progress</span><b>{data.percentDone}%</b></div>
+        <div><span>Work items</span><b>{data.done}/{data.totalItems}</b></div>
+        <div><span>Milestones</span><b>{data.milestones.done}/{data.milestones.total}</b></div>
+        <div><span>Releases</span><b>{data.releases.released}/{data.releases.total}</b></div>
+        <div><span>Open questions</span><b>{data.openQueries}</b></div>
+      </div>
+
+      <div className="portal-sub">
+        <h3>Work status</h3>
+        {data.totalItems === 0 ? <p className="muted">No work items yet.</p> : (
+          <>
+            <div className="portal-stack">{segs.map((s) => <div key={s} style={{ width: `${((data.statusCounts[s] ?? 0) / total) * 100}%`, background: STATUS_COLOR[s] }} title={`${WSTAT[s] ?? s}: ${data.statusCounts[s]}`} />)}</div>
+            <div className="portal-legend">{segs.map((s) => <span key={s}><i style={{ background: STATUS_COLOR[s] }} />{WSTAT[s] ?? s} ({data.statusCounts[s]})</span>)}</div>
+          </>
+        )}
+      </div>
+
+      <div className="portal-sub">
+        <h3>Current sprint</h3>
+        {!data.activeSprint ? <p className="muted">No active sprint.</p> : (
+          <div className="portal-card2" style={{ cursor: 'pointer' }} onClick={() => onOpen('sprints')}>
+            <b>{data.activeSprint.name}</b>
+            <div className="muted">{data.activeSprint.start_date} → {data.activeSprint.end_date}</div>
+            <div className="portal-gantt-track" style={{ marginTop: 8 }}><div className="portal-gantt-bar s-done" style={{ left: 0, width: `${data.activeSprint.items ? (data.activeSprint.items_done / data.activeSprint.items) * 100 : 0}%` }} /></div>
+            <div className="muted" style={{ marginTop: 4 }}>{data.activeSprint.items_done}/{data.activeSprint.items} items done</div>
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -774,6 +952,22 @@ const portalCss = `
 .portal-gantt-bar{position:absolute;top:2px;height:12px;border-radius:6px;background:#086fb8}
 .portal-gantt-bar.s-done{background:#22c55e}.portal-gantt-bar.s-blocked{background:#ef4444}.portal-gantt-bar.s-review{background:#eab308}
 .portal-gantt-today{position:absolute;top:-2px;bottom:-2px;width:2px;background:#f97316;z-index:1}
+.portal-dash{display:flex;flex-direction:column;gap:18px}
+.portal-stack{display:flex;height:22px;border-radius:7px;overflow:hidden;background:#f1f5f9}
+.portal-stack>div{min-width:2px}
+.portal-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:8px;font-size:12px;color:#475569}
+.portal-legend span{display:inline-flex;align-items:center;gap:5px}
+.portal-legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+.portal-qlist{display:flex;flex-direction:column;gap:12px}
+.portal-qitem{border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;background:#fff}
+.portal-answer{margin-top:8px;padding:10px 12px;background:#e3f1fb;border-radius:8px;font-size:14px}
+.portal-answer b{color:#075492}
+.portal-arts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.portal-art{display:flex;flex-direction:column;align-items:flex-start;gap:2px;border:1px solid #cfe3f5;background:#f4f9fd;color:#075492;border-radius:8px;padding:8px 12px;font-size:13px;font-weight:600;cursor:pointer;text-align:left}
+.portal-art .muted{font-weight:500}
+.portal-stars{display:flex;gap:4px}
+.portal-stars button{background:none;border:0;font-size:22px;line-height:1;color:#cbd5e1;cursor:pointer;padding:0}
+.portal-stars button.on{color:#f5b301}
 @media (max-width:640px){.portal-pm{flex-direction:column}.portal-pm nav{flex-direction:row;flex-wrap:wrap;min-width:0}.portal-gantt-label{flex-basis:120px}}
 .muted{color:#64748b}
 .portal-brand{display:flex;align-items:center;gap:8px;justify-content:center;margin-bottom:16px;color:#075492;font-weight:800;font-size:19px}

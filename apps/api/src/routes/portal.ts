@@ -22,6 +22,7 @@ import * as pp from '../services/portal-projects';
 import type { PortalPrincipal } from '../services/portal';
 import type { Tx } from '../lib/db';
 import { actionEmail, appOrigin, mailerConfigured, sendPlatformMail } from '../services/mailer';
+import { signedFileUrl } from '../services/files';
 
 const uuid = z.string().uuid();
 const clientIp = (c: { req: { header(n: string): string | undefined } }) => c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
@@ -44,6 +45,31 @@ async function sendPortalLink(c: Context<AppEnv>, email: string, token: string, 
     footer: 'This link expires in 7 days and can be used once.',
   });
   return sendPlatformMail(c.env, { to: email, subject: invite ? `Set up your ${c.var.tenant.name} portal access` : 'Reset your portal password', html: mail.html, text: mail.text }).catch(() => false);
+}
+
+/** Best-effort email to the project's staff team when a client raises something in the portal. */
+async function notifyStaff(c: Context<AppEnv>, projectId: string, _kind: string, heading: string, body: string, tab: string): Promise<void> {
+  if (!mailerConfigured(c.env)) return;
+  const emails = await c.var.db
+    .tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) =>
+      tx
+        .query<{ email: string }>(
+          `select distinct u.email from project_members m join users u on u.tenant_id = m.tenant_id and u.id = m.user_id
+            where m.tenant_id = $1 and m.project_id = $2 and u.email is not null and u.status = 'active'`,
+          [c.var.tenant.id, projectId],
+        )
+        .then((r) => r.map((x) => x.email)),
+    )
+    .catch(() => [] as string[]);
+  if (!emails.length) return;
+  const mail = actionEmail({
+    heading,
+    intro: body,
+    cta: 'Open in SanchalanOS',
+    url: `${appOrigin(c.env, c.req.url)}/projects/${projectId}?s_project=${tab}`,
+    footer: "You're getting this because you're on this project's team.",
+  });
+  await sendPlatformMail(c.env, { to: emails, subject: heading, html: mail.html, text: mail.text }).catch(() => false);
 }
 const rctx = (c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id });
 /** Run a read-only portal query for /portal/projects/:id, validating the id and scoping the tx. */
@@ -159,7 +185,55 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
   .get('/portal/projects/:id/gantt', (c) => portalRead(c, (tx, p, id) => pp.portalGantt(tx, p, id)))
   .get('/portal/projects/:id/milestones', (c) => portalRead(c, (tx, p, id) => pp.portalMilestones(tx, p, id)))
   .get('/portal/projects/:id/time', (c) => portalRead(c, (tx, p, id) => pp.portalTime(tx, p, id)))
-  .get('/portal/projects/:id/team', (c) => portalRead(c, (tx, p, id) => pp.portalTeam(tx, p, id)));
+  .get('/portal/projects/:id/team', (c) => portalRead(c, (tx, p, id) => pp.portalTeam(tx, p, id)))
+  .get('/portal/projects/:id/dashboard', (c) => portalRead(c, (tx, p, id) => pp.portalDashboard(tx, p, id)))
+  /* client documents the staff shared with this client */
+  .get('/portal/projects/:id/documents', (c) => portalRead(c, (tx, p, id) => pp.portalClientDocuments(tx, p, id)))
+  .get('/portal/projects/:id/documents/:docId/url', async (c) => {
+    const pid = c.req.param('id');
+    const docId = c.req.param('docId');
+    if (!uuid.safeParse(pid).success || !uuid.safeParse(docId).success) throw notFound();
+    const f = await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => pp.portalDocFile(tx, portalOf(c), pid, docId));
+    return c.json({ url: f.driveLink ?? (await signedFileUrl(c.env, c.var.tenant.id, f.fileId, false)) });
+  })
+  /* release artifact download */
+  .get('/portal/projects/:id/releases/files/:fileId/url', async (c) => {
+    const pid = c.req.param('id');
+    const fileId = c.req.param('fileId');
+    if (!uuid.safeParse(pid).success || !uuid.safeParse(fileId).success) throw notFound();
+    const fid = await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => pp.portalReleaseFile(tx, portalOf(c), pid, fileId));
+    return c.json({ url: await signedFileUrl(c.env, c.var.tenant.id, fid, false) });
+  })
+  /* client posts a query / feedback / support request; staff get a nudge */
+  .post('/portal/projects/:id/queries', async (c) => {
+    requireCsrf(c);
+    const pid = c.req.param('id');
+    if (!uuid.safeParse(pid).success) throw notFound();
+    const b = z.object({ kind: z.enum(['query', 'feedback', 'support']).optional(), subject: z.string().trim().min(1).max(200), body: z.string().max(8000).optional(), rating: z.number().int().min(1).max(5).optional() }).parse(await c.req.json());
+    const r = await c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => pp.portalCreateQuery(tx, portalOf(c), pid, b));
+    void notifyStaff(c, pid, 'query', `New client ${b.kind ?? 'query'}: ${b.subject}`, b.subject, 'clientqa');
+    return c.json({ id: r.id }, 201);
+  })
+  /* client raises a bug or feature request — auto-bucketed into the active sprint, then staff emailed */
+  .post('/portal/projects/:id/work', async (c) => {
+    requireCsrf(c);
+    const pid = c.req.param('id');
+    if (!uuid.safeParse(pid).success) throw notFound();
+    const b = z.object({ kind: z.enum(['bug', 'feature']).optional(), name: z.string().trim().min(1).max(300), description: z.string().max(19000).optional(), priority: z.enum(['low', 'medium', 'high', 'urgent']).optional() }).parse(await c.req.json());
+    const r = await c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => pp.portalCreateWorkItem(tx, portalOf(c), pid, b));
+    const label = r.notify.workType === 'bug' ? 'bug' : 'feature request';
+    if (r.notify.emails.length && mailerConfigured(c.env)) {
+      const mail = actionEmail({
+        heading: `New client ${label}: ${r.notify.itemKey}`,
+        intro: `${r.notify.raisedBy} raised a ${label} on ${r.notify.projectName}: “${r.notify.name}”. It's in the active sprint under “Client requests”.`,
+        cta: 'Open in SanchalanOS',
+        url: `${appOrigin(c.env, c.req.url)}/projects/${pid}?s_project=tasks`,
+        footer: "You're getting this because you're on this project's team.",
+      });
+      void sendPlatformMail(c.env, { to: r.notify.emails, subject: `New client ${label} on ${r.notify.projectName}: ${r.notify.itemKey}`, html: mail.html, text: mail.text }).catch(() => false);
+    }
+    return c.json({ id: r.id }, 201);
+  });
 
 const qUuid = (c: { req: { param: (k: string) => string } }, k = 'id') => {
   const v = c.req.param(k);
