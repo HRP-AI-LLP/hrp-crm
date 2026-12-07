@@ -155,7 +155,8 @@ async function recompute(ctx: RecordCtx, id: string, row: Record<string, unknown
   }
   const c = computeLines(lines.map((l) => ({ ...l, discountPct: l.discountPct, taxRate: l.taxRate })) as LineInput[], !!row.tax_inclusive);
   const exact = r2(c.subtotal - c.discountTotal + c.taxTotal);
-  const total = settings.roundOff ? Math.round(exact) : exact;
+  // round to the whole unit only for INR (rupee rounding); keep decimals for USD/EUR/etc.
+  const total = settings.roundOff && String(row.currency ?? 'INR') === 'INR' ? Math.round(exact) : exact;
   await ctx.tx.query(
     `update invoices set subtotal = $3, discount_total = $4, taxable_total = $5, cgst_total = $6, sgst_total = $7, igst_total = $8, tax_total = $9,
             round_off = $10, grand_total = $11, max_discount_pct = $12, pos_code = $13, supply_type = $14

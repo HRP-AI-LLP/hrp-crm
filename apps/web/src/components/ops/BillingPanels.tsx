@@ -229,6 +229,7 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
   const [f, setF] = useState<Json>({});
   if (!data) return null;
   const inv = data.invoice;
+  const cur = String(inv.currency ?? 'INR');
   const status = String(inv.status);
   const isCn = inv.doc_type === 'credit_note';
   const isProforma = inv.doc_type === 'proforma';
@@ -326,29 +327,29 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
             <tbody>
               <tr>
                 <td>Taxable value</td>
-                <td className="num">{money2(inv.taxable_total)}</td>
+                <td className="num">{money2(inv.taxable_total, cur)}</td>
               </tr>
               {inv.supply_type === 'inter' ? (
                 <tr>
                   <td>IGST</td>
-                  <td className="num">{money2(inv.igst_total)}</td>
+                  <td className="num">{money2(inv.igst_total, cur)}</td>
                 </tr>
               ) : (
                 <>
                   <tr>
                     <td>CGST</td>
-                    <td className="num">{money2(inv.cgst_total)}</td>
+                    <td className="num">{money2(inv.cgst_total, cur)}</td>
                   </tr>
                   <tr>
                     <td>SGST</td>
-                    <td className="num">{money2(inv.sgst_total)}</td>
+                    <td className="num">{money2(inv.sgst_total, cur)}</td>
                   </tr>
                 </>
               )}
               {Number(inv.round_off) !== 0 && (
                 <tr>
                   <td>Round off</td>
-                  <td className="num">{money2(inv.round_off)}</td>
+                  <td className="num">{money2(inv.round_off, cur)}</td>
                 </tr>
               )}
               <tr>
@@ -356,19 +357,19 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
                   <b>Total</b>
                 </td>
                 <td className="num">
-                  <b>{money2(inv.grand_total)}</b>
+                  <b>{money2(inv.grand_total, cur)}</b>
                 </td>
               </tr>
               {!isCn && !draft && (
                 <>
                   <tr>
                     <td>Received</td>
-                    <td className="num">{money2(inv.amount_paid)}</td>
+                    <td className="num">{money2(inv.amount_paid, cur)}</td>
                   </tr>
                   {Number(inv.amount_credited) > 0 && (
                     <tr>
                       <td>Credit notes</td>
-                      <td className="num">− {money2(inv.amount_credited)}</td>
+                      <td className="num">− {money2(inv.amount_credited, cur)}</td>
                     </tr>
                   )}
                   <tr>
@@ -376,7 +377,7 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
                       <b>Balance due</b>
                     </td>
                     <td className="num">
-                      <b style={{ color: Number(inv.balance_due) > 0 ? 'var(--bad)' : 'var(--good)' }}>{money2(inv.balance_due)}</b>
+                      <b style={{ color: Number(inv.balance_due) > 0 ? 'var(--bad)' : 'var(--good)' }}>{money2(inv.balance_due, cur)}</b>
                     </td>
                   </tr>
                 </>
@@ -389,7 +390,7 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
                 <h3>Payments</h3>
                 {data.payments.map((p: Json) => (
                   <div key={p.id} className="small">
-                    <Link to={`/o/payment/${p.id}`}>{p.payment_number}</Link> · {date(p.payment_date)} · {money2(p.amount)}
+                    <Link to={`/o/payment/${p.id}`}>{p.payment_number}</Link> · {date(p.payment_date)} · {money2(p.amount, cur)}
                   </div>
                 ))}
               </div>
@@ -399,7 +400,7 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
                 <h3>Credit notes</h3>
                 {data.credits.map((c: Json) => (
                   <div key={c.id} className="small">
-                    <Link to={`/o/invoice/${c.id}`}>{c.invoice_number ?? 'Draft'}</Link> · {c.status} · {money2(c.grand_total)}
+                    <Link to={`/o/invoice/${c.id}`}>{c.invoice_number ?? 'Draft'}</Link> · {c.status} · {money2(c.grand_total, cur)}
                   </div>
                 ))}
               </div>
