@@ -177,6 +177,8 @@ export interface AppVariables {
   meta: TenantMeta;
   /** set only on authenticated customer-portal requests (/api/portal/*) — an external customer login */
   portal?: { portalUserId: string; accountId: string; sessionId: string; tenantId: string };
+  /** set when an admin is "viewing as" another user: principal is the TARGET, this is the real admin */
+  impersonatedBy?: { id: string; name: string } | null;
 }
 
 export type AppEnv = { Bindings: Env; Variables: AppVariables };

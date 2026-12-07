@@ -11,6 +11,7 @@ import { verifyAccessToken } from './lib/jwt';
 import { dispatchPush, pushEnabled } from './services/webpush';
 import { withTenantKeys } from './services/connection-keys';
 import { invalidateTenantCache, loadMeta, loadPrincipal, resolveTenant } from './services/tenancy';
+import { activeImpersonation } from './services/impersonation';
 import { flushMeter, meter, meterTenant, metered, takeCounts } from './lib/meter';
 
 /** Request id + per-request DB handle (closed after the response is produced). */
@@ -153,7 +154,10 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
   } catch {
     throw unauthorized('Invalid or expired token');
   }
-  const { meta, principal, live } = await c.var.db.tx({ tenantId: tenant.id, userId: claims.sub, readOnly: true }, async (tx) => {
+  const path = new URL(c.req.url).pathname;
+  // the view-as control endpoints always run as the real admin, so an admin can start/stop a session
+  const isViewAsControl = path.startsWith('/api/admin/view-as');
+  const { meta, admin, effective, impersonatedBy, live } = await c.var.db.tx({ tenantId: tenant.id, userId: claims.sub, readOnly: true }, async (tx) => {
     // the session family must still be alive: sign-out, "sign out everywhere", disabling a user,
     // password resets and refresh-token theft detection take effect immediately, not at token expiry
     const live = await tx.one(
@@ -161,20 +165,35 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
           and s.family_id = (select family_id from sessions where tenant_id = $1 and id = $2::uuid)`,
       [tenant.id, claims.sid],
     );
-    if (!live) return { meta: null, principal: null, live: false };
+    if (!live) return { meta: null, admin: null, effective: null, impersonatedBy: null, live: false };
     const meta = await loadMeta(c.env, tx, tenant);
-    const principal = await loadPrincipal(c.env, tx, tenant, meta, claims.sub, claims.sid);
-    return { meta, principal, live: true };
+    const admin = await loadPrincipal(c.env, tx, tenant, meta, claims.sub, claims.sid);
+    // "View as": run this request as the target user, but keep the admin for the security gates below.
+    let effective = admin;
+    let impersonatedBy: { id: string; name: string } | null = null;
+    if (admin && !isViewAsControl) {
+      const imp = await activeImpersonation(tx, tenant.id, claims.sid);
+      if (imp && imp.target_kind === 'user' && imp.target_user_id) {
+        const target = await loadPrincipal(c.env, tx, tenant, meta, imp.target_user_id, claims.sid);
+        if (target && target.user.status === 'active') {
+          effective = target;
+          impersonatedBy = { id: admin.user.id, name: admin.user.fullName };
+        }
+      }
+    }
+    return { meta, admin, effective, impersonatedBy, live: true };
   });
   if (!live || !meta) throw unauthorized('Session ended');
   assertNetworkAllowed(c.env, meta.tenant.security, (n) => c.req.header(n));
-  if (!principal || principal.user.status !== 'active') throw unauthorized('Account is not active');
+  // every security gate applies to the real admin (the authenticated session owner), never the target
+  if (!admin || admin.user.status !== 'active') throw unauthorized('Account is not active');
   // workspace policy: no data access until two-factor sign-in is set up
-  if (meta.tenant.security?.requireMfa && !principal.user.mfaEnabled && !new URL(c.req.url).pathname.startsWith('/api/auth/')) {
+  if (meta.tenant.security?.requireMfa && !admin.user.mfaEnabled && !path.startsWith('/api/auth/')) {
     throw new ApiError(403, 'mfa_setup_required', 'Your workspace requires two-factor sign-in. Set it up to continue.');
   }
   c.set('meta', meta);
-  c.set('principal', principal);
+  c.set('principal', effective ?? admin);
+  c.set('impersonatedBy', impersonatedBy);
   await next();
 };
 

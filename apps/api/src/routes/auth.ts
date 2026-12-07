@@ -448,6 +448,7 @@ export const authRoutes = new Hono<AppEnv>()
       user: { ...p.user, avatarUrl, professional: professional ? { kind: professional.kind } : null },
       tenant: { id: c.var.tenant.id, slug: c.var.tenant.slug, name: c.var.tenant.name },
       permissions: p.permissions,
+      impersonating: c.var.impersonatedBy ?? null,
       security: { mfaEnabled: !!p.user.mfaEnabled, mfaRequired: !!c.var.meta.tenant.security?.requireMfa },
     });
   })

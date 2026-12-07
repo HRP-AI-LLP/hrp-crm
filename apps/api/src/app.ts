@@ -5,6 +5,7 @@ import type { AppEnv } from './env';
 import { notFound, onError } from './lib/errors';
 import { areaGuard, authenticate, requestContext, tenantResolver } from './middleware';
 import { adminRoutes } from './routes/admin';
+import { viewAsRoutes } from './routes/view-as';
 import { aiRoutes } from './routes/ai';
 import { authRoutes } from './routes/auth';
 import { portalAdminRoutes, portalAuthedRoutes, portalPublicRoutes } from './routes/portal';
@@ -157,6 +158,7 @@ export function createApp() {
   app.route('/api/v1/intel', intelRoutes);
   app.route('/api/ai', aiRoutes);
   app.route('/api/admin', adminRoutes);
+  app.route('/api/admin', viewAsRoutes);
   app.route('/api/admin', securityRoutes);
   app.route('/api/admin', rulesAdminRoutes);
   app.route('/api/admin', appsAdminRoutes);
