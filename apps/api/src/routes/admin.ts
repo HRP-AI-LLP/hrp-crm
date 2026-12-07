@@ -1,17 +1,17 @@
-import { hashPassword, MODULES, SOLUTIONS, passwordPolicyError, rolePermissionsSchema, fieldSpecSchema, KEY_PATTERN } from '@synapse/shared';
+import { hashPassword, hasAdmin, MODULES, SOLUTIONS, passwordPolicyError, rolePermissionsSchema, fieldSpecSchema, KEY_PATTERN } from '@synapse/shared';
 import { type Integration, revokeTokens } from '../services/integrations';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { encryptSecret, randomToken } from '../lib/crypto';
-import { ApiError, badRequest, conflict, notFound } from '../lib/errors';
+import { ApiError, badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { requireAdmin, scope } from '../middleware';
 import { maskErased } from '../services/privacy';
 import { getPrices } from '../services/usage';
 import { effectiveGuardrails, GUARDRAIL_DEFAULTS, type GuardrailSettings } from '../services/sdlc';
 import { assertHookUrl } from './developers';
 import { createObject, createPipeline, installModule, objectSpecSchema, pipelineSpecSchema, upsertField } from '../services/metadata-admin';
-import { invalidatePrincipal } from '../services/tenancy';
+import { invalidatePrincipal, loadPrincipal } from '../services/tenancy';
 import { attachWorkerDomain, vanityEnabled, vanityHost } from '../services/domains';
 import { workflowSchema } from '../services/workflows';
 import { checkFormula, layoutSchema, validationRuleSchema } from '@synapse/shared';
@@ -350,6 +350,27 @@ export const adminRoutes = new Hono<AppEnv>()
         for (const r of roles) await tx.query(`insert into user_roles (tenant_id, user_id, role_id) values ($1,$2,$3)`, [c.var.tenant.id, id, r.id]);
         await tx.query(`insert into audit_logs (tenant_id, action, object_key, record_id, changes) values ($1,'permission_change','user',$2,$3)`, [c.var.tenant.id, id, JSON.stringify({ roles: b.roles })]);
       }
+    });
+    await invalidatePrincipal(c.env, c.var.tenant, id);
+    return c.json({ ok: true });
+  })
+  .delete('/users/:id', requireAdmin('users'), async (c) => {
+    const id = uuid.parse(c.req.param('id'));
+    if (id === c.var.principal.user.id) throw badRequest('You cannot delete yourself');
+    await c.var.db.tx(scope(c), async (tx) => {
+      const u = await tx.one<{ is_owner: boolean; is_agent: boolean; full_name: string }>(`select is_owner, is_agent, full_name from users where tenant_id = $1 and id = $2`, [c.var.tenant.id, id]);
+      if (!u) throw notFound();
+      if (u.is_owner) throw badRequest('The workspace owner cannot be deleted');
+      if (u.is_agent) throw badRequest('System users cannot be deleted');
+      // no privilege escalation: only the owner may delete another user admin
+      if (!c.var.principal.user.isOwner) {
+        const target = await loadPrincipal(c.env, tx, c.var.tenant, c.var.meta, id, c.var.principal.sessionId);
+        if (target && hasAdmin(target.permissions, 'users')) throw forbidden('Only the owner can delete another user admin');
+      }
+      // audit before the row (and its references) go — every reference to a user is FK on delete
+      // set null / cascade across the schema, so the delete is clean and permanent
+      await tx.query(`insert into audit_logs (tenant_id, action, object_key, record_id, changes) values ($1, 'delete', 'user', $2, $3)`, [c.var.tenant.id, id, JSON.stringify({ deleted: u.full_name })]);
+      await tx.query(`delete from users where tenant_id = $1 and id = $2`, [c.var.tenant.id, id]);
     });
     await invalidatePrincipal(c.env, c.var.tenant, id);
     return c.json({ ok: true });

@@ -2,7 +2,7 @@ import { WORK_AREAS } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { get, patch, post, put } from '../../lib/api';
+import { del, get, patch, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { relative } from '../../lib/format';
 import { blankIdentity, IdentitySection, persistIdentity, type IdentityValues } from '../IdentitySection';
@@ -252,6 +252,25 @@ export function PeopleTab() {
                       {!u.is_owner && (
                         <button role="menuitem" className="danger" onClick={() => act(() => patch(`/api/admin/users/${u.id}`, { status: u.status === 'disabled' ? 'active' : 'disabled' }), u.status === 'disabled' ? 'User enabled' : 'User disabled')}>
                           {u.status === 'disabled' ? 'Enable' : 'Disable'}
+                        </button>
+                      )}
+                      {!u.is_owner && u.id !== me?.user.id && (
+                        <button
+                          role="menuitem"
+                          className="danger"
+                          onClick={() => {
+                            setMenu(null);
+                            const name = (u.full_name as string) ?? '';
+                            const typed = window.prompt(`Permanently delete ${name}? This cannot be undone — their login is removed and their name is cleared from records they created (disable instead if you just want to block access).\n\nType the full name to confirm:`);
+                            if (typed === null) return;
+                            if (typed.trim() !== name.trim()) {
+                              toast('Name did not match — nothing was deleted', true);
+                              return;
+                            }
+                            act(() => del(`/api/admin/users/${u.id}`), `${name} permanently deleted`);
+                          }}
+                        >
+                          Delete permanently
                         </button>
                       )}
                     </div>
