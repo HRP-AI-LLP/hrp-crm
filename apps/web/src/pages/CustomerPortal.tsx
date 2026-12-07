@@ -100,21 +100,35 @@ export function CustomerPortalPage() {
     void boot();
   }, [boot]);
 
+  const brand = <div className="portal-brand"><img src="/logo-mark.png" alt="" />Sanchalan<b>OS</b> <span className="portal-brand-by">by HRP AI LLP</span></div>;
+  const viewAsBar = viewAs && (
+    <div className="portal-viewas">
+      <span>Admin preview — viewing as <b>{viewAs}</b></span>
+      <button className="portal-btn sm" onClick={exitViewAs}>Exit view as</button>
+    </div>
+  );
+  // Signed in → a full-width app page (header bar + content). Login / activate → a centred card.
+  if (phase === 'in' && me) {
+    return (
+      <div className="portal-root">
+        <style>{portalCss}</style>
+        <header className="portal-appbar">{brand}</header>
+        {viewAsBar}
+        <main className="portal-main">
+          <PortalHome me={me} onMe={setMe} onOut={() => { portalToken = null; setMe(null); setPhase('login'); }} />
+        </main>
+      </div>
+    );
+  }
   return (
-    <div className="portal-wrap">
+    <div className="portal-root portal-authwrap">
       <style>{portalCss}</style>
-      <div className="portal-brand"><img src="/logo-mark.png" alt="" />Sanchalan<b>OS</b> <span className="portal-brand-by">by HRP AI LLP</span></div>
-      {viewAs && (
-        <div className="portal-viewas">
-          <span>Admin preview — viewing as <b>{viewAs}</b></span>
-          <button className="portal-btn sm" onClick={exitViewAs}>Exit view as</button>
-        </div>
-      )}
+      {brand}
+      {viewAsBar}
       <div className="portal-card">
         {phase === 'loading' && <p className="muted">Loading…</p>}
         {phase === 'activate' && <ActivateForm token={token!} />}
         {phase === 'login' && <LoginForm onIn={(m) => { setMe(m); setPhase('in'); }} />}
-        {phase === 'in' && me && <PortalHome me={me} onMe={setMe} onOut={() => { portalToken = null; setMe(null); setPhase('login'); }} />}
       </div>
     </div>
   );
@@ -283,7 +297,7 @@ function PortalHome({ me, onMe, onOut }: { me: Me; onMe: (m: Me) => void; onOut:
     await pfetch('/api/portal/logout', { method: 'POST' }).catch(() => {});
     onOut();
   };
-  const TABS: [Tab, string][] = [['projects', 'Projects'], ['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['documents', 'Documents'], ['security', 'Security']];
+  const TABS: [Tab, string][] = [['projects', 'Projects'], ['invoices', 'Invoices'], ['orders', 'Orders'], ['tickets', 'Support'], ['security', 'Security']];
   return (
     <div>
       <div className="portal-top">
@@ -302,7 +316,6 @@ function PortalHome({ me, onMe, onOut }: { me: Me; onMe: (m: Me) => void; onOut:
       {tab === 'invoices' && <Invoices />}
       {tab === 'orders' && <Orders />}
       {tab === 'tickets' && <Tickets />}
-      {tab === 'documents' && <Documents />}
       {tab === 'security' && <Security me={me} onMe={onMe} />}
     </div>
   );
@@ -452,6 +465,7 @@ type PProject = { id: string; name: string; project_code: string | null; work_ke
 type WItem = { id: string; task_number: number; work_type: string; name: string; status: string; state: string | null; priority: string; assigneeNames: string[]; start_date: string | null; due_date: string | null; progress: number; story_points: number | null; sprint_id: string | null; epic_id: string | null; release_id: string | null; milestone_id: string | null };
 
 const WSTAT: Record<string, string> = { open: 'Open', in_progress: 'In progress', review: 'Review', blocked: 'Blocked', done: 'Done', cancelled: 'Cancelled' };
+const MSTAT: Record<string, string> = { open: 'Open', in_progress: 'In progress', done: 'Done' };
 const WTYPE: Record<string, string> = { epic: 'Epic', story: 'Story', task: 'Task', bug: 'Bug', feature: 'Feature', spike: 'Spike', chore: 'Chore', subtask: 'Subtask' };
 const ROLE_LABEL: Record<string, string> = { manager: 'Manager', member: 'Member', viewer: 'Viewer', client_admin: 'Client Admin', client_collaborator: 'Collaborator', client_viewer: 'Viewer' };
 const itemKey = (wk: string | null, n: number) => (wk ? `${wk}-${n}` : `#${n}`);
@@ -588,15 +602,20 @@ function RaiseWork({ id, onDone, onCancel }: { id: string; onDone: () => void; o
   );
 }
 
+// a work item's status maps onto the board column's status category (mirrors the staff board)
+const CATEGORY_OF: Record<string, string> = { open: 'todo', in_progress: 'in_progress', review: 'review', blocked: 'blocked', done: 'done', cancelled: 'cancelled' };
 function Boards({ id, wk }: { id: string; wk: string | null }) {
-  const { data, err } = useObj<{ boards: { id: string; name: string; columns: { name: string; states?: string[] }[] }[]; items: WItem[] }>(`/api/portal/projects/${id}/boards`);
+  const { data, err } = useObj<{ boards: { id: string; name: string; columns: { name: string; states?: string[]; categories?: string[] }[] }[]; items: WItem[] }>(`/api/portal/projects/${id}/boards`);
   if (err) return <div className="portal-err">{err}</div>;
   if (!data) return <p className="muted">Loading…</p>;
   if (!data.boards.length) return <p className="muted">No boards configured.</p>;
-  const colFor = (cols: { states?: string[] }[], it: WItem) => {
-    if (!it.state) return 0;
-    const i = cols.findIndex((c) => (c.states ?? []).includes(it.state!));
-    return i >= 0 ? i : 0;
+  const colFor = (cols: { states?: string[]; categories?: string[] }[], it: WItem) => {
+    // match by the item's workflow state first, then fall back to its status category
+    const byState = it.state ? cols.findIndex((c) => (c.states ?? []).includes(it.state!)) : -1;
+    if (byState >= 0) return byState;
+    const cat = CATEGORY_OF[it.status] ?? 'todo';
+    const byCat = cols.findIndex((c) => (c.categories ?? []).includes(cat));
+    return byCat >= 0 ? byCat : 0;
   };
   return (
     <>
@@ -715,9 +734,12 @@ function PostQuery({ id, onDone, onCancel }: { id: string; onDone: () => void; o
   );
 }
 
-type PRelease = { id: string; name: string; version: string | null; target_date: string | null; status: string; released_at: string | null; item_count: number; artifacts: { id: string; name: string; content_type: string; size: number; platform: string }[] };
+type PChannel = { id: string; platform: string; method: string; target: string | null; url: string | null; build_ref: string | null; notes: string | null; files: { id: string; name: string; content_type: string; size: number }[] };
+type PRelease = { id: string; name: string; version: string | null; target_date: string | null; status: string; released_at: string | null; notes: string | null; item_count: number; channels: PChannel[] };
+const METHOD_LABEL: Record<string, string> = { deploy: 'Deployment', email: 'Email', google_drive: 'Google Drive', onedrive: 'OneDrive', sharepoint: 'SharePoint', download_link: 'Download link', play_store: 'Play Store', app_store: 'App Store', testflight: 'TestFlight', microsoft_store: 'Microsoft Store', other: 'Other' };
 function Releases({ id }: { id: string }) {
   const { data, err } = useObj<{ items: PRelease[] }>(`/api/portal/projects/${id}/releases`);
+  const [open, setOpen] = useState<string | null>(null);
   const download = async (fileId: string) => {
     try {
       const r = await pfetch<{ url: string }>(`/api/portal/projects/${id}/releases/files/${fileId}/url`);
@@ -728,21 +750,42 @@ function Releases({ id }: { id: string }) {
   if (!data) return <p className="muted">Loading…</p>;
   return data.items.length === 0 ? <p className="muted">No releases yet.</p> : (
     <div className="portal-qlist">
-      {data.items.map((r) => (
-        <div key={r.id} className="portal-qitem">
-          <div className="portal-row"><b>{r.name}{r.version ? ` · ${r.version}` : ''}</b><span className={`portal-pill s-${r.status === 'released' ? 'done' : 'open'}`}>{r.status.replace(/_/g, ' ')}</span></div>
-          <p className="muted" style={{ margin: '2px 0' }}>{r.released_at ? `Released ${r.released_at}` : r.target_date ? `Target ${r.target_date}` : '—'} · {r.item_count} item{r.item_count === 1 ? '' : 's'}</p>
-          {r.artifacts.length > 0 && (
-            <div className="portal-arts">
-              {r.artifacts.map((a) => (
-                <button key={a.id} className="portal-art" onClick={() => void download(a.id)} title={`${a.platform} · ${fmtBytes(a.size)}`}>
-                  <span>⬇ {a.name}</span><span className="muted">{a.platform} · {fmtBytes(a.size)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      ))}
+      {data.items.map((r) => {
+        const isOpen = open === r.id;
+        const downloads = r.channels.reduce((n, c) => n + c.files.length + (c.url ? 1 : 0), 0);
+        return (
+          <div key={r.id} className="portal-qitem">
+            <button className="portal-rhead" onClick={() => setOpen(isOpen ? null : r.id)}>
+              <span className="portal-row" style={{ flex: 1, margin: 0 }}>
+                <b>{r.name}{r.version ? ` · ${r.version}` : ''}</b>
+                <span className={`portal-pill s-${r.status === 'released' ? 'done' : 'open'}`}>{r.status.replace(/_/g, ' ')}</span>
+              </span>
+              <span className="muted" style={{ fontSize: 13 }}>{isOpen ? '▲' : '▼'}</span>
+            </button>
+            <p className="muted" style={{ margin: '2px 0' }}>{r.released_at ? `Released ${r.released_at}` : r.target_date ? `Target ${r.target_date}` : '—'} · {r.item_count} item{r.item_count === 1 ? '' : 's'}{downloads ? ` · ${downloads} download${downloads === 1 ? '' : 's'}` : ''}</p>
+            {isOpen && (
+              <div style={{ marginTop: 8 }}>
+                {r.notes && <p style={{ whiteSpace: 'pre-wrap', margin: '0 0 10px' }}>{r.notes}</p>}
+                {r.channels.length === 0 ? <p className="muted">No downloadable artifacts for this release yet.</p> : r.channels.map((c) => (
+                  <div key={c.id} className="portal-chan">
+                    <div className="portal-row" style={{ margin: 0 }}><b>{METHOD_LABEL[c.method] ?? c.method}</b><span className="portal-tag">{c.platform}</span></div>
+                    {c.build_ref && <div className="muted" style={{ fontSize: 13 }}>Build {c.build_ref}</div>}
+                    {c.notes && <div className="muted" style={{ fontSize: 13 }}>{c.notes}</div>}
+                    <div className="portal-arts">
+                      {c.url && <a className="portal-art" href={c.url} target="_blank" rel="noopener noreferrer"><span>↗ Open {METHOD_LABEL[c.method] ?? 'link'}</span><span className="muted">{c.target ?? c.platform}</span></a>}
+                      {c.files.map((f) => (
+                        <button key={f.id} className="portal-art" onClick={() => void download(f.id)} title={fmtBytes(f.size)}>
+                          <span>⬇ {f.name}</span><span className="muted">{fmtBytes(f.size)}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -853,7 +896,7 @@ function Milestones({ id }: { id: string }) {
   if (!data) return <p className="muted">Loading…</p>;
   return data.items.length === 0 ? <p className="muted">No milestones yet.</p> : (
     <table className="portal-table"><thead><tr><th>Milestone</th><th>Status</th><th>Start</th><th>Due</th><th>Progress</th></tr></thead><tbody>
-      {data.items.map((m) => <tr key={m.id}><td>{m.name}</td><td>{m.status === 'done' ? 'Done' : 'Open'}</td><td>{m.start_date ?? '—'}</td><td>{m.due_date ?? '—'}</td><td>{m.task_done}/{m.task_count}</td></tr>)}
+      {data.items.map((m) => <tr key={m.id}><td>{m.name}</td><td><span className={`portal-pill s-${m.status === 'done' ? 'done' : m.status === 'in_progress' ? 'in_progress' : 'open'}`}>{MSTAT[m.status] ?? m.status}</span></td><td>{m.start_date ?? '—'}</td><td>{m.due_date ?? '—'}</td><td>{m.task_count ? `${m.task_done}/${m.task_count}` : '—'}</td></tr>)}
     </tbody></table>
   );
 }
@@ -891,8 +934,12 @@ function TeamView({ id }: { id: string }) {
 }
 
 const portalCss = `
-.portal-wrap{min-height:100vh;background:#f1f5f9;display:flex;align-items:flex-start;justify-content:center;padding:24px 16px;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
-.portal-card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 10px 40px rgba(15,23,42,.08);width:min(820px,100%);padding:28px}
+.portal-root{min-height:100vh;background:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#0f172a}
+.portal-authwrap{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;padding:48px 16px;background:#f1f5f9}
+.portal-appbar{display:flex;align-items:center;background:#fff;border-bottom:1px solid #e2e8f0;padding:12px 24px;position:sticky;top:0;z-index:5}
+.portal-appbar .portal-brand{margin:0;justify-content:flex-start}
+.portal-main{width:min(1180px,100%);margin:0 auto;padding:24px 20px 48px}
+.portal-card{background:#fff;border:1px solid #e2e8f0;border-radius:16px;box-shadow:0 10px 40px rgba(15,23,42,.08);width:min(420px,100%);padding:28px}
 .portal-form{max-width:360px;margin:24px auto;display:flex;flex-direction:column;gap:12px}
 .portal-form h1,.portal-top h1{font-size:22px;margin:0}
 .portal-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#475569}
@@ -925,7 +972,7 @@ const portalCss = `
 .portal-codes{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .portal-codes code{background:#0b1120;color:#e2e8f0;border-radius:8px;padding:8px 10px;font-size:14px;letter-spacing:.06em;text-align:center}
 .portal-tag.on{background:#dcfce7;color:#166534}
-.portal-viewas{max-width:1000px;margin:0 auto 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:#b45309;color:#fff;border-radius:10px;font-size:14px}
+.portal-viewas{width:min(1180px,100%);margin:12px auto 0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;background:#b45309;color:#fff;border-radius:10px;font-size:14px}
 .portal-viewas .portal-btn{background:#fff;color:#b45309}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#64748b}
 .portal-proj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:8px}
@@ -968,6 +1015,9 @@ const portalCss = `
 .portal-stars{display:flex;gap:4px}
 .portal-stars button{background:none;border:0;font-size:22px;line-height:1;color:#cbd5e1;cursor:pointer;padding:0}
 .portal-stars button.on{color:#f5b301}
+.portal-rhead{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:0;cursor:pointer;font:inherit;color:inherit;text-align:left}
+.portal-chan{border-top:1px solid #f1f5f9;padding:10px 0 2px}
+.portal-art{text-decoration:none}
 @media (max-width:640px){.portal-pm{flex-direction:column}.portal-pm nav{flex-direction:row;flex-wrap:wrap;min-width:0}.portal-gantt-label{flex-basis:120px}}
 .muted{color:#64748b}
 .portal-brand{display:flex;align-items:center;gap:8px;justify-content:center;margin-bottom:16px;color:#075492;font-weight:800;font-size:19px}

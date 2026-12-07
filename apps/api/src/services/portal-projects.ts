@@ -125,17 +125,30 @@ export async function portalReleases(tx: Tx, p: PortalPrincipal, projectId: stri
        from project_releases r where r.tenant_id = $1 and r.project_id = $2 order by coalesce(r.released_at, r.target_date) desc nulls last, r.created_at desc`,
     [p.tenantId, projectId],
   );
-  // artifacts: files attached to each release's delivery channels, flattened per release
-  const files = await tx.query<{ release_id: string; id: string; name: string; content_type: string; size: number; platform: string }>(
-    `select ch.release_id, f.id, f.name, f.content_type, f.size_bytes::float8 as size, ch.platform
-       from project_release_channels ch
-       join files f on f.tenant_id = ch.tenant_id and f.id = any(ch.file_ids) and f.deleted_at is null
-      where ch.tenant_id = $1 and ch.project_id = $2 order by f.created_at desc`,
+  // delivery channels per release: a link (deploy URL, Drive/store link) and/or downloadable files
+  const chans = await tx.query<{ id: string; release_id: string; platform: string; method: string; target: string | null; url: string | null; build_ref: string | null; notes: string | null; file_ids: string[] }>(
+    `select id, release_id, platform, method, target, url, build_ref, notes, file_ids
+       from project_release_channels where tenant_id = $1 and project_id = $2 and status in ('in_progress', 'in_review', 'done')
+      order by created_at`,
     [p.tenantId, projectId],
   );
-  const artifacts: Record<string, { id: string; name: string; content_type: string; size: number; platform: string }[]> = {};
-  for (const f of files) (artifacts[f.release_id] ??= []).push({ id: f.id, name: f.name, content_type: f.content_type, size: f.size, platform: f.platform });
-  return { items: items.map((r) => ({ ...r, artifacts: artifacts[r.id as string] ?? [] })) };
+  const fileIds = [...new Set(chans.flatMap((c) => c.file_ids ?? []))];
+  const fmap: Record<string, { id: string; name: string; content_type: string; size: number }> = {};
+  if (fileIds.length) {
+    const files = await tx.query<{ id: string; name: string; content_type: string; size: number }>(
+      `select id, name, content_type, size_bytes::float8 as size from files where tenant_id = $1 and id = any($2::uuid[]) and deleted_at is null`,
+      [p.tenantId, fileIds],
+    );
+    for (const f of files) fmap[f.id] = f;
+  }
+  const channels: Record<string, unknown[]> = {};
+  for (const ch of chans) {
+    (channels[ch.release_id] ??= []).push({
+      id: ch.id, platform: ch.platform, method: ch.method, target: ch.target, url: ch.url, build_ref: ch.build_ref, notes: ch.notes,
+      files: (ch.file_ids ?? []).map((fid) => fmap[fid]).filter(Boolean),
+    });
+  }
+  return { items: items.map((r) => ({ ...r, channels: channels[r.id as string] ?? [] })) };
 }
 
 /** Gantt: scheduled work items (those with both start and due dates) + epics for grouping. */
