@@ -98,6 +98,24 @@ export async function today(ctx: RecordCtx) {
       [t],
     );
   }
+  // Forecast: weighted sales pipeline, revenue booked this month (run-rate), and a simple cash view
+  // (money owed to us minus money we owe). Shown on the home when the person can see deals or the books.
+  if (books || has(ctx, 'deal')) {
+    const dealOk = has(ctx, 'deal');
+    out.forecast = await ctx.tx.one(
+      `select
+         ${dealOk ? `(select coalesce(sum(d.amount * coalesce(nullif(d.probability, 0), s.probability, 0) / 100.0 * coalesce(d.exchange_rate, 1)), 0)::float8
+             from deals d join pipeline_stages s on s.tenant_id = d.tenant_id and s.id = d.stage_id
+            where d.tenant_id = $1 and s.category = 'open' and d.deleted_at is null)` : `null::float8`} as pipeline_weighted,
+         ${books ? `(select coalesce(sum(i.balance_due * coalesce(i.exchange_rate, 1)), 0)::float8
+             from invoices i where i.tenant_id = $1 and i.doc_type = 'tax_invoice' and i.status in ('issued','partially_paid') and i.deleted_at is null and i.balance_due > 0)` : `null::float8`} as receivable,
+         ${books ? `(select coalesce(sum(b.balance_due), 0)::float8
+             from bills b where b.tenant_id = $1 and b.doc_type = 'bill' and b.status in ('open','partially_paid') and b.deleted_at is null and b.balance_due > 0)` : `null::float8`} as payable,
+         ${books ? `(select coalesce(sum(i.grand_total * coalesce(i.exchange_rate, 1)), 0)::float8
+             from invoices i where i.tenant_id = $1 and i.doc_type = 'tax_invoice' and i.status not in ('draft','cancelled') and i.deleted_at is null and i.invoice_date >= date_trunc('month', current_date))` : `null::float8`} as revenue_mtd`,
+      [t],
+    );
+  }
   return out;
 }
 

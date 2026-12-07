@@ -101,6 +101,7 @@ export function TodayPanels() {
   const deals = data.deals as Json[] | undefined;
   const bids = data.bids as Json[] | undefined;
   const overdue = data.overdue as Json[] | undefined;
+  const forecast = data.forecast as { pipeline_weighted: number | null; receivable: number | null; payable: number | null; revenue_mtd: number | null } | undefined;
   const bills = data.billsDue as Json[] | undefined;
   const desk = data.desk as Json | undefined;
   const comp = data.compliance as Json[] | undefined;
@@ -217,6 +218,36 @@ export function TodayPanels() {
               <span className="amt">{money2(x.balance, String(x.currency ?? 'INR'))}</span>
             </div>
           ))}
+        </Box>
+      )}
+      {forecast && (
+        <Box
+          title="Forecast"
+          icon="chart"
+          action={
+            <Link to="/forecast" className="small">
+              Forecast →
+            </Link>
+          }
+        >
+          {forecast.pipeline_weighted != null && (
+            <div className="attn">
+              <div className="t"><b style={{ fontWeight: 500 }}>Pipeline (weighted)</b><div className="meta">open deals × win chance</div></div>
+              <span className="amt">{inrShort(forecast.pipeline_weighted)}</span>
+            </div>
+          )}
+          {forecast.revenue_mtd != null && (
+            <div className="attn">
+              <div className="t"><b style={{ fontWeight: 500 }}>Revenue this month</b><div className="meta">invoiced so far</div></div>
+              <span className="amt">{inrShort(forecast.revenue_mtd)}</span>
+            </div>
+          )}
+          {forecast.receivable != null && forecast.payable != null && (
+            <div className="attn">
+              <div className="t"><b style={{ fontWeight: 500 }}>Net cash position</b><div className="meta">to collect − to pay</div></div>
+              <span className="amt" style={{ color: forecast.receivable - forecast.payable < 0 ? 'var(--bad)' : undefined }}>{inrShort(forecast.receivable - forecast.payable)}</span>
+            </div>
+          )}
         </Box>
       )}
       {comp && comp.length > 0 && (
