@@ -102,6 +102,7 @@ export function CustomerPortalPage() {
   return (
     <div className="portal-wrap">
       <style>{portalCss}</style>
+      <div className="portal-brand"><img src="/logo-mark.png" alt="" />Sanchalan<b>OS</b> <span className="portal-brand-by">by HRP AI LLP</span></div>
       {viewAs && (
         <div className="portal-viewas">
           <span>Admin preview — viewing as <b>{viewAs}</b></span>
@@ -547,7 +548,7 @@ function Tasks({ id, wk }: { id: string; wk: string | null }) {
 }
 
 function Boards({ id, wk }: { id: string; wk: string | null }) {
-  const { data, err } = useObj<{ boards: { id: string; name: string; columns: { name: string; states?: string[] }[] }[]; items: WItem[] }>(`/api/portal/projects/${id}/board`);
+  const { data, err } = useObj<{ boards: { id: string; name: string; columns: { name: string; states?: string[] }[] }[]; items: WItem[] }>(`/api/portal/projects/${id}/boards`);
   if (err) return <div className="portal-err">{err}</div>;
   if (!data) return <p className="muted">Loading…</p>;
   if (!data.boards.length) return <p className="muted">No boards configured.</p>;
@@ -644,15 +645,23 @@ function Gantt({ id, wk }: { id: string; wk: string | null }) {
   const min = Math.min(...data.items.map((i) => t(i.start_date!)));
   const max = Math.max(...data.items.map((i) => t(i.due_date!)));
   const span = Math.max(max - min, 86400000);
+  const fmt = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => fmt(min + span * f));
+  const today = Date.now();
+  const todayPct = today >= min && today <= max ? ((today - min) / span) * 100 : null;
   return (
     <div className="portal-gantt">
+      <div className="portal-gantt-axis">{ticks.map((d, k) => <span key={k}>{d}</span>)}</div>
       {data.items.map((i) => {
         const left = ((t(i.start_date!) - min) / span) * 100;
         const width = Math.max(((t(i.due_date!) - t(i.start_date!)) / span) * 100, 1.5);
         return (
           <div key={i.id} className="portal-gantt-row">
             <div className="portal-gantt-label"><span className="mono">{itemKey(wk, i.task_number)}</span> {i.name}</div>
-            <div className="portal-gantt-track"><div className={`portal-gantt-bar s-${i.status}`} style={{ left: `${left}%`, width: `${width}%` }} title={`${i.start_date} → ${i.due_date}`} /></div>
+            <div className="portal-gantt-track">
+              {todayPct !== null && <div className="portal-gantt-today" style={{ left: `${todayPct}%` }} title="Today" />}
+              <div className={`portal-gantt-bar s-${i.status}`} style={{ left: `${left}%`, width: `${width}%` }} title={`${i.start_date} → ${i.due_date}`} />
+            </div>
           </div>
         );
       })}
@@ -710,9 +719,9 @@ const portalCss = `
 .portal-form h1,.portal-top h1{font-size:22px;margin:0}
 .portal-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#475569}
 .portal-form input{padding:10px 12px;border:1px solid #cbd5e1;border-radius:10px;font-size:15px}
-.portal-btn{display:inline-block;text-align:center;text-decoration:none;background:#4f46e5;color:#fff;border:0;border-radius:10px;padding:11px 16px;font-size:15px;font-weight:600;cursor:pointer}
+.portal-btn{display:inline-block;text-align:center;text-decoration:none;background:#086fb8;color:#fff;border:0;border-radius:10px;padding:11px 16px;font-size:15px;font-weight:600;cursor:pointer}
 .portal-btn:disabled{opacity:.5;cursor:default}
-.portal-link{background:none;border:0;color:#4f46e5;font-weight:600;cursor:pointer}
+.portal-link{background:none;border:0;color:#086fb8;font-weight:600;cursor:pointer}
 .portal-err{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:10px;padding:10px 12px;font-size:14px}
 .portal-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:16px}
 .portal-kpi{display:flex;gap:12px;margin:12px 0 20px;flex-wrap:wrap}
@@ -722,11 +731,11 @@ const portalCss = `
 .portal-table{width:100%;border-collapse:collapse;font-size:14px}
 .portal-table th{text-align:left;border-bottom:2px solid #e2e8f0;padding:8px;color:#64748b;font-size:12px;text-transform:uppercase;letter-spacing:.03em}
 .portal-table td{border-bottom:1px solid #f1f5f9;padding:10px 8px}
-.portal-tag{margin-left:6px;font-size:11px;background:#eef2ff;color:#4f46e5;border-radius:6px;padding:1px 6px}
+.portal-tag{margin-left:6px;font-size:11px;background:#e3f1fb;color:#086fb8;border-radius:6px;padding:1px 6px}
 .portal-foot{margin-top:20px;font-size:13px}
 .portal-tabs{display:flex;gap:4px;border-bottom:1px solid #e2e8f0;margin:4px 0 16px;flex-wrap:wrap}
 .portal-tabs button{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;font-size:14px;font-weight:600;color:#64748b;cursor:pointer}
-.portal-tabs button.on{color:#4f46e5;border-bottom-color:#4f46e5}
+.portal-tabs button.on{color:#086fb8;border-bottom-color:#086fb8}
 .portal-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0}
 .portal-panel{background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;margin-bottom:14px}
 .portal-panel label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:#475569}
@@ -747,7 +756,7 @@ const portalCss = `
 .portal-pm{display:flex;gap:16px;align-items:flex-start}
 .portal-pm nav{display:flex;flex-direction:column;gap:2px;min-width:160px;flex:0 0 auto}
 .portal-pm nav button{text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;font-size:14px;color:#475569;cursor:pointer;font-weight:500}
-.portal-pm nav button.on{background:#eef2ff;color:#4f46e5;font-weight:600}
+.portal-pm nav button.on{background:#e3f1fb;color:#086fb8;font-weight:600}
 .portal-pm-body{flex:1;min-width:0}
 .portal-sub{margin-bottom:18px}
 .portal-sub h3{font-size:15px;margin:0 0 6px}
@@ -762,9 +771,15 @@ const portalCss = `
 .portal-gantt-row{display:flex;align-items:center;gap:10px;margin-bottom:5px}
 .portal-gantt-label{flex:0 0 220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .portal-gantt-track{position:relative;flex:1;height:16px;background:#f1f5f9;border-radius:6px}
-.portal-gantt-bar{position:absolute;top:2px;height:12px;border-radius:6px;background:#4f46e5}
+.portal-gantt-bar{position:absolute;top:2px;height:12px;border-radius:6px;background:#086fb8}
 .portal-gantt-bar.s-done{background:#22c55e}.portal-gantt-bar.s-blocked{background:#ef4444}.portal-gantt-bar.s-review{background:#eab308}
+.portal-gantt-today{position:absolute;top:-2px;bottom:-2px;width:2px;background:#f97316;z-index:1}
 @media (max-width:640px){.portal-pm{flex-direction:column}.portal-pm nav{flex-direction:row;flex-wrap:wrap;min-width:0}.portal-gantt-label{flex-basis:120px}}
 .muted{color:#64748b}
-@media (prefers-color-scheme:dark){.portal-wrap{background:#0b1120;color:#e2e8f0}.portal-card{background:#111827;border-color:#1f2937}.portal-kpi>div,.portal-form input,.portal-panel,.portal-panel input,.portal-panel select,.portal-panel textarea{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-table th{color:#94a3b8}.portal-tabs{border-color:#1f2937}.portal-proj,.portal-col,.portal-card2{background:#0b1120;border-color:#334155;color:#e2e8f0}.portal-pm nav button{color:#94a3b8}.portal-pm nav button.on{background:#1e293b;color:#c7d2fe}.portal-gantt-track{background:#1f2937}.portal-pill{background:#1f2937;color:#cbd5e1}}
+.portal-brand{display:flex;align-items:center;gap:8px;justify-content:center;margin-bottom:16px;color:#075492;font-weight:800;font-size:19px}
+.portal-brand img{width:28px;height:28px;border-radius:7px}
+.portal-brand b{color:#086fb8;font-weight:800}
+.portal-brand-by{color:#94a3b8;font-weight:600;font-size:13px}
+.portal-gantt-axis{display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin:0 0 6px 230px}
+@media (max-width:640px){.portal-gantt-axis{margin-left:130px}}
 `;
