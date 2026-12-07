@@ -9,7 +9,7 @@
  */
 import type { Tx } from '../lib/db';
 import { badRequest } from '../lib/errors';
-import { portalProjectAccess, type PortalPrincipal } from './portal';
+import { logClientActivity, portalProjectAccess, type PortalPrincipal } from './portal';
 
 /** Resolve staff user ids to display names (never emails) for assignee / reporter columns. */
 async function nameMap(tx: Tx, tenantId: string, ids: (string | null | undefined)[]): Promise<Record<string, string>> {
@@ -225,6 +225,7 @@ export async function portalCreateQuery(
      values ($1, $2, $3, $4, $5, $6, $7) returning id`,
     [p.tenantId, projectId, kind, subject.slice(0, 200), (input.body ?? '').slice(0, 8000) || null, rating, p.portalUserId],
   );
+  await logClientActivity(tx, p.tenantId, p.portalUserId, 'create', 'project_query', r!.id, { kind, subject: subject.slice(0, 200) });
   return { id: r!.id };
 }
 
@@ -288,6 +289,7 @@ export async function portalCreateWorkItem(
      values ($1, $2, $3, $4, $5, $6, 'open', $7, $8, $9, $3, array['client-raised'], null, null) returning id, task_number`,
     [p.tenantId, projectId, num, name.slice(0, 300), desc, workType, priority, sprintId, epicId],
   );
+  await logClientActivity(tx, p.tenantId, p.portalUserId, 'create', 'project_task', r!.id, { work_type: workType, name: name.slice(0, 300) });
   const proj = await tx.one<{ name: string; work_key: string | null }>(`select name, work_key from projects where tenant_id = $1 and id = $2`, [p.tenantId, projectId]);
   // staff on the project (with an email) are the ones to notify
   const staff = await tx.query<{ email: string }>(

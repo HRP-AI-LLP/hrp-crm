@@ -17,7 +17,7 @@ import type { AppEnv } from '../env';
 import { notFound, unauthorized } from '../lib/errors';
 import { scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
-import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalMfaDisable, portalMfaEnable, portalMfaSetup, portalOrder, portalOrders, portalProjects, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
+import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, logClientActivity, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalMfaDisable, portalMfaEnable, portalMfaSetup, portalOrder, portalOrders, portalProjects, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
 import * as pp from '../services/portal-projects';
 import type { PortalPrincipal } from '../services/portal';
 import type { Tx } from '../lib/db';
@@ -194,6 +194,7 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
     const docId = c.req.param('docId');
     if (!uuid.safeParse(pid).success || !uuid.safeParse(docId).success) throw notFound();
     const f = await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => pp.portalDocFile(tx, portalOf(c), pid, docId));
+    void c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => logClientActivity(tx, c.var.tenant.id, portalOf(c).portalUserId, 'download', 'project_document', docId)).catch(() => {});
     return c.json({ url: f.driveLink ?? (await signedFileUrl(c.env, c.var.tenant.id, f.fileId, false)) });
   })
   /* release artifact download */
@@ -202,6 +203,7 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
     const fileId = c.req.param('fileId');
     if (!uuid.safeParse(pid).success || !uuid.safeParse(fileId).success) throw notFound();
     const fid = await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => pp.portalReleaseFile(tx, portalOf(c), pid, fileId));
+    void c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => logClientActivity(tx, c.var.tenant.id, portalOf(c).portalUserId, 'download', 'release_artifact', fid)).catch(() => {});
     return c.json({ url: await signedFileUrl(c.env, c.var.tenant.id, fid, false) });
   })
   /* client posts a query / feedback / support request; staff get a nudge */

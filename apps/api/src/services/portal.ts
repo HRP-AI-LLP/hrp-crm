@@ -21,6 +21,30 @@ import type { Db, Tx } from '../lib/db';
 import { hasAdmin } from '@synapse/shared';
 import { nextDocumentNumber } from './numbering';
 import { signedFileUrl } from './files';
+
+/**
+ * Record a customer-portal client's action in the admin activity log. actor_id is left null (a portal
+ * user is not a `users` row); the client is named through portal_user_id. Best-effort — never blocks
+ * the action it logs.
+ */
+export async function logClientActivity(
+  tx: Tx,
+  tenantId: string,
+  portalUserId: string,
+  action: string,
+  objectKey: string,
+  recordId: string | null = null,
+  changes: Record<string, unknown> | null = null,
+): Promise<void> {
+  try {
+    await tx.query(
+      `insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, portal_user_id, changes) values ($1, null, $2, $3, $4, $5, $6)`,
+      [tenantId, action, objectKey, recordId, portalUserId, changes ? JSON.stringify(changes) : null],
+    );
+  } catch {
+    /* logging must never break the client's action */
+  }
+}
 import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
 
@@ -262,6 +286,7 @@ export async function portalLogin(env: Env, db: Db, tenantId: string, email: str
       [tenantId, u.id, await sha256Hex(refresh), REFRESH_TTL_SECONDS, meta.ua?.slice(0, 300) ?? null, meta.ip ?? null],
     );
     const token = await signPortalToken(env.JWT_SECRET, { sub: u.id, tid: tenantId, acc: u.account_id, sid: s!.id });
+    await logClientActivity(tx, tenantId, u.id, 'login', 'portal');
     return { mfaRequired: false as const, token, refresh, accountId: u.account_id, userId: u.id, name: u.full_name };
   });
   if (result.mfaRequired) return { mfaRequired: true as const };
@@ -323,7 +348,9 @@ export async function adminMintPortalSession(db: Db, tenantId: string, portalUse
   return db.tx({ tenantId }, async (tx) => {
     const u = await tx.one<{ id: string; account_id: string; status: string; full_name: string | null; email: string }>(`select id, account_id, status, full_name, email from portal_users where tenant_id = $1 and id = $2`, [tenantId, portalUserId]);
     if (!u) throw notFound('Client not found');
-    if (u.status !== 'active') throw badRequest('That client has not activated their portal login yet');
+    // an admin may preview the portal as a client who hasn't activated yet (to check what they'll see);
+    // only a disabled client is off-limits.
+    if (u.status === 'disabled') throw badRequest('That client is disabled');
     const refresh = randomToken(32);
     await tx.query(
       `insert into portal_sessions (tenant_id, portal_user_id, refresh_hash, expires_at, user_agent, ip) values ($1, $2, $3, now() + make_interval(secs => $4), $5, $6)`,

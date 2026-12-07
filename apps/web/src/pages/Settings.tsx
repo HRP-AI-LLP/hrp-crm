@@ -1006,7 +1006,7 @@ function AuditTab() {
               rows.map((a) => (
                 <tr key={a.id} onClick={() => setDetail(a)} style={{ cursor: 'pointer' }} title="Click for the full details">
                   <td className="muted" title={dateTime(a.created_at)}>{relative(a.created_at)}</td>
-                  <td>{a.actor_name ?? 'System'}</td>
+                  <td>{a.actor_name ?? 'System'}{a.is_client && <span className="chip" style={{ marginLeft: 6 }}>client</span>}</td>
                   <td>{a.action.replace(/_/g, ' ')}</td>
                   <td>{a.object_key ? PRETTY_MODULE(a.object_key) : '—'}</td>
                   <td className="small muted">{a.action === 'update' && a.changes ? Object.keys(a.changes).map((k) => k.replace(/_/g, ' ')).join(', ') : auditDetail(a.changes, a.action).slice(0, 90)}</td>

@@ -36,6 +36,26 @@ export const viewAsRoutes = new Hono<AppEnv>()
       }),
     );
   })
+  // external customer-portal clients, for the "Client users" section of Settings → Users
+  .get('/view-as/clients', async (c) => {
+    if (!canViewAs(c)) throw forbidden('Only an owner or user admin can use View as');
+    return c.json(
+      await c.var.db.tx(scope(c, true), async (tx) => {
+        const clients = await tx.query(
+          `select pu.id, pu.full_name, pu.email, pu.status, pu.last_login_at, a.id as account_id, a.name as account,
+                  coalesce(jsonb_agg(distinct jsonb_build_object('project', p.name, 'role', m.role)) filter (where p.id is not null), '[]'::jsonb) as projects
+             from portal_users pu
+             join accounts a on a.tenant_id = pu.tenant_id and a.id = pu.account_id
+             left join portal_project_members m on m.tenant_id = pu.tenant_id and m.portal_user_id = pu.id
+             left join projects p on p.tenant_id = m.tenant_id and p.id = m.project_id and p.deleted_at is null
+            where pu.tenant_id = $1
+            group by pu.id, a.id, a.name order by a.name, pu.full_name nulls last, pu.email`,
+          [c.var.tenant.id],
+        );
+        return { clients };
+      }),
+    );
+  })
   .post('/view-as/start', async (c) => {
     if (!canViewAs(c)) throw forbidden('Only an owner or user admin can use View as');
     const b = z.object({ targetUserId: uuid, reason: z.string().trim().max(300).optional() }).parse(await c.req.json());

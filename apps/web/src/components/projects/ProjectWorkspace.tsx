@@ -2084,14 +2084,14 @@ function ClientAccess({ id, manage }: { id: string; manage: boolean }) {
                 <td>
                   {manage && (
                     <div className="row" style={{ gap: 6, justifyContent: 'flex-end' }}>
-                      {c.status === 'active' && (
+                      {c.status !== 'disabled' && (
                         <button
                           className="btn sm ghost"
                           title="Open the customer portal as this client"
                           onClick={async () => {
                             try {
-                              await post('/api/admin/view-as/portal', { portalUserId: c.portal_user_id });
-                              window.location.href = '/customer-portal';
+                              const r = await post<{ url: string }>('/api/admin/view-as/portal', { portalUserId: c.portal_user_id });
+                              window.location.href = r?.url ?? '/customer-portal';
                             } catch (e) {
                               toast((e as Error).message);
                             }

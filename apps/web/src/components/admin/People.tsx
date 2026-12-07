@@ -34,6 +34,74 @@ function LinkModal({ title, intro, url, onClose }: { title: string; intro: strin
   );
 }
 
+const CLIENT_ROLE: Record<string, string> = { client_admin: 'Client Admin', client_collaborator: 'Collaborator', client_viewer: 'Viewer' };
+
+/** Settings → Users → Client users: the external customer-portal logins, with "View as" so an admin can see exactly what a client sees. */
+function ClientUsers() {
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  const { data, isLoading } = useQuery({ queryKey: ['admin-clients'], queryFn: () => get<{ clients: Json[] }>('/api/admin/view-as/clients') });
+  const viewAs = async (c: Json) => {
+    setBusy(c.id);
+    try {
+      const r = await post<{ url: string }>('/api/admin/view-as/portal', { portalUserId: c.id });
+      if (r?.url) window.location.href = r.url;
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(null);
+    }
+  };
+  if (isLoading || !data) return null;
+  return (
+    <div className="stack" style={{ marginTop: 28 }}>
+      <div className="spread">
+        <h3 style={{ margin: 0 }}>Client users</h3>
+        <span className="muted small">External logins to the customer portal. They only see the projects you share. Use “View as” to see exactly what a client sees.</span>
+      </div>
+      {data.clients.length === 0 ? (
+        <p className="muted small">No client portal users yet. Add a client from a project’s “Client access” tab.</p>
+      ) : (
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Client</th>
+                <th>Account</th>
+                <th>Projects</th>
+                <th>Last sign-in</th>
+                <th>Status</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {data.clients.map((c) => (
+                <tr key={c.id} className={c.status === 'disabled' ? 'muted-row' : undefined}>
+                  <td>
+                    <b>{c.full_name || c.email}</b>
+                    <div className="muted small">{c.email}</div>
+                  </td>
+                  <td>{c.account}</td>
+                  <td className="small">{(c.projects as Json[]).length ? (c.projects as Json[]).map((p) => `${p.project} (${CLIENT_ROLE[p.role] ?? p.role})`).join(', ') : <span className="muted">—</span>}</td>
+                  <td className="small">{c.last_login_at ? relative(c.last_login_at) : <span className="muted">never</span>}</td>
+                  <td>
+                    <span className={`chip ${c.status === 'disabled' ? 'bad' : c.status === 'invited' ? 'warn' : ''}`}>{c.status}</span>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button className="btn sm" disabled={busy === c.id || c.status === 'disabled'} onClick={() => viewAs(c)}>
+                      {busy === c.id ? 'Opening…' : 'View as'}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Settings → Users: invite by link/email, roles, manager, teams, 2FA status and account actions. */
 export function PeopleTab() {
   const qc = useQueryClient();
@@ -281,6 +349,7 @@ export function PeopleTab() {
           </tbody>
         </table>
       </div>
+      <ClientUsers />
       {inv && (
         <Modal
           title="Add someone to the team"

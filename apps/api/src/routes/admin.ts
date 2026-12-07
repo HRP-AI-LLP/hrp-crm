@@ -752,12 +752,15 @@ export const adminRoutes = new Hono<AppEnv>()
         tx,
         c.var.tenant.id,
         await tx.query<{ object_key: string | null; record_id: string | null; changes: unknown }>(
-          `select a.*, u.full_name as actor_name from audit_logs a left join users u on u.tenant_id = a.tenant_id and u.id = a.actor_id
+          `select a.*, coalesce(u.full_name, pu.full_name, pu.email) as actor_name, (a.portal_user_id is not null) as is_client
+             from audit_logs a
+             left join users u on u.tenant_id = a.tenant_id and u.id = a.actor_id
+             left join portal_users pu on pu.tenant_id = a.tenant_id and pu.id = a.portal_user_id
             where a.tenant_id = $1 and ($2::text is null or a.object_key = $2) and ($3::uuid is null or a.record_id = $3)
               and ($4::text is null or a.action = $4) and ($5::timestamptz is null or a.created_at < $5)
               and ($6::uuid is null or a.actor_id = $6)
               and ($7::date is null or a.created_at >= $7::date) and ($8::date is null or a.created_at < ($8::date + 1))
-              and ($9::text is null or a.object_key ilike '%' || $9 || '%' or a.action ilike '%' || $9 || '%' or u.full_name ilike '%' || $9 || '%')
+              and ($9::text is null or a.object_key ilike '%' || $9 || '%' or a.action ilike '%' || $9 || '%' or u.full_name ilike '%' || $9 || '%' or pu.full_name ilike '%' || $9 || '%')
             order by a.created_at desc limit $10`,
           [c.var.tenant.id, q.object ?? null, q.record ?? null, q.action ?? null, q.before ?? null, q.actor ?? null, q.from ?? null, q.to ?? null, q.q || null, q.limit],
         ),
