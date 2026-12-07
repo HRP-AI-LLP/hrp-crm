@@ -6,11 +6,13 @@ import DOMPurify from 'dompurify';
 import { strToU8, zipSync } from 'fflate';
 import { marked, type Token, type Tokens } from 'marked';
 import { rasterize, renderMermaid, standaloneSvg } from './diagrams';
+import { normalizeMarkdownTables } from './markdown';
 
 const FENCE = /```mermaid[^\n]*\n([\s\S]*?)\n```(?:\s*\n<!-- diagram:([0-9a-f-]{36}) -->)?/g;
 
 /** Mermaid fences become placeholders the viewer fills with the drawn figure. */
 export function toViewHtml(md: string) {
+  md = normalizeMarkdownTables(md);
   const pre = md.replace(FENCE, (_m, src: string, id?: string) => `\n<div class="mmd-fig" data-src="${encodeURIComponent(src)}"${id ? ` data-id="${id}"` : ''}></div>\n`);
   const html = marked.parse(pre, { gfm: true, breaks: false, async: false }) as string;
   return DOMPurify.sanitize(html, { ADD_ATTR: ['target'] });
@@ -29,6 +31,7 @@ blockquote{border-left:3px solid #d1d5db;margin:8px 0;padding:2px 12px;color:#4b
 
 /** A standalone HTML file (figures as inline SVG). */
 export async function toStandaloneHtml(title: string, md: string) {
+  md = normalizeMarkdownTables(md);
   const blocks = mermaidBlocks(md);
   const svgs = await Promise.all(blocks.map((b) => renderMermaid(b.src).catch(() => null)));
   let i = 0;
@@ -115,6 +118,7 @@ interface Img {
 
 /** A Word document from the markdown; figures become pictures. */
 export async function toDocx(title: string, md: string): Promise<Blob> {
+  md = normalizeMarkdownTables(md);
   const blocks = mermaidBlocks(md);
   const images: Img[] = [];
   for (const [i, b] of blocks.entries()) {

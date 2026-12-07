@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { isTableRule, normalizeMarkdownTables } from '../lib/markdown';
 
 /** Bold (**x**), `code` and links ([text](https://…) or [text](/a/page/in/the/app)) inside one line; everything else is plain text. */
 function inline(text: string): ReactNode[] {
@@ -37,13 +38,13 @@ const cells = (row: string) =>
     .replace(/\|$/, '')
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, '|'));
-const isRule = (row: string) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(row);
+const isRule = isTableRule;
 const numeric = (v: string) => /^[-+]?[₹$€£]?\s?[-+]?[\d,]+(\.\d+)?%?$|^[-+]?[\d,]+(\.\d+)?\s?(INR|USD|EUR)$/i.test(v.replace(/\*\*/g, '').trim());
 
 /** A small, safe Markdown subset for notices, help text and the assistant: headings, lists (bulleted and numbered), tables, paragraphs. No HTML. */
 export function Markdown({ source }: { source: string }) {
   const blocks: ReactNode[] = [];
-  const lines = source.replace(/\r/g, '').split('\n');
+  const lines = normalizeMarkdownTables(source).split('\n');
   let list: string[] = [];
   let ordered = false;
   let para: string[] = [];
