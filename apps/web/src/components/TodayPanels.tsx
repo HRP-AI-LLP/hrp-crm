@@ -48,7 +48,10 @@ export function TodayHero({ name }: { name: string }) {
   const tc = data?.taskCount as { due?: number; late?: number } | undefined;
   const dueCount = tc?.due ?? tasks.length;
   const lateCount = tc?.late ?? tasks.filter((t) => t.overdue).length;
-  const overdueAmt = ((data?.overdue ?? []) as Json[]).reduce((t, x) => t + Number(x.balance ?? 0), 0);
+  const receivables = (data?.overdue ?? []) as Json[];
+  const toCollect = receivables.reduce((t, x) => t + Number(x.balance_inr ?? x.balance ?? 0), 0);
+  const overdueCount = receivables.filter((x) => Number(x.days) > 0).length;
+  const expenses = data?.expenses as { total?: number } | undefined;
   const date = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
   return (
     <div className="hero">
@@ -75,8 +78,14 @@ export function TodayHero({ name }: { name: string }) {
         )}
         {data?.overdue && (
           <div>
-            <b>{inrShort(overdueAmt)}</b>
-            <span>overdue to collect</span>
+            <b>{inrShort(toCollect)}</b>
+            <span>to collect{overdueCount ? ` · ${overdueCount} overdue` : ''}</span>
+          </div>
+        )}
+        {expenses && (
+          <div>
+            <b>{inrShort(expenses.total ?? 0)}</b>
+            <span>spent this month</span>
           </div>
         )}
       </div>
@@ -196,16 +205,16 @@ export function TodayPanels() {
               Books →
             </Link>
           }
-          empty={!overdue.length && 'No overdue invoices.'}
+          empty={!overdue.length && 'Nothing outstanding — every issued invoice is paid.'}
         >
           {overdue.map((x) => (
             <div className="attn" key={x.id}>
-              <span className="pill bad">{x.days}d late</span>
+              <span className={`pill ${Number(x.days) > 0 ? 'bad' : 'info'}`}>{Number(x.days) > 0 ? `${x.days}d late` : Number(x.days) === 0 ? 'due today' : `due in ${-Number(x.days)}d`}</span>
               <div className="t">
                 <Link to={`/o/invoice/${x.id}`}>{x.party}</Link>
                 <div className="meta">{x.number}</div>
               </div>
-              <span className="amt">{money2(x.balance)}</span>
+              <span className="amt">{money2(x.balance, String(x.currency ?? 'INR'))}</span>
             </div>
           ))}
         </Box>

@@ -62,11 +62,20 @@ export async function today(ctx: RecordCtx) {
       [t],
     );
   if (books) {
+    // money to collect: every unpaid issued invoice (not only the overdue ones), overdue first. days > 0
+    // means overdue; balance_inr normalises foreign-currency invoices for the headline total.
     out.overdue = await ctx.tx.query(
-      `select i.id, i.invoice_number as number, coalesce(a.name, i.buyer_name) as party, i.balance_due::float8 as balance, to_char(i.due_date, 'YYYY-MM-DD') as due, (current_date - i.due_date)::int as days
+      `select i.id, i.invoice_number as number, coalesce(a.name, i.buyer_name) as party, i.balance_due::float8 as balance, i.currency,
+              (i.balance_due * coalesce(i.exchange_rate, 1))::float8 as balance_inr, to_char(i.due_date, 'YYYY-MM-DD') as due, (current_date - i.due_date)::int as days
          from invoices i left join accounts a on a.tenant_id = i.tenant_id and a.id = i.account_id
-        where i.tenant_id = $1 and i.doc_type = 'tax_invoice' and i.status in ('issued','partially_paid') and i.deleted_at is null and i.balance_due > 0 and i.due_date < current_date
-        order by i.balance_due desc limit 6`,
+        where i.tenant_id = $1 and i.doc_type = 'tax_invoice' and i.status in ('issued','partially_paid') and i.deleted_at is null and i.balance_due > 0
+        order by (i.due_date < current_date) desc, i.due_date nulls last limit 10`,
+      [t],
+    );
+    // this month's spend (approved/recorded expenses), in base currency
+    out.expenses = await ctx.tx.one(
+      `select coalesce(sum(total * coalesce(exchange_rate, 1)), 0)::float8 as total, count(*)::int as n
+         from expenses where tenant_id = $1 and deleted_at is null and status <> 'rejected' and expense_date >= date_trunc('month', current_date)`,
       [t],
     );
     out.billsDue = await ctx.tx.query(
