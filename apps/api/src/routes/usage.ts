@@ -8,7 +8,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireAdmin } from '../middleware';
 import { assertPlatformAdmin, isPlatformAdmin } from '../services/connection-keys';
-import { fetchLiveBilling } from '../services/live-billing';
+import { fetchLiveBilling, liveConfigSchema, liveConfigStatus, saveLiveConfig } from '../services/live-billing';
 import * as us from '../services/usage';
 
 const q = z.object({ scope: z.enum(['platform', 'workspace']).default('workspace'), months: z.coerce.number().int().min(1).max(24).default(6) });
@@ -33,7 +33,16 @@ export const usageRoutes = new Hono<AppEnv>()
   .get('/costs/live', async (c) => {
     // actual usage pulled live from the providers (Cloudflare, Neon); platform infra, platform admins only
     await assertPlatformAdmin(c.env, c.var.db, c.var.tenant, c.var.principal);
-    return c.json(await fetchLiveBilling(c.env));
+    return c.json(await fetchLiveBilling(c.env, c.var.db));
+  })
+  .get('/costs/live-config', async (c) => {
+    await assertPlatformAdmin(c.env, c.var.db, c.var.tenant, c.var.principal);
+    return c.json(await liveConfigStatus(c.env, c.var.db));
+  })
+  .put('/costs/live-config', async (c) => {
+    await assertPlatformAdmin(c.env, c.var.db, c.var.tenant, c.var.principal);
+    const b = liveConfigSchema.parse(await c.req.json());
+    return c.json(await saveLiveConfig(c.env, c.var.db, c.var.principal.user.id, b));
   })
   .get('/costs/export.csv', async (c) => {
     const { o, r } = await report(c);

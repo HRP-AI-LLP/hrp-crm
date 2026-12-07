@@ -5,7 +5,7 @@
  * last months' estimates next to the bills received (from Books), and the price list behind it.
  */
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { download, get, put, del } from '../../lib/api';
 import { date } from '../../lib/format';
 import { Spinner, useToast } from '../ui';
@@ -103,6 +103,111 @@ const LIVE_UNIT: Record<string, (v: number) => string> = {
   transfer_bytes: (v) => `${bytes(v)} transferred`,
 };
 
+const SOURCE_LABEL: Record<string, string> = { saved: 'saved here', env: 'from a Worker secret', none: 'not set' };
+
+/** Platform admins enter the provider API credentials here; tokens are stored encrypted. */
+function LiveCredentials({ onSaved }: { onSaved: () => void }) {
+  const toast = useToast();
+  const [cfg, setCfg] = useState<Json | null>(null);
+  const [form, setForm] = useState({ cloudflareAccountId: '', neonProjectId: '', cloudflareToken: '', neonKey: '' });
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    const c = await get<Json>('/api/admin/costs/live-config').catch(() => null);
+    if (c) {
+      setCfg(c);
+      setForm((f) => ({ ...f, cloudflareAccountId: c.cloudflareAccountId ?? '', neonProjectId: c.neonProjectId ?? '' }));
+    }
+  };
+  useEffect(() => {
+    void refresh();
+  }, []);
+  if (!cfg) return null;
+  const tokenPh = (src: string) => (src === 'saved' ? '•••••• saved — leave blank to keep' : src === 'env' ? 'set via Worker secret — leave blank to keep' : 'paste token');
+  const save = async () => {
+    setBusy(true);
+    try {
+      const body: Json = { cloudflareAccountId: form.cloudflareAccountId, neonProjectId: form.neonProjectId };
+      if (form.cloudflareToken.trim()) body.cloudflareToken = form.cloudflareToken.trim();
+      if (form.neonKey.trim()) body.neonKey = form.neonKey.trim();
+      await put('/api/admin/costs/live-config', body);
+      setForm((f) => ({ ...f, cloudflareToken: '', neonKey: '' }));
+      await refresh();
+      onSaved();
+      toast('Credentials saved');
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const clear = async (which: 'clearCloudflareToken' | 'clearNeonKey') => {
+    setBusy(true);
+    try {
+      await put('/api/admin/costs/live-config', { [which]: true });
+      await refresh();
+      onSaved();
+      toast('Token cleared');
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="panel" style={{ padding: 10, marginTop: 10 }}>
+      <summary>
+        <b>Credentials</b>{' '}
+        <span className="small muted">— Cloudflare token {SOURCE_LABEL[cfg.cloudflareTokenSource as string] ?? cfg.cloudflareTokenSource} · Neon key {SOURCE_LABEL[cfg.neonKeySource as string] ?? cfg.neonKeySource}</span>
+      </summary>
+      {!cfg.canStore && <p className="notice" style={{ marginTop: 10 }}>DATA_ENCRYPTION_KEY isn’t set on this deployment, so tokens can’t be stored here. Set the Worker secrets instead.</p>}
+      <div className="stack" style={{ gap: 12, marginTop: 10 }}>
+        <div>
+          <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>Cloudflare (Workers)</div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <label className="field" style={{ flex: '1 1 220px' }}>
+              Account ID
+              <input value={form.cloudflareAccountId} onChange={(e) => setForm({ ...form, cloudflareAccountId: e.target.value })} placeholder="32-char account id" />
+            </label>
+            <label className="field" style={{ flex: '1 1 260px' }}>
+              API token <span className="muted small">(Account Analytics: Read)</span>
+              <input type="password" autoComplete="off" value={form.cloudflareToken} disabled={!cfg.canStore} onChange={(e) => setForm({ ...form, cloudflareToken: e.target.value })} placeholder={tokenPh(cfg.cloudflareTokenSource as string)} />
+            </label>
+          </div>
+          {cfg.cloudflareTokenSource === 'saved' && (
+            <button className="btn ghost sm" disabled={busy} onClick={() => clear('clearCloudflareToken')} style={{ marginTop: 4 }}>
+              Remove saved token
+            </button>
+          )}
+        </div>
+        <div>
+          <div className="small" style={{ fontWeight: 600, marginBottom: 4 }}>Neon (Postgres)</div>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <label className="field" style={{ flex: '1 1 220px' }}>
+              Project ID
+              <input value={form.neonProjectId} onChange={(e) => setForm({ ...form, neonProjectId: e.target.value })} placeholder="e.g. cool-frog-12345678" />
+            </label>
+            <label className="field" style={{ flex: '1 1 260px' }}>
+              API key
+              <input type="password" autoComplete="off" value={form.neonKey} disabled={!cfg.canStore} onChange={(e) => setForm({ ...form, neonKey: e.target.value })} placeholder={tokenPh(cfg.neonKeySource as string)} />
+            </label>
+          </div>
+          {cfg.neonKeySource === 'saved' && (
+            <button className="btn ghost sm" disabled={busy} onClick={() => clear('clearNeonKey')} style={{ marginTop: 4 }}>
+              Remove saved key
+            </button>
+          )}
+        </div>
+        <div>
+          <button className="btn primary sm" disabled={busy} onClick={save}>
+            {busy ? 'Saving…' : 'Save credentials'}
+          </button>
+          <p className="small muted" style={{ margin: '6px 0 0' }}>Tokens are stored encrypted and never shown again. Credentials saved here take precedence over Worker secrets. Read-only scopes are enough.</p>
+        </div>
+      </div>
+    </details>
+  );
+}
+
 /** Actual usage pulled live from Cloudflare / Neon, on demand. Platform admins only. */
 function LiveBilling() {
   const [state, setState] = useState<{ loading: boolean; data?: Json; err?: string }>({ loading: false });
@@ -120,13 +225,14 @@ function LiveBilling() {
         <div>
           <h3 style={{ margin: 0 }}>Live billing from providers</h3>
           <p className="small muted" style={{ margin: '4px 0 0', maxWidth: 640 }}>
-            The actual usage Cloudflare and Neon report for this month, read straight from their APIs (read-only). Needs an API token per provider set as a Worker secret; without one, the estimate above still stands.
+            The actual usage Cloudflare and Neon report for this month, read straight from their APIs (read-only). Enter an API token per provider below (or set it as a Worker secret); without one, the estimate above still stands.
           </p>
         </div>
         <button className="btn sm" disabled={state.loading} onClick={load}>
           {state.loading ? 'Fetching…' : state.data ? 'Refresh' : 'Fetch live usage'}
         </button>
       </div>
+      <LiveCredentials onSaved={() => setState({ loading: false })} />
       {state.err && <p className="notice" style={{ marginTop: 10 }}>{state.err}</p>}
       {state.data && (
         <div className="stack" style={{ marginTop: 10, gap: 10 }}>
