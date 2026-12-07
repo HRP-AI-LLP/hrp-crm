@@ -6,6 +6,23 @@ import type { Tx } from '../lib/db';
 import { badRequest } from '../lib/errors';
 import { nextFyNumber } from './numbering';
 
+/** A short, unique, human project code derived from the name's initials (e.g. "Sindhu Manthan Foundation" → SMF, then SMF-2 on a clash). */
+export async function generateProjectCode(tx: Tx, tenantId: string, name: string): Promise<string> {
+  const stop = new Set(['the', 'of', 'and', 'for', 'a', 'an', 'to', 'in', 'on', 'at', 'by', '&']);
+  const words = name.replace(/[^A-Za-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !stop.has(w.toLowerCase()));
+  let base = words.map((w) => w[0]!).join('').toUpperCase().slice(0, 6);
+  if (base.length < 2) base = (name.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 4) || 'PRJ');
+  const taken = new Set(
+    (await tx.query<{ project_code: string }>(`select project_code from projects where tenant_id = $1 and project_code is not null and deleted_at is null`, [tenantId])).map((r) => r.project_code.toUpperCase()),
+  );
+  if (!taken.has(base)) return base;
+  for (let n = 2; n < 1000; n++) {
+    const c = `${base}-${n}`;
+    if (!taken.has(c)) return c;
+  }
+  return `${base}-${Date.now().toString(36).toUpperCase()}`;
+}
+
 interface HookCtx {
   tx: Tx;
   tenantId: string;
@@ -128,6 +145,8 @@ export async function beforeCreate(ctx: HookCtx, objectKey: string, cols: Record
   if (objectKey === 'project') {
     cols.status ??= 'active';
     cols.billing_method ??= 'time_project_rate';
+    // every project gets a unique, human code (editable). Auto-derive from the name when left blank.
+    if (!cols.project_code || !String(cols.project_code).trim()) cols.project_code = await generateProjectCode(ctx.tx, ctx.tenantId, String(cols.name ?? ''));
   }
   if (objectKey === 'work_order') {
     cols.status = 'draft';

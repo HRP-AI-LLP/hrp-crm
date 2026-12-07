@@ -12,6 +12,7 @@ import type { Env } from '../env';
 import type { Db, Tx } from '../lib/db';
 import { sweepOverdue } from './billing';
 import { sweepDepositExpiry } from './books/deposits';
+import { sweepInvoiceReminders } from './invoice-reminders';
 import { sweepSla } from './service';
 
 const KEY = 'p:reminders:next';
@@ -104,6 +105,8 @@ export async function reminderSweep(env: Env, db: Db, force = false): Promise<{ 
       return next;
     });
     if (n && (earliest === null || n.getTime() < earliest)) earliest = n.getTime();
+    // automatic payment-due reminders to customers (its own transactions; best-effort)
+    await sweepInvoiceReminders(env, db, t.tenant_id).catch(() => {});
   }
   const nextIso = new Date(earliest ?? now + IDLE_RECHECK_MS).toISOString();
   if (env.CACHE_KV) await env.CACHE_KV.put(KEY, nextIso).catch(() => undefined);

@@ -39,6 +39,7 @@ export const JOB_WORK_STATUSES = ['draft', 'sent', 'partially_received', 'receiv
 export const PROJECT_STATUSES = ['planning', 'active', 'on_hold', 'maintenance', 'completed', 'cancelled'] as const;
 export const PROJECT_KINDS = ['client', 'in_house'] as const;
 export const PRODUCT_TYPES = ['web_app', 'saas', 'website', 'mobile_app', 'mobile_game', 'desktop_app', 'api_service', 'data_ai', 'iot_embedded', 'erp_implementation', 'other'] as const;
+export const PROJECT_TYPES = ['development', 'implementation', 'support_amc', 'consulting', 'other'] as const;
 export const PROJECT_BILLING_METHODS = ['fixed_price', 'time_project_rate', 'time_staff_rate', 'time_task_rate', 'non_billable'] as const;
 export const EXPENSE_STATUSES = ['draft', 'submitted', 'approved', 'rejected', 'recorded', 'reimbursed', 'void'] as const;
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'SGD', 'AUD', 'CAD', 'JPY', 'CHF', 'SAR', 'QAR', 'NZD', 'HKD', 'MYR', 'ZAR', 'SEK', 'NOK', 'DKK', 'CNY', 'BDT', 'NPR', 'LKR'] as const;
@@ -508,6 +509,8 @@ export const STANDARD_FIELDS: Record<StandardObjectKey, FieldDef[]> = {
     { key: 'status', label: 'Status', type: 'picklist', standard: true, indexed: true, options: { choices: choices(PROJECT_STATUSES) } },
     { key: 'project_kind', label: 'Project for', type: 'picklist', standard: true, indexed: true, options: { choices: choices(PROJECT_KINDS) }, helpText: 'In-house: the company’s own product — no customer; planned, built and released here like any project' },
     { key: 'product_type', label: 'What is being built', type: 'picklist', standard: true, indexed: true, options: { choices: choices(PRODUCT_TYPES) } },
+    { key: 'project_type', label: 'Type', type: 'picklist', standard: true, indexed: true, options: { choices: choices(PROJECT_TYPES) } },
+    { key: 'domain', label: 'Domain', type: 'text', standard: true, indexed: true, options: { maxLength: 80 }, helpText: 'Business domain / industry, e.g. Fintech, Government, Healthcare' },
     { key: 'account_id', label: 'Customer', type: 'lookup', standard: true, indexed: true, options: { lookupObject: 'account' } },
     { key: 'deal_id', label: 'Deal', type: 'lookup', standard: true, options: { lookupObject: 'deal' } },
     { key: 'sales_order_id', label: 'Sales order', type: 'lookup', standard: true, options: { lookupObject: 'sales_order' } },

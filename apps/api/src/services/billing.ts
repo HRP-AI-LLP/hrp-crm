@@ -20,7 +20,7 @@ import { enabledApps } from './apps';
 import { assertProducts } from './lines';
 import { nextFyNumber } from './numbering';
 import { computeLines, letterhead, type LineInput } from './quotes';
-import { dueFromTerms } from './hooks';
+import { dueFromTerms, generateProjectCode } from './hooks';
 import { createRecord, loadRow, Params, type RecordCtx, type RecordEvent, readRowSystem, toDto, visibilityWhere } from './records';
 import { retentionFromReceipt, retentionOnVoid } from './books/deposits';
 import type { TallyLedgers } from './gst-exports';
@@ -33,6 +33,8 @@ export interface BillingSettings {
   receiptPrefix: string;
   dueDays: number;
   roundOff: boolean;
+  /** automatic payment-due reminders to customers (email + WhatsApp). On by default. */
+  paymentReminders: boolean;
   bankDetails: string;
   /** UPI ID printed as a pay-by-QR on invoices (no gateway needed) */
   upiVpa: string;
@@ -57,6 +59,7 @@ export async function billingSettings(ctx: RecordCtx): Promise<BillingSettings> 
     receiptPrefix: b.receiptPrefix || 'RCPT',
     dueDays: Number.isFinite(Number(b.dueDays)) ? Number(b.dueDays) : 15,
     roundOff: b.roundOff !== false,
+    paymentReminders: b.paymentReminders !== false,
     bankDetails: b.bankDetails ?? '',
     upiVpa: b.upiVpa ?? '',
     upiPayee: b.upiPayee ?? '',
@@ -502,13 +505,25 @@ export async function issueInvoice(ctx: RecordCtx, id: string, imported: { numbe
       entityKey = String(row.entity_id);
     }
   }
+  // a tax invoice raised against a project carries that project's code as a segment of its number
+  // (e.g. INV/26-27/SMF/0005). The counter stays one continuous series. Existing invoices keep theirs.
+  let segment: string | null = null;
+  if (series === 'invoice' && row.project_id) {
+    const proj = await ctx.tx.one<{ name: string; project_code: string | null }>(`select name, project_code from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, row.project_id]);
+    let code = proj?.project_code?.trim() || null;
+    if (!code && proj) {
+      code = await generateProjectCode(ctx.tx, ctx.tenantId, proj.name);
+      await ctx.tx.query(`update projects set project_code = $3 where tenant_id = $1 and id = $2 and (project_code is null or project_code = '')`, [ctx.tenantId, row.project_id, code]);
+    }
+    segment = code;
+  }
   // a revised invoice (reverted to draft, then re-issued) keeps its original number and financial year
   const reissue = !imported && !!row.invoice_number && !!row.financial_year;
   const n = imported
     ? { number: imported.number.trim().slice(0, 60), fy: financialYear(date) }
     : reissue
       ? { number: String(row.invoice_number), fy: String(row.financial_year) }
-      : await nextFyNumber(ctx, series, date, prefix, entityKey);
+      : await nextFyNumber(ctx, series, date, prefix, entityKey, segment);
   if (imported && (await ctx.tx.one(`select 1 from invoices where tenant_id = $1 and doc_type = $2 and invoice_number = $3 and id <> $4`, [ctx.tenantId, row.doc_type, n.number, id])))
     throw badRequest(`Invoice ${n.number} is already in SanchalanOS`);
   // terms (other than custom) date the invoice from the day it is issued

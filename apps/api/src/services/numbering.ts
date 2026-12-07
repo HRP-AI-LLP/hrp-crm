@@ -33,7 +33,7 @@ export async function nextDocumentNumber(ctx: Ctx, key: string, fallbackPrefix?:
  * GST series per financial year, e.g. INV/26-27/0001 (at most 16 characters, unique per FY).
  * The counter is keyed by series and FY, so numbering restarts every April.
  */
-export async function nextFyNumber(ctx: Ctx, series: 'invoice' | 'credit_note' | 'proforma' | 'payment' | 'bill' | 'vendor_credit' | 'vendor_payment' | 'expense' | 'asset' | 'challan', date: string | Date, prefix: string, entityKey?: string | null) {
+export async function nextFyNumber(ctx: Ctx, series: 'invoice' | 'credit_note' | 'proforma' | 'payment' | 'bill' | 'vendor_credit' | 'vendor_payment' | 'expense' | 'asset' | 'challan', date: string | Date, prefix: string, entityKey?: string | null, segment?: string | null) {
   const fy = financialYear(date);
   const short = `${fy.slice(2, 4)}-${fy.slice(5)}`;
   // a non-primary legal entity gets its own counter so its series is independent (it also carries its
@@ -41,5 +41,8 @@ export async function nextFyNumber(ctx: Ctx, series: 'invoice' | 'credit_note' |
   const key = entityKey ? `${series}:e:${entityKey}:${fy}` : `${series}:${fy}`;
   const n = await ctx.tx.one<{ n: string }>(`select app.next_counter($1) as n`, [key]);
   const p = prefix.replace(/[^A-Za-z0-9-]/g, '').slice(0, 5) || 'DOC';
-  return { number: `${p}/${short}/${String(n!.n).padStart(4, '0')}`, fy };
+  // an optional label segment (e.g. a project code) is inserted before the running number; the counter
+  // stays a single continuous series so the numbering is still GST-consecutive.
+  const seg = segment ? `${segment.replace(/[^A-Za-z0-9-]/g, '').slice(0, 12)}/` : '';
+  return { number: `${p}/${short}/${seg}${String(n!.n).padStart(4, '0')}`, fy };
 }
