@@ -8,6 +8,7 @@ import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { requireAdmin } from '../middleware';
 import { assertPlatformAdmin, isPlatformAdmin } from '../services/connection-keys';
+import { fetchLiveBilling } from '../services/live-billing';
 import * as us from '../services/usage';
 
 const q = z.object({ scope: z.enum(['platform', 'workspace']).default('workspace'), months: z.coerce.number().int().min(1).max(24).default(6) });
@@ -28,6 +29,11 @@ export const usageRoutes = new Hono<AppEnv>()
     const { o, r } = await report(c);
     const platformAdmin = await isPlatformAdmin(c.env, c.var.db, c.var.tenant, c.var.principal);
     return c.json({ scope: o.scope, platformAdmin, ...r, workspaces: o.scope === 'platform' ? await us.topWorkspaces(c.var.db) : [] });
+  })
+  .get('/costs/live', async (c) => {
+    // actual usage pulled live from the providers (Cloudflare, Neon); platform infra, platform admins only
+    await assertPlatformAdmin(c.env, c.var.db, c.var.tenant, c.var.principal);
+    return c.json(await fetchLiveBilling(c.env));
   })
   .get('/costs/export.csv', async (c) => {
     const { o, r } = await report(c);

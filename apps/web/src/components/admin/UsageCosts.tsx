@@ -91,6 +91,73 @@ function MonthBars({ rows }: { rows: Json[] }) {
   );
 }
 
+const hours = (s: number) => (s >= 3600 ? `${(s / 3600).toFixed(1)} h` : `${Math.round(s / 60)} min`);
+const LIVE_UNIT: Record<string, (v: number) => string> = {
+  request: (v) => `${num(v)} requests`,
+  error: (v) => `${num(v)} errors`,
+  subrequest: (v) => `${num(v)} subrequests`,
+  compute_seconds: (v) => `${hours(v)} compute`,
+  active_seconds: (v) => `${hours(v)} active`,
+  stored_bytes: (v) => `${bytes(v)} stored`,
+  written_bytes: (v) => `${bytes(v)} written`,
+  transfer_bytes: (v) => `${bytes(v)} transferred`,
+};
+
+/** Actual usage pulled live from Cloudflare / Neon, on demand. Platform admins only. */
+function LiveBilling() {
+  const [state, setState] = useState<{ loading: boolean; data?: Json; err?: string }>({ loading: false });
+  const load = async () => {
+    setState({ loading: true });
+    try {
+      setState({ loading: false, data: await get<Json>('/api/admin/costs/live') });
+    } catch (e) {
+      setState({ loading: false, err: (e as Error).message });
+    }
+  };
+  return (
+    <section className="panel" style={{ padding: 12 }}>
+      <div className="spread" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div>
+          <h3 style={{ margin: 0 }}>Live billing from providers</h3>
+          <p className="small muted" style={{ margin: '4px 0 0', maxWidth: 640 }}>
+            The actual usage Cloudflare and Neon report for this month, read straight from their APIs (read-only). Needs an API token per provider set as a Worker secret; without one, the estimate above still stands.
+          </p>
+        </div>
+        <button className="btn sm" disabled={state.loading} onClick={load}>
+          {state.loading ? 'Fetching…' : state.data ? 'Refresh' : 'Fetch live usage'}
+        </button>
+      </div>
+      {state.err && <p className="notice" style={{ marginTop: 10 }}>{state.err}</p>}
+      {state.data && (
+        <div className="stack" style={{ marginTop: 10, gap: 10 }}>
+          {(state.data.providers as Json[]).map((p) => (
+            <div key={p.vendor} className="panel" style={{ padding: 10 }}>
+              <div className="spread" style={{ gap: 8 }}>
+                <b>{p.label}</b>
+                {p.error ? <span className="chip bad">error</span> : p.configured ? <span className="chip ok">live</span> : <span className="chip">not set up</span>}
+              </div>
+              {p.error ? (
+                <p className="small" style={{ margin: '6px 0 0', color: 'var(--bad)' }}>{p.error}</p>
+              ) : p.usage && Object.keys(p.usage).length ? (
+                <div className="small" style={{ marginTop: 6 }}>
+                  {Object.entries(p.usage as Record<string, number>)
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => (LIVE_UNIT[k] ? LIVE_UNIT[k]!(v) : `${num(v)} ${k.replace(/_/g, ' ')}`))
+                    .join(' · ') || '—'}
+                </div>
+              ) : null}
+              {p.note && <p className="small muted" style={{ margin: '6px 0 0' }}>{p.note}</p>}
+            </div>
+          ))}
+          <p className="small muted" style={{ margin: 0 }}>
+            As of {new Date(state.data.fetchedAt as string).toLocaleString('en-IN')}.
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Tile({ l, v, sub }: { l: string; v: string; sub?: string }) {
   return (
     <div className="panel" style={{ padding: 12 }}>
@@ -403,6 +470,8 @@ export function UsageCostsTab() {
           </table>
         </section>
       )}
+
+      {data.platformAdmin && <LiveBilling />}
 
       {data.platformAdmin && <PriceList key={JSON.stringify(data.prices)} prices={data.prices} onSaved={() => refetch()} />}
     </div>

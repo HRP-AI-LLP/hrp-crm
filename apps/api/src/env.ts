@@ -48,6 +48,12 @@ export interface Env {
   CF_SAAS_API_TOKEN?: string;
   /** optional: token allowed to attach Workers Custom Domains (enables <slug>.<BASE_DOMAIN>) */
   CF_TENANT_DOMAINS_TOKEN?: string;
+  /** optional: live billing (Settings → Usage & costs). A Cloudflare API token with Account Analytics
+   *  Read pulls actual Workers usage for the account (CF_ACCOUNT_ID); a Neon API key pulls actual
+   *  compute/storage for NEON_PROJECT_ID. Read-only; absent = the page shows estimates only. */
+  CF_BILLING_API_TOKEN?: string;
+  NEON_API_KEY?: string;
+  NEON_PROJECT_ID?: string;
   /** optional: Resend API key for invitations and password resets (free tier: 3,000 mails/month) */
   RESEND_API_KEY?: string;
   /** sender for platform mail, e.g. "SanchalanOS <no-reply@hrpai.in>" (domain verified in Resend) */
