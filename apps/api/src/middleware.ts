@@ -175,7 +175,9 @@ export const authenticate: MiddlewareHandler<AppEnv> = async (c, next) => {
       const imp = await activeImpersonation(tx, tenant.id, claims.sid);
       if (imp && imp.target_kind === 'user' && imp.target_user_id) {
         const target = await loadPrincipal(c.env, tx, tenant, meta, imp.target_user_id, claims.sid);
-        if (target && target.user.status === 'active') {
+        // a target who hasn't onboarded yet (status 'profile'/'invited') still has a role to preview;
+        // only a disabled account is off-limits
+        if (target && target.user.status !== 'disabled') {
           effective = target;
           impersonatedBy = { id: admin.user.id, name: admin.user.fullName };
         }

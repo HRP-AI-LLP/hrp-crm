@@ -44,7 +44,7 @@ export const viewAsRoutes = new Hono<AppEnv>()
     const r = await c.var.db.tx(scope(c), async (tx) => {
       const t = await tx.one<{ id: string; status: string; is_owner: boolean }>(`select id, status, is_owner from users where tenant_id = $1 and id = $2 and not is_agent`, [c.var.tenant.id, b.targetUserId]);
       if (!t) throw notFound('User not found');
-      if (t.status !== 'active') throw badRequest('That user is not active');
+      if (t.status === 'disabled') throw badRequest('That user is disabled');
       // no privilege escalation: only the owner may view as the owner or another user-admin
       if (!admin.user.isOwner) {
         const target = await loadPrincipal(c.env, tx, c.var.tenant, c.var.meta, b.targetUserId, admin.sessionId);
