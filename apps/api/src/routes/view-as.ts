@@ -89,5 +89,5 @@ export const viewAsRoutes = new Hono<AppEnv>()
     setCookie(c, `portal_rt_${c.var.tenant.slug}`, s.refresh, { path: '/api/portal', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: REFRESH_TTL_SECONDS });
     // a readable marker so the portal shows an "exit view-as" banner (not sensitive — just the client's name)
     setCookie(c, `portal_viewas_${c.var.tenant.slug}`, encodeURIComponent(s.name), { path: '/', secure: true, httpOnly: false, sameSite: 'Strict', maxAge: REFRESH_TTL_SECONDS });
-    return c.json({ ok: true, url: '/customer-portal' });
+    return c.json({ ok: true, url: `/customer-portal?ws=${c.var.tenant.slug}` });
   });

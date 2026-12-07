@@ -32,7 +32,9 @@ const requireCsrf = (c: Context<AppEnv>) => { if (c.req.header('x-requested-with
 /** Email the customer their one-time portal link, if the workspace has email configured. Returns whether it was sent. */
 async function sendPortalLink(c: Context<AppEnv>, email: string, token: string, kind: 'invite' | 'reset'): Promise<boolean> {
   if (!mailerConfigured(c.env)) return false;
-  const url = `${appOrigin(c.env, c.req.url)}/customer-portal?token=${token}`;
+  // carry the workspace slug so the portal can send X-Tenant (it resolves the workspace by host OR,
+  // on the shared app host, by this slug) — otherwise the apex host shows "Unknown workspace"
+  const url = `${appOrigin(c.env, c.req.url)}/customer-portal?token=${token}&ws=${c.var.tenant.slug}`;
   const invite = kind === 'invite';
   const mail = actionEmail({
     heading: invite ? `Your ${c.var.tenant.name} portal access` : 'Reset your portal password',

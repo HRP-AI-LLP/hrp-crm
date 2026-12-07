@@ -10,10 +10,29 @@ import qrcode from 'qrcode-generator';
 
 let portalToken: string | null = null;
 
+// The workspace slug, carried in the invite/reset/view-as link (?ws=) and remembered after. The portal
+// resolves the workspace by host, but on the shared app host (the apex) it needs this as X-Tenant —
+// without it the apex shows "Unknown workspace".
+const PORTAL_WS_KEY = 'synapse.portal.ws';
+function portalWs(): string | null {
+  try {
+    const q = new URLSearchParams(window.location.search).get('ws');
+    if (q) {
+      try { localStorage.setItem(PORTAL_WS_KEY, q); } catch { /* storage unavailable */ }
+      return q;
+    }
+    return localStorage.getItem(PORTAL_WS_KEY);
+  } catch {
+    return new URLSearchParams(window.location.search).get('ws');
+  }
+}
+
 async function pfetch<T>(path: string, init: { method?: string; body?: unknown } = {}, retry = true): Promise<T> {
   const headers: Record<string, string> = { 'x-requested-with': 'synapse' };
   if (init.body !== undefined) headers['content-type'] = 'application/json';
   if (portalToken) headers.authorization = `Bearer ${portalToken}`;
+  const ws = portalWs();
+  if (ws) headers['x-tenant'] = ws;
   const res = await fetch(path, { method: init.method ?? 'GET', headers, credentials: 'same-origin', body: init.body === undefined ? undefined : JSON.stringify(init.body) });
   if (res.status === 401 && retry && path !== '/api/portal/refresh') {
     const ok = await refreshPortal();
@@ -28,7 +47,8 @@ async function pfetch<T>(path: string, init: { method?: string; body?: unknown }
 
 async function refreshPortal(): Promise<boolean> {
   try {
-    const res = await fetch('/api/portal/refresh', { method: 'POST', headers: { 'x-requested-with': 'synapse' }, credentials: 'same-origin' });
+    const ws = portalWs();
+    const res = await fetch('/api/portal/refresh', { method: 'POST', headers: { 'x-requested-with': 'synapse', ...(ws ? { 'x-tenant': ws } : {}) }, credentials: 'same-origin' });
     if (!res.ok) return false;
     portalToken = ((await res.json()) as { accessToken: string }).accessToken;
     return true;
