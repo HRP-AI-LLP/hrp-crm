@@ -163,8 +163,9 @@ async function receiptsToInvoices(ctx: RecordCtx, focus: Focus | null): Promise<
       `select i.id, i.invoice_number as number, i.invoice_date::text as date, i.due_date::text as due, i.balance_due::float8 as balance, i.taxable_total::float8 as taxable, i.grand_total::float8 as total,
               i.amount_paid::float8 as paid, i.project_id, (select m.id from project_milestones m where m.tenant_id = i.tenant_id and m.invoice_id = i.id limit 1) as milestone_id
          from invoices i where i.tenant_id = $1 and i.account_id = $2 and i.doc_type = 'tax_invoice' and i.status in ('issued','partially_paid') and i.deleted_at is null and i.currency = $3
+           and i.invoice_date <= $4::date
         order by i.due_date nulls last, i.invoice_date limit 60`,
-      [ctx.tenantId, p.account_id, p.currency],
+      [ctx.tenantId, p.account_id, p.currency, p.date],
     );
     const left: Ref = { type: 'payment', id: p.id, label: `Receipt ${p.number ?? ''}`.trim(), sub: `${p.account} · ${p.reference ?? p.notes ?? ''}`.replace(/ · $/, ''), amount: p.unallocated, date: p.date, link: `/o/payment/${p.id}` };
     const ref = squash(`${p.reference ?? ''} ${p.notes ?? ''}`);

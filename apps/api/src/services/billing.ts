@@ -823,8 +823,8 @@ export async function allocatePayment(ctx: RecordCtx, paymentId: string, allocat
   if (allocations === 'auto') {
     const open = await ctx.tx.query<{ id: string; balance_due: string }>(
       `select id, balance_due from invoices where tenant_id = $1 and account_id = $2 and doc_type = 'tax_invoice' and status in ('issued', 'partially_paid') and deleted_at is null
-         and ($3::uuid is null or sales_order_id = $3::uuid) and currency = $4 order by due_date nulls last, invoice_date, invoice_number`,
-      [ctx.tenantId, p.account_id, p.sales_order_id ?? null, p.currency ?? 'INR'],
+         and ($3::uuid is null or sales_order_id = $3::uuid) and currency = $4 and invoice_date <= $5::date order by due_date nulls last, invoice_date, invoice_number`,
+      [ctx.tenantId, p.account_id, p.sales_order_id ?? null, p.currency ?? 'INR', p.payment_date],
     );
     plan = [];
     for (const inv of open) {
@@ -850,14 +850,16 @@ export async function allocatePayment(ctx: RecordCtx, paymentId: string, allocat
   const touched = new Set<string>();
   for (const a of plan) {
     if (!(a.amount > 0)) continue;
-    const inv = await ctx.tx.one<{ account_id: string | null; status: string; balance_due: string; doc_type: string; currency: string; exchange_rate: string }>(
-      `select account_id, status, balance_due, doc_type, currency, exchange_rate from invoices where tenant_id = $1 and id = $2 and deleted_at is null for update`,
-      [ctx.tenantId, a.invoiceId],
+    const inv = await ctx.tx.one<{ account_id: string | null; status: string; balance_due: string; doc_type: string; currency: string; exchange_rate: string; predates: boolean }>(
+      `select account_id, status, balance_due, doc_type, currency, exchange_rate, (invoice_date > $3::date) as predates from invoices where tenant_id = $1 and id = $2 and deleted_at is null for update`,
+      [ctx.tenantId, a.invoiceId, p.payment_date],
     );
     if (!inv || inv.doc_type !== 'tax_invoice') throw badRequest('Invoice not found');
     assertSameCurrency(p, inv, 'invoice');
     if (inv.account_id !== p.account_id) throw badRequest('The invoice belongs to another customer');
     if (!['issued', 'partially_paid'].includes(inv.status)) throw badRequest('Only open invoices take payments');
+    // a receipt cannot settle an invoice raised after the money came in
+    if (inv.predates) throw badRequest('This receipt is dated before the invoice was raised, so it cannot be applied to it. Check the date on the receipt or the invoice.');
     if (a.amount > Number(inv.balance_due) + 0.009) throw badRequest(`That is more than the invoice balance (${Number(inv.balance_due)})`);
     await ctx.tx.query(
       `insert into payment_allocations (tenant_id, payment_id, invoice_id, amount) values ($1,$2,$3,$4)

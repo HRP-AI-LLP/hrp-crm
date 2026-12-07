@@ -45,6 +45,9 @@ export function TodayHero({ name }: { name: string }) {
   const hour = Number(new Date().toLocaleString('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }));
   const greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const tasks = (data?.tasks ?? []) as Json[];
+  const tc = data?.taskCount as { due?: number; late?: number } | undefined;
+  const dueCount = tc?.due ?? tasks.length;
+  const lateCount = tc?.late ?? tasks.filter((t) => t.overdue).length;
   const overdueAmt = ((data?.overdue ?? []) as Json[]).reduce((t, x) => t + Number(x.balance ?? 0), 0);
   const date = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' });
   return (
@@ -57,8 +60,8 @@ export function TodayHero({ name }: { name: string }) {
       </div>
       <div className="stats">
         <div>
-          <b>{tasks.length}</b>
-          <span>tasks due{tasks.some((t) => t.overdue) ? ` · ${tasks.filter((t) => t.overdue).length} late` : ''}</span>
+          <b>{dueCount}</b>
+          <span>tasks due{lateCount ? ` · ${lateCount} late` : ''}</span>
         </div>
         <div>
           <b>{(data?.events ?? []).length}</b>

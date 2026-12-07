@@ -16,13 +16,24 @@ export async function today(ctx: RecordCtx) {
   const books = hasAdmin(p, 'books');
   const out: Record<string, unknown> = {};
 
-  out.tasks = await ctx.tx.query(
-    `select id, title, priority, to_char(due_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI') as due, related_object, related_id,
-            (due_at < now()) as overdue
-       from tasks where tenant_id = $1 and assignee_id = $2 and status in ('open','in_progress') and due_at < (date_trunc('day', now() at time zone 'Asia/Kolkata') + interval '1 day') at time zone 'Asia/Kolkata'
-      order by due_at limit 12`,
-    [t, me],
-  );
+  // "What's due" across the whole team and every task module: CRM tasks + project work items.
+  const dueTasks = `
+    select id, title, priority,
+           to_char(due_at at time zone 'Asia/Kolkata', 'YYYY-MM-DD"T"HH24:MI') as due, related_object, related_id,
+           (due_at < now()) as overdue, due_at as sort_at
+      from tasks
+     where tenant_id = $1 and status in ('open','in_progress')
+       and due_at < (date_trunc('day', now() at time zone 'Asia/Kolkata') + interval '1 day') at time zone 'Asia/Kolkata'
+    union all
+    select pt.id, pt.name as title, pt.priority,
+           to_char(pt.due_date, 'YYYY-MM-DD') as due, 'project' as related_object, pt.project_id as related_id,
+           (pt.due_date < (now() at time zone 'Asia/Kolkata')::date) as overdue,
+           ((pt.due_date + time '00:00') at time zone 'Asia/Kolkata') as sort_at
+      from project_tasks pt
+     where pt.tenant_id = $1 and pt.status not in ('done','cancelled') and pt.work_type <> 'epic'
+       and pt.due_date is not null and pt.due_date <= (now() at time zone 'Asia/Kolkata')::date`;
+  out.tasks = await ctx.tx.query(`select id, title, priority, due, related_object, related_id, overdue from (${dueTasks}) x order by overdue desc, sort_at nulls last limit 15`, [t]);
+  out.taskCount = await ctx.tx.one(`select count(*)::int as due, count(*) filter (where overdue)::int as late from (${dueTasks}) x`, [t]);
   out.events = await ctx.tx.query(
     `select id, title, kind, starts_at, ends_at, location, related_object, related_id from events
       where tenant_id = $1 and status = 'scheduled' and (owner_id = $2 or attendees @> jsonb_build_array(jsonb_build_object('userId', $2::text)))
