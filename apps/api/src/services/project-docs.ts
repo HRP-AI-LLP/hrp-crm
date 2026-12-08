@@ -285,7 +285,7 @@ export async function readPendingDocs(env: Env, db: Db, tenantId: string, opts: 
     if (status === 'read' && text && d.project_id)
       await (await import('./project-knowledge')).indexProjectKnowledge(
         { env, db, tenantId, userId: opts.asUserId ?? null },
-        { projectId: d.project_id, kind: 'document', sourceId: d.id, title: d.title, text },
+        { projectId: d.project_id, kind: 'document', sourceId: d.id, title: d.title, text, summary: summary ? String(summary).slice(0, 2000) : null },
       );
     done++;
   }

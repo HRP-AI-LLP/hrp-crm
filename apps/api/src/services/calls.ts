@@ -613,7 +613,7 @@ export async function analyseCall(a: CallEnv, eventId: string, opts: { createTas
   if (pre.project)
     await indexProjectKnowledge(
       { env: a.env, db: a.db, tenantId: a.tenantId, userId: a.principal.user.id, requestId: a.requestId },
-      { projectId: pre.project.id, kind: 'call', sourceId: eventId, title: pre.ev.title, text: pre.text },
+      { projectId: pre.project.id, kind: 'call', sourceId: eventId, title: pre.ev.title, text: pre.text, summary: result.analysis.summary },
     );
   return result;
 }

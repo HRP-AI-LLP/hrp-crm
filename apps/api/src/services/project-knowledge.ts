@@ -25,34 +25,40 @@ const vectorizeOn = (env: Env) => !!(env.VECTORIZE && env.AI);
  */
 export async function indexProjectKnowledge(
   c: KbCtx,
-  src: { projectId: string; kind: 'call' | 'document' | 'artifact'; sourceId: string; title: string; text: string },
+  src: { projectId: string; kind: 'call' | 'document' | 'artifact' | 'overview'; sourceId: string; title: string; text: string; summary?: string | null; baseLevel?: number },
 ): Promise<void> {
   try {
     const raw = chunkText(src.text).slice(0, 400);
-    if (!raw.length) return;
+    if (!raw.length && !src.summary) return;
     // Contextual Retrieval: situate each chunk within its source before embedding/indexing, so a
     // passage carries enough context to be matched on its own (title + kind prefix, cheap and
     // deterministic — no per-chunk LLM call).
     const prefix = `[${src.title.slice(0, 120)} · ${src.kind}] `;
-    const chunks = raw.map((ch) => prefix + ch);
+    const base = src.baseLevel ?? 0;
+    // Hierarchical chunking: leaf passages at `base`, plus (for a normal source) a summary node one
+    // level up, so the index holds both the detail and the overview.
+    const entries: { content: string; level: number }[] = raw.map((ch) => ({ content: prefix + ch, level: base }));
+    if (src.summary && src.summary.trim() && base === 0) entries.unshift({ content: `${prefix}(overview) ${src.summary.trim().slice(0, 2000)}`, level: 1 });
+    if (!entries.length) return;
     const { oldIds, ids } = await c.db.tx(tx(c), async (t) => {
       const old = await t.query<{ id: string }>(`select c.id from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id where c.tenant_id = $1 and k.source_id = $2`, [c.tenantId, src.sourceId]);
       await t.query(`delete from project_knowledge where tenant_id = $1 and source_id = $2`, [c.tenantId, src.sourceId]);
       const k = await t.one<{ id: string }>(
         `insert into project_knowledge (tenant_id, project_id, kind, source_id, title, chunk_count) values ($1,$2,$3,$4,$5,$6) returning id`,
-        [c.tenantId, src.projectId, src.kind, src.sourceId, src.title.slice(0, 300), chunks.length],
+        [c.tenantId, src.projectId, src.kind, src.sourceId, src.title.slice(0, 300), entries.length],
       );
       const out: string[] = [];
-      for (let i = 0; i < chunks.length; i++) {
-        const r = await t.one<{ id: string }>(`insert into project_knowledge_chunks (tenant_id, project_id, knowledge_id, idx, content) values ($1,$2,$3,$4,$5) returning id`, [c.tenantId, src.projectId, k!.id, i, chunks[i]]);
+      for (let i = 0; i < entries.length; i++) {
+        const r = await t.one<{ id: string }>(`insert into project_knowledge_chunks (tenant_id, project_id, knowledge_id, idx, content, level) values ($1,$2,$3,$4,$5,$6) returning id`, [c.tenantId, src.projectId, k!.id, i, entries[i]!.content, entries[i]!.level]);
         out.push(r!.id);
       }
       return { oldIds: old.map((o) => o.id), ids: out };
     });
     if (vectorizeOn(c.env)) {
       if (oldIds.length) await c.env.VECTORIZE!.deleteByIds(oldIds).catch(() => undefined);
-      for (let i = 0; i < chunks.length; i += 50) {
-        const batch = chunks.slice(i, i + 50);
+      const texts = entries.map((e) => e.content);
+      for (let i = 0; i < texts.length; i += 50) {
+        const batch = texts.slice(i, i + 50);
         const vectors = await embed(c.env, batch);
         await c.env.VECTORIZE!.upsert(vectors.map((values, j) => ({ id: ids[i + j]!, values, namespace: src.projectId, metadata: { kind: src.kind, sourceId: src.sourceId } })));
       }
@@ -63,21 +69,43 @@ export async function indexProjectKnowledge(
 }
 
 /**
+ * RAPTOR-style project rollup: build a single top-level (level 2) overview node from every source's
+ * summary, so a broad question can retrieve the project as a whole. Cheap — concatenates existing
+ * summaries, no new LLM call. Call after (re)indexing.
+ */
+export async function buildProjectOverview(c: KbCtx, projectId: string): Promise<void> {
+  try {
+    const sums = await c.db.tx(tx(c, true), (t) =>
+      t.query<{ title: string; content: string }>(
+        `select k.title, c.content from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id
+          where c.tenant_id = $1 and c.project_id = $2 and c.level = 1 and k.kind <> 'overview' limit 100`,
+        [c.tenantId, projectId],
+      ),
+    );
+    if (sums.length < 2) return; // not enough to roll up
+    const text = sums.map((s) => `${s.title}: ${s.content.replace(/^\[[^\]]*\]\s*\(overview\)\s*/, '')}`).join('\n\n');
+    await indexProjectKnowledge(c, { projectId, kind: 'overview', sourceId: projectId, title: 'Project overview', text, baseLevel: 2 });
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
  * Backfill: index this project's existing calls and read documents, and populate the requirements
  * register from the analyses already saved on past calls. Lets increments land on live projects
  * without re-analysing everything. Returns what it touched.
  */
 export async function reindexProject(c: KbCtx, projectId: string): Promise<{ calls: number; documents: number; requirementsAdded: number }> {
   const { calls, docs } = await c.db.tx(tx(c, true), async (t) => ({
-    calls: await t.query<{ id: string; title: string; transcript: string | null; analysis: { requirements?: { text: string; priority: 'must' | 'should' | 'could'; area?: string | null }[] } | null }>(
+    calls: await t.query<{ id: string; title: string; transcript: string | null; analysis: { summary?: string | null; requirements?: { text: string; priority: 'must' | 'should' | 'could'; area?: string | null }[] } | null }>(
       `select e.id, e.title, n.transcript, n.analysis
          from events e join meeting_notes n on n.tenant_id = e.tenant_id and n.event_id = e.id
         where e.tenant_id = $1 and e.related_object = 'project' and e.related_id = $2 and (n.transcript is not null or n.analysis is not null)
         order by e.starts_at`,
       [c.tenantId, projectId],
     ),
-    docs: await t.query<{ id: string; title: string; text_content: string | null }>(
-      `select id, title, text_content from project_documents where tenant_id = $1 and project_id = $2 and read_status = 'read' and text_content is not null`,
+    docs: await t.query<{ id: string; title: string; text_content: string | null; summary: string | null }>(
+      `select id, title, text_content, summary from project_documents where tenant_id = $1 and project_id = $2 and read_status = 'read' and text_content is not null`,
       [c.tenantId, projectId],
     ),
   }));
@@ -95,9 +123,10 @@ export async function reindexProject(c: KbCtx, projectId: string): Promise<{ cal
       await c.db
         .tx(tx(c), (t) => import('./project-graph').then((g) => g.buildGraphFromCall(t, c.tenantId, projectId, { eventId: call.id, title: call.title, analysis: call.analysis as { requirements?: { text: string; area?: string | null }[]; decisions?: string[]; risks?: string[] } })))
         .catch(() => undefined);
-    if (call.transcript) await indexProjectKnowledge(c, { projectId, kind: 'call', sourceId: call.id, title: call.title, text: call.transcript });
+    if (call.transcript) await indexProjectKnowledge(c, { projectId, kind: 'call', sourceId: call.id, title: call.title, text: call.transcript, summary: call.analysis?.summary ?? null });
   }
-  for (const d of docs) if (d.text_content) await indexProjectKnowledge(c, { projectId, kind: 'document', sourceId: d.id, title: d.title, text: d.text_content });
+  for (const d of docs) if (d.text_content) await indexProjectKnowledge(c, { projectId, kind: 'document', sourceId: d.id, title: d.title, text: d.text_content, summary: d.summary });
+  await buildProjectOverview(c, projectId); // RAPTOR-style top-level rollup
   return { calls: calls.length, documents: docs.length, requirementsAdded };
 }
 
@@ -112,8 +141,9 @@ export async function dropProjectKnowledge(c: KbCtx, sourceId: string): Promise<
   }
 }
 
-type Hit = { id: string; content: string; title: string; kind: string };
+type Hit = { id: string; content: string; title: string; kind: string; level: number };
 const RRF_K = 60; // reciprocal-rank-fusion constant (standard)
+const LEVEL_LABEL: Record<number, string> = { 0: '', 1: 'overview', 2: 'project overview' };
 
 /** Semantic candidates for one query vector from Vectorize (project namespace), in rank order. */
 async function vquery(c: KbCtx, projectId: string, vec: number[], n: number): Promise<string[]> {
@@ -125,7 +155,7 @@ async function vquery(c: KbCtx, projectId: string, vec: number[], n: number): Pr
 async function lexicalHits(c: KbCtx, projectId: string, query: string, n: number): Promise<Hit[]> {
   return c.db.tx(tx(c, true), (t) =>
     t.query<Hit>(
-      `select c.id, c.content, k.title, k.kind
+      `select c.id, c.content, k.title, k.kind, c.level
          from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id
         where c.tenant_id = $1 and c.project_id = $2 and c.tsv @@ websearch_to_tsquery('english', $3)
         order by ts_rank(c.tsv, websearch_to_tsquery('english', $3)) desc
@@ -246,7 +276,7 @@ export async function retrieveProjectKnowledge(
     const missing = poolIds.filter((id) => !have.has(id));
     if (missing.length) {
       const rows = await c.db.tx(tx(c, true), (t) =>
-        t.query<Hit>(`select c.id, c.content, k.title, k.kind from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id where c.tenant_id = $1 and c.id = any($2::uuid[])`, [c.tenantId, missing]),
+        t.query<Hit>(`select c.id, c.content, k.title, k.kind, c.level from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id where c.tenant_id = $1 and c.id = any($2::uuid[])`, [c.tenantId, missing]),
       );
       for (const r of rows) have.set(r.id, r);
     }
@@ -259,9 +289,10 @@ export async function retrieveProjectKnowledge(
     let left = budget;
     for (const h of top) {
       if (left <= 200) break;
-      const body = h.content.replace(/^\[[^\]]*\]\s*/, ''); // strip the stored context prefix for display
+      const body = h.content.replace(/^\[[^\]]*\]\s*(\(overview\)\s*)?/, ''); // strip the stored context prefix for display
       const take = body.slice(0, Math.min(left - 100, 1200));
-      parts.push(`[${h.kind}: ${h.title}]\n${take}`);
+      const tag = LEVEL_LABEL[h.level] ? `${h.kind}, ${LEVEL_LABEL[h.level]}` : h.kind;
+      parts.push(`[${tag}: ${h.title}]\n${take}`);
       left -= take.length + h.title.length;
     }
     return parts.length
