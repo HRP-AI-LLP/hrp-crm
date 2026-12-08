@@ -1291,11 +1291,13 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   if (run.status === 'planning') {
     const brief = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
     const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, run.goal, { transformWith: ai }).catch(() => '') : '';
+    const graph = run.project_id ? await db.tx({ ...sc, readOnly: true }, (tx) => import('./project-graph').then((g) => g.graphContextFor(tx, tenantId, run.project_id!, run.goal))).catch(() => '') : '';
     const { composeContext } = await import('./context-engine');
     const context = composeContext(
       [
         { label: 'Source material retrieved for this goal', text: retrieved, priority: 1, budget: 9000 },
-        { label: 'Project brief, requirements and context', text: brief, priority: 2 },
+        { label: 'Knowledge graph', text: graph, priority: 2, budget: 4000 },
+        { label: 'Project brief, requirements and context', text: brief, priority: 3 },
       ],
       62000,
     );
@@ -1351,10 +1353,12 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     const ce = await import('./context-engine');
     const q = ce.expandQuery([run.goal, s.title].filter(Boolean).join(' '), s.instructions, s.doc_type);
     const retrieved = await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, q).catch(() => '');
+    const graph = await db.tx({ ...sc, readOnly: true }, (t) => import('./project-graph').then((g) => g.graphContextFor(t, tenantId, run.project_id!, q))).catch(() => '');
     context = ce.composeContext(
       [
         { label: 'Source material retrieved for this step', text: retrieved, priority: 1, budget: 9000 },
-        { label: 'Project brief, requirements and earlier work', text: step.context, priority: 2 },
+        { label: 'Knowledge graph', text: graph, priority: 2, budget: 4000 },
+        { label: 'Project brief, requirements and earlier work', text: step.context, priority: 3 },
       ],
       62000,
     );

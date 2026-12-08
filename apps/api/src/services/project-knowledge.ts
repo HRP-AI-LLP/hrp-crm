@@ -91,6 +91,10 @@ export async function reindexProject(c: KbCtx, projectId: string): Promise<{ cal
           requirementsAdded += r.added;
         })
         .catch(() => undefined);
+    if (call.analysis)
+      await c.db
+        .tx(tx(c), (t) => import('./project-graph').then((g) => g.buildGraphFromCall(t, c.tenantId, projectId, { eventId: call.id, title: call.title, analysis: call.analysis as { requirements?: { text: string; area?: string | null }[]; decisions?: string[]; risks?: string[] } })))
+        .catch(() => undefined);
     if (call.transcript) await indexProjectKnowledge(c, { projectId, kind: 'call', sourceId: call.id, title: call.title, text: call.transcript });
   }
   for (const d of docs) if (d.text_content) await indexProjectKnowledge(c, { projectId, kind: 'document', sourceId: d.id, title: d.title, text: d.text_content });

@@ -594,6 +594,9 @@ export async function analyseCall(a: CallEnv, eventId: string, opts: { createTas
     if (project && analysis.requirements.length) {
       await (await import('./requirements')).upsertRequirementsFromCall(tx, a.tenantId, project.id, eventId, analysis.requirements).catch(() => undefined);
     }
+    // extract knowledge-graph nodes/edges from this call (GraphRAG)
+    if (project)
+      await (await import('./project-graph')).buildGraphFromCall(tx, a.tenantId, project.id, { eventId, title: ev.title, analysis, people: pre.people }).catch(() => undefined);
     if (ev.status === 'scheduled' && new Date(ev.starts_at).getTime() < Date.now()) await tx.query(`update events set status = 'done' where tenant_id = $1 and id = $2`, [a.tenantId, eventId]);
     if (project && !previous)
       await tx.query(`insert into activities (tenant_id, kind, subject, body, related_object, related_id, metadata) values ($1,'meeting',$2,$3,'project',$4,$5)`, [
