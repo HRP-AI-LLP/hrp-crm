@@ -30,6 +30,7 @@ export function ProjectBilling({ id, unbilled }: { id: string; unbilled: ReactNo
   const [sec, setSec] = useState<Section>('overview');
   const [pay, setPay] = useState<Json | null>(null);
   const [newBill, setNewBill] = useState(false);
+  const [reminding, setReminding] = useState<string | null>(null);
   const nav = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
@@ -49,6 +50,19 @@ export function ProjectBilling({ id, unbilled }: { id: string; unbilled: ReactNo
   const refresh = () => {
     refetch();
     qc.invalidateQueries({ queryKey: ['project', id] });
+  };
+  const sendReminder = async (inv: Json) => {
+    setReminding(inv.id);
+    try {
+      const r = await post<{ email: boolean; whatsapp: boolean }>(`/api/v1/invoices/${inv.id}/remind`, {});
+      const via = [r.email ? 'email' : null, r.whatsapp ? 'WhatsApp' : null].filter(Boolean).join(' & ');
+      toast(`Reminder sent${via ? ` by ${via}` : ''}`);
+      refresh();
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setReminding(null);
+    }
   };
   const tabs: [Section, string, number | null][] = [
     ['overview', 'Overview', null],
@@ -176,12 +190,20 @@ export function ProjectBilling({ id, unbilled }: { id: string; unbilled: ReactNo
                       <td className="num">{Number(i.balance) > 0.5 ? <b>{money2(i.balance, String(i.currency ?? 'INR'))}</b> : '—'}</td>
                       <td>
                         <span className={`chip ${overdue ? 'bad' : (INV_STATUS[i.status] ?? '')}`}>{overdue ? 'overdue' : String(i.status).replace('_', ' ')}</span>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
                         {Number(i.balance) > 0.5 && !['draft', 'cancelled'].includes(i.status) && i.doc_type !== 'credit_note' && (
-                          <button className="btn sm" onClick={() => setPay(i)}>
-                            Record payment
-                          </button>
+                          <div className="small muted" style={{ marginTop: 2 }}>{i.last_reminder_on ? `reminded ${date(i.last_reminder_on)}` : 'no reminder sent'}</div>
+                        )}
+                      </td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                        {Number(i.balance) > 0.5 && !['draft', 'cancelled'].includes(i.status) && i.doc_type !== 'credit_note' && (
+                          <>
+                            <button className="btn sm ghost" disabled={reminding === i.id} onClick={() => sendReminder(i)} title={i.last_reminder_on ? `Last reminded ${date(i.last_reminder_on)}` : 'Email / WhatsApp the invoice to the customer'}>
+                              {reminding === i.id ? 'Sending…' : 'Send reminder'}
+                            </button>{' '}
+                            <button className="btn sm" onClick={() => setPay(i)}>
+                              Record payment
+                            </button>
+                          </>
                         )}
                       </td>
                     </tr>

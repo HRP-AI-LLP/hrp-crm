@@ -69,6 +69,12 @@ export const billingRoutes = new Hono<AppEnv>()
     await emit(c, await c.var.db.tx(scope(c), (tx) => issueInvoice(rctx(c, tx), c.req.param('id'))));
     return c.json(await c.var.db.tx(scope(c, true), (tx) => getInvoice(rctx(c, tx), c.req.param('id'))));
   })
+  .post('/invoices/:id/remind', async (c) => {
+    requireBilling(c);
+    const { sendInvoiceReminder } = await import('../services/invoice-reminders');
+    const r = await c.var.db.tx(scope(c), (tx) => sendInvoiceReminder(rctx(c, tx), c.env, c.req.param('id')));
+    return c.json(r);
+  })
   .put('/invoices/:id/entity', async (c) => {
     const b = z.object({ entityId: uuid.nullish() }).parse(await c.req.json());
     await c.var.db.tx(scope(c), (tx) => setInvoiceEntity(rctx(c, tx), c.req.param('id'), b.entityId ?? null));

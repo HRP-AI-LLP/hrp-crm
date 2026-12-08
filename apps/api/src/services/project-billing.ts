@@ -21,6 +21,7 @@ export async function projectBilling(ctx: RecordCtx, projectId: string) {
     `select i.id, i.invoice_number, i.doc_type, i.status, i.invoice_date::text as invoice_date, i.due_date::text as due_date, i.account_id, a.name as customer,
             i.taxable_total::float8 as taxable, i.cgst_total::float8 as cgst, i.sgst_total::float8 as sgst, i.igst_total::float8 as igst, i.tax_total::float8 as tax,
             i.grand_total::float8 as total, i.amount_paid::float8 as paid, i.balance_due::float8 as balance, i.exchange_rate::float8 as fx, i.currency, i.irn is not null as e_invoiced,
+            i.last_payment_reminder_on::text as last_reminder_on,
             (select m.name from project_milestones m where m.tenant_id = i.tenant_id and (m.invoice_id = i.id or m.id = i.milestone_id) limit 1) as milestone
        from invoices i left join accounts a on a.tenant_id = i.tenant_id and a.id = i.account_id
       where i.tenant_id = $1 and ${PROJECT_INVOICES} and i.deleted_at is null
