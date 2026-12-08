@@ -1290,7 +1290,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
 
   if (run.status === 'planning') {
     const brief = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
-    const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, run.goal, { transformWith: ai }).catch(() => '') : '';
+    const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveAdaptive(ai, run.project_id, run.goal, 'plan').catch(() => '') : '';
     const graph = run.project_id ? await db.tx({ ...sc, readOnly: true }, (tx) => import('./project-graph').then((g) => g.graphContextFor(tx, tenantId, run.project_id!, run.goal))).catch(() => '') : '';
     const { composeContext } = await import('./context-engine');
     const context = composeContext(
@@ -1352,7 +1352,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   if (run.project_id) {
     const ce = await import('./context-engine');
     const q = ce.expandQuery([run.goal, s.title].filter(Boolean).join(' '), s.instructions, s.doc_type);
-    const retrieved = await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, q).catch(() => '');
+    const retrieved = await (await import('./project-knowledge')).retrieveAdaptive(ai, run.project_id, q, 'step').catch(() => '');
     const graph = await db.tx({ ...sc, readOnly: true }, (t) => import('./project-graph').then((g) => g.graphContextFor(t, tenantId, run.project_id!, q))).catch(() => '');
     context = ce.composeContext(
       [

@@ -130,6 +130,62 @@ export async function reindexProject(c: KbCtx, projectId: string): Promise<{ cal
   return { calls: calls.length, documents: docs.length, requirementsAdded };
 }
 
+/**
+ * CRAG relevance grading: ask a small model whether the retrieved passages actually answer the query.
+ * Returns 'good' | 'partial' | 'poor'. Fails safe to 'good' (so an error never triggers extra cost).
+ */
+async function gradeRelevance(ai: AiCtx, query: string, context: string): Promise<'good' | 'partial' | 'poor'> {
+  try {
+    const res = await guardedChat(ai, {
+      task: 'summary',
+      containsPii: true,
+      maxTokens: 20,
+      temperature: 0,
+      json: true,
+      messages: [
+        { role: 'system', content: 'Judge whether the passages contain the information needed to address the request. Reply JSON only: {"grade":"good"|"partial"|"poor"}.' },
+        { role: 'user', content: `Request: ${query.slice(0, 500)}\n\nPassages:\n${context.slice(0, 3500)}` },
+      ],
+    });
+    const g = JSON.parse(res.text.slice(res.text.indexOf('{'), res.text.lastIndexOf('}') + 1)).grade;
+    return g === 'poor' || g === 'partial' ? g : 'good';
+  } catch {
+    return 'good';
+  }
+}
+
+/**
+ * Adaptive / Agentic RAG with a Corrective-RAG (CRAG) loop. Routes by need and spends effort only
+ * where it pays:
+ *   · if the project has nothing indexed, skip retrieval entirely (no model calls);
+ *   · planning retrieves with full query transformation, a step with hybrid + rerank;
+ *   · the result is graded for relevance, and on a weak grade a corrective pass re-retrieves with
+ *     query transformation and a wider budget.
+ * This is the single entry point the delivery pipeline should call. '' when nothing is relevant.
+ */
+export async function retrieveAdaptive(ai: AiCtx, projectId: string, query: string, mode: 'plan' | 'step'): Promise<string> {
+  try {
+    // Adaptive routing: don't spend anything on a project with no knowledge yet
+    const has = await ai.db.tx(tx(ai, true), (t) => t.one<{ n: number }>(`select count(*)::int as n from project_knowledge_chunks where tenant_id = $1 and project_id = $2`, [ai.tenantId, projectId]));
+    if (!has?.n) return '';
+    const transform = mode === 'plan';
+    let ctx = await retrieveProjectKnowledge(ai, projectId, query, transform ? { transformWith: ai } : {});
+    if (!ctx) {
+      // corrective: a step that found nothing tries again with query transformation
+      return transform ? '' : await retrieveProjectKnowledge(ai, projectId, query, { transformWith: ai });
+    }
+    // CRAG: grade, and correct a weak result with a transformed, wider retrieval
+    const grade = await gradeRelevance(ai, query, ctx);
+    if (grade !== 'good') {
+      const better = await retrieveProjectKnowledge(ai, projectId, query, { transformWith: ai, topK: 14, budget: 11000 });
+      if (better) ctx = better;
+    }
+    return ctx;
+  } catch {
+    return '';
+  }
+}
+
 /** Remove a source from the index (e.g. a deleted document). Never throws. */
 export async function dropProjectKnowledge(c: KbCtx, sourceId: string): Promise<void> {
   try {
