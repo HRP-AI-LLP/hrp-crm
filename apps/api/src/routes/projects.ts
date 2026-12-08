@@ -132,6 +132,11 @@ export const projectRoutes = new Hono<AppEnv>()
     const b = z.object({ text: z.string().trim().min(4).max(4000), priority: z.enum(['must', 'should', 'could']).optional(), area: z.string().trim().max(120).nullish() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => requirements.addRequirement(rctx(c, tx), id(c), b)), 201);
   })
+  .post('/projects/:id/reindex-knowledge', async (c) => {
+    await c.var.db.tx(scope(c, true), (tx) => pj.projectAccess(rctx(c, tx), id(c), 'manage'));
+    const { reindexProject } = await import('../services/project-knowledge');
+    return c.json(await reindexProject({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, requestId: c.var.requestId }, id(c)));
+  })
   .patch('/requirements/:rid', async (c) => {
     const b = z
       .object({ status: z.enum(['open', 'confirmed', 'changed', 'dropped', 'delivered']).optional(), priority: z.enum(['must', 'should', 'could']).optional(), text: z.string().trim().min(4).max(4000).optional(), area: z.string().trim().max(120).nullish() })

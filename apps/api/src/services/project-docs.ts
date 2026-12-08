@@ -281,6 +281,12 @@ export async function readPendingDocs(env: Env, db: Db, tenantId: string, opts: 
         [tenantId, d.id, status, error, summary ? String(summary).slice(0, 6000) : null, text ? text.slice(0, 200_000) : null, d.auto_category ? cat : null],
       ),
     );
+    // index the document text into the project knowledge base for retrieval (best-effort)
+    if (status === 'read' && text && d.project_id)
+      await (await import('./project-knowledge')).indexProjectKnowledge(
+        { env, db, tenantId, userId: opts.asUserId ?? null },
+        { projectId: d.project_id, kind: 'document', sourceId: d.id, title: d.title, text },
+      );
     done++;
   }
   return { read: done };

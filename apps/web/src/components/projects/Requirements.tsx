@@ -34,6 +34,7 @@ export function Requirements({ id, member = true }: { id: string; member?: boole
   const toast = useToast();
   const { data, isLoading, refetch } = useQuery({ queryKey: ['project', id, 'requirements'], queryFn: () => get<{ requirements: Req[] }>(`/api/v1/projects/${id}/requirements`) });
   const [adding, setAdding] = useState(false);
+  const [rebuilding, setRebuilding] = useState(false);
   const [draft, setDraft] = useState<{ text: string; priority: 'must' | 'should' | 'could'; area: string }>({ text: '', priority: 'should', area: '' });
   const reqs = data?.requirements ?? [];
   const counts = useMemo(() => {
@@ -62,6 +63,19 @@ export function Requirements({ id, member = true }: { id: string; member?: boole
     }
   };
 
+  const rebuild = async () => {
+    setRebuilding(true);
+    try {
+      const r = await post<{ calls: number; documents: number; requirementsAdded: number }>(`/api/v1/projects/${id}/reindex-knowledge`, {});
+      refetch();
+      toast(`Indexed ${r.calls} call(s) & ${r.documents} document(s); ${r.requirementsAdded} new requirement(s)`);
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setRebuilding(false);
+    }
+  };
+
   if (isLoading) return <p className="muted small" style={{ padding: 16 }}>Loading…</p>;
   return (
     <div>
@@ -73,9 +87,14 @@ export function Requirements({ id, member = true }: { id: string; member?: boole
           </p>
         </div>
         {member && (
-          <button className="btn sm" onClick={() => setAdding((v) => !v)}>
-            {adding ? 'Cancel' : '+ Add requirement'}
-          </button>
+          <div className="row" style={{ gap: 8 }}>
+            <button className="btn sm ghost" disabled={rebuilding} onClick={rebuild} title="Index existing calls & documents and populate the register from past call analyses">
+              {rebuilding ? 'Rebuilding…' : 'Rebuild from calls & docs'}
+            </button>
+            <button className="btn sm" onClick={() => setAdding((v) => !v)}>
+              {adding ? 'Cancel' : '+ Add requirement'}
+            </button>
+          </div>
         )}
       </div>
 

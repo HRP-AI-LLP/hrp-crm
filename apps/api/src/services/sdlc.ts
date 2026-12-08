@@ -1289,7 +1289,16 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   };
 
   if (run.status === 'planning') {
-    const context = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
+    const brief = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
+    const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, run.goal, 10).catch(() => '') : '';
+    const { composeContext } = await import('./context-engine');
+    const context = composeContext(
+      [
+        { label: 'Source material retrieved for this goal', text: retrieved, priority: 1, budget: 9000 },
+        { label: 'Project brief, requirements and context', text: brief, priority: 2 },
+      ],
+      62000,
+    );
     let plan: { title: string | null; steps: StepInput[] };
     try {
       plan = await aiPlan(ai, run.goal, !!run.project_id, context);
@@ -1334,7 +1343,22 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     return { s, context, prev, items };
   });
   if (!step) return;
-  const { s, context, prev, items } = step;
+  const { s, prev, items } = step;
+  // context engineering: retrieve the passages most relevant to THIS step (hybrid search), then
+  // assemble a budgeted, de-duplicated context with the retrieved material and brief up front
+  let context = step.context;
+  if (run.project_id) {
+    const ce = await import('./context-engine');
+    const q = ce.expandQuery([run.goal, s.title].filter(Boolean).join(' '), s.instructions, s.doc_type);
+    const retrieved = await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, q, 10).catch(() => '');
+    context = ce.composeContext(
+      [
+        { label: 'Source material retrieved for this step', text: retrieved, priority: 1, budget: 9000 },
+        { label: 'Project brief, requirements and earlier work', text: step.context, priority: 2 },
+      ],
+      62000,
+    );
+  }
 
   try {
     let output: Record<string, unknown> = (s.output as Record<string, unknown>) ?? {};

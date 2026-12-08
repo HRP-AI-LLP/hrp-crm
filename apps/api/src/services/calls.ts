@@ -17,6 +17,7 @@ import { guardedChat } from './ai/features';
 import { AiUnavailableError, extractJson } from './ai/router';
 import { type Integration } from './integrations';
 import { captionsToText, createOnlineMeeting, MEET_LABEL, MEET_PROVIDERS, type MeetProvider, type OnlineMeeting } from './meetings';
+import { indexProjectKnowledge } from './project-knowledge';
 import { createTask, projectAccess } from './projects';
 import type { RecordCtx } from './records';
 import { actAs } from './system';
@@ -538,7 +539,7 @@ export async function analyseCall(a: CallEnv, eventId: string, opts: { createTas
     raw = ruleAnalysis(pre.text, when);
   }
 
-  return a.db.tx(scope, async (tx) => {
+  const result = await a.db.tx(scope, async (tx) => {
     const ctx: RecordCtx = { tx, meta: a.meta, principal: a.principal, tenantId: a.tenantId };
     const { ev, project } = await loadCall(ctx, eventId, 'member');
     const previous = (await tx.one<{ analysis: CallAnalysis | null }>(`select analysis from meeting_notes where tenant_id = $1 and event_id = $2 for update`, [a.tenantId, eventId]))?.analysis;
@@ -605,6 +606,13 @@ export async function analyseCall(a: CallEnv, eventId: string, opts: { createTas
       ]);
     return { analysis, tasksCreated, aiError };
   });
+  // index the transcript into the project knowledge base for retrieval (best-effort, never throws)
+  if (pre.project)
+    await indexProjectKnowledge(
+      { env: a.env, db: a.db, tenantId: a.tenantId, userId: a.principal.user.id, requestId: a.requestId },
+      { projectId: pre.project.id, kind: 'call', sourceId: eventId, title: pre.ev.title, text: pre.text },
+    );
+  return result;
 }
 
 /** For the background sweep: analyse as the call's organiser. */
