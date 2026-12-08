@@ -1108,6 +1108,14 @@ function reviewMarkdown(title: string, r: ReviewOut, round: number, sentBack: st
 /** What a reviewer reads: everything before it (bigger budget than a writer), test cases, and the coding agent's reports. */
 async function reviewContextFor(tx: Tx, tenantId: string, run: Run, before: number, mode: string) {
   const parts: string[] = [];
+  // the source of truth the work must satisfy — what the client shared and said on calls — so an
+  // evaluate gate can catch requirements that the documents missed, not just judge them in isolation
+  if (run.project_id && mode !== 'code_review') {
+    const shared = await (await import('./project-docs')).docsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
+    if (shared) parts.push(shared);
+    const calls = await (await import('./project-context')).callsForAi(tx, tenantId, run.project_id, 10000).catch(() => '');
+    if (calls) parts.push(calls);
+  }
   const arts = await tx.query<{ kind: string; subtype: string; title: string; body: string | null }>(
     `select a.kind, a.subtype, a.title, a.body from sdlc_artifacts a join sdlc_steps s on s.tenant_id = a.tenant_id and s.id = a.step_id
       where a.tenant_id = $1 and a.run_id = $2 and s.position < $3 and s.status in ('approved', 'awaiting_review') and s.kind <> 'review' order by s.position`,
@@ -1198,6 +1206,13 @@ async function contextFor(tx: Tx, tenantId: string, run: Run, before: number) {
     // what the client shared (BRD, requirement notes, screenshots of their system, formats…)
     const shared = await (await import('./project-docs')).docsForAi(tx, tenantId, run.project_id, 12000).catch(() => '');
     if (shared) parts.push(shared);
+    // the discovery/working calls — requirements, decisions and open questions the client voiced — and
+    // the live board, so the agents build on what was actually said and the work already underway
+    const pc = await import('./project-context');
+    const calls = await pc.callsForAi(tx, tenantId, run.project_id, 14000).catch(() => '');
+    if (calls) parts.push(calls);
+    const board = await pc.boardForAi(tx, tenantId, run.project_id, 4000).catch(() => '');
+    if (board) parts.push(board);
   }
   const arts = await tx.query<{ kind: string; subtype: string; title: string; body: string | null; position: number }>(
     `select a.kind, a.subtype, a.title, a.body, s.position from sdlc_artifacts a join sdlc_steps s on s.tenant_id = a.tenant_id and s.id = a.step_id
