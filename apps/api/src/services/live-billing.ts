@@ -22,17 +22,42 @@ import { z } from 'zod';
 import type { Db } from '../lib/db';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
 import type { Env } from '../env';
-import { PLATFORM_KEY } from './usage';
+import { getPrices, PLATFORM_KEY, type Prices } from './usage';
 
+export type LiveCost = { inr: number; planFeeInr: number; meteredInr: number; currency: 'USD' | 'INR'; monthly: number; hint?: string };
 export type LiveProvider = {
   vendor: 'cloudflare' | 'neon';
   label: string;
   configured: boolean;
   period: { from: string; to: string };
   usage?: Record<string, number>;
+  cost?: LiveCost;
   note?: string;
   error?: string;
 };
+
+/** Which price-list service each provider's live units price against (live usage key → price-list unit key). */
+const PRICING: Record<LiveProvider['vendor'], { service: string; map: Record<string, string> }> = {
+  cloudflare: { service: 'workers', map: { request: 'request' } },
+  neon: { service: 'neon', map: { stored_bytes: 'db_bytes' } },
+};
+
+/** Price a provider's live usage with the editable price list: plan fee + metered units it covers, in INR. */
+function priceProvider(vendor: LiveProvider['vendor'], usage: Record<string, number>, prices: Prices): LiveCost | undefined {
+  const spec = PRICING[vendor];
+  const svc = prices.services[spec.service];
+  if (!svc) return undefined;
+  const toInr = (n: number) => (svc.currency === 'USD' ? n * prices.usdInr : n);
+  let metered = 0;
+  for (const [uk, qty] of Object.entries(usage)) {
+    const unit = spec.map[uk] ? svc.units[spec.map[uk]!] : undefined;
+    if (unit && qty > 0) metered += (Math.max(0, qty - (unit.free ?? 0)) / unit.per) * unit.price;
+  }
+  const planFeeInr = toInr(svc.monthly);
+  const meteredInr = toInr(metered);
+  const hint = svc.monthly === 0 ? `Set your ${svc.label} plan fee in the price list to include it here.` : undefined;
+  return { inr: planFeeInr + meteredInr, planFeeInr, meteredInr, currency: svc.currency, monthly: svc.monthly, hint };
+}
 export type LiveBilling = { fetchedAt: string; providers: LiveProvider[] };
 
 type Stored = { cloudflare_account_id?: string; neon_project_id?: string; cloudflare_token_ct?: string; neon_key_ct?: string };
@@ -187,6 +212,7 @@ async function neon(creds: LiveCreds, period: { from: string; to: string }): Pro
 export async function fetchLiveBilling(env: Env, db: Db): Promise<LiveBilling> {
   const period = monthWindow();
   const creds = await resolveCreds(env, db);
-  const providers = await Promise.all([cloudflare(creds, period), neon(creds, period)]);
+  const [providers, prices] = await Promise.all([Promise.all([cloudflare(creds, period), neon(creds, period)]), getPrices(db).catch(() => null)]);
+  if (prices) for (const p of providers) if (p.usage && !p.error) p.cost = priceProvider(p.vendor, p.usage, prices);
   return { fetchedAt: new Date().toISOString(), providers };
 }

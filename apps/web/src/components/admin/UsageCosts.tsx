@@ -240,7 +240,10 @@ function LiveBilling() {
             <div key={p.vendor} className="panel" style={{ padding: 10 }}>
               <div className="spread" style={{ gap: 8 }}>
                 <b>{p.label}</b>
-                {p.error ? <span className="chip bad">error</span> : p.configured ? <span className="chip ok">live</span> : <span className="chip">not set up</span>}
+                <span className="row" style={{ gap: 8 }}>
+                  {p.cost && <b style={{ fontSize: '1.05em' }}>≈ {inr((p.cost as Json).inr)}</b>}
+                  {p.error ? <span className="chip bad">error</span> : p.configured ? <span className="chip ok">live</span> : <span className="chip">not set up</span>}
+                </span>
               </div>
               {p.error ? (
                 <p className="small" style={{ margin: '6px 0 0', color: 'var(--bad)' }}>{p.error}</p>
@@ -252,11 +255,26 @@ function LiveBilling() {
                     .join(' · ') || '—'}
                 </div>
               ) : null}
+              {p.cost && (
+                <p className="small muted" style={{ margin: '4px 0 0' }}>
+                  plan {inr((p.cost as Json).planFeeInr)} + metered {inr((p.cost as Json).meteredInr)}
+                  {(p.cost as Json).hint ? ` · ${(p.cost as Json).hint}` : ''}
+                </p>
+              )}
               {p.note && <p className="small muted" style={{ margin: '6px 0 0' }}>{p.note}</p>}
             </div>
           ))}
+          {(() => {
+            const total = (state.data!.providers as Json[]).reduce((t, p) => t + Number((p.cost as Json)?.inr ?? 0), 0);
+            return total > 0 ? (
+              <div className="spread" style={{ padding: '2px 2px 0', fontWeight: 600 }}>
+                <span>Total this period (priced from your list)</span>
+                <span>≈ {inr(total)}</span>
+              </div>
+            ) : null;
+          })()}
           <p className="small muted" style={{ margin: 0 }}>
-            As of {new Date(state.data.fetchedAt as string).toLocaleString('en-IN')}.
+            Cost = plan fee + metered usage, priced with your price list below (compute-hours and transfer aren’t in the list, so they aren’t costed). As of {new Date(state.data.fetchedAt as string).toLocaleString('en-IN')}.
           </p>
         </div>
       )}
