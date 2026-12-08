@@ -589,6 +589,10 @@ export async function analyseCall(a: CallEnv, eventId: string, opts: { createTas
        on conflict (tenant_id, event_id) do update set analysis = excluded.analysis, analyzed_at = now(), analysis_by = excluded.analysis_by`,
       [a.tenantId, eventId, JSON.stringify(analysis), by.slice(0, 120), a.principal.user.id],
     );
+    // feed this call's requirements into the project's requirements register (deduped + traceable)
+    if (project && analysis.requirements.length) {
+      await (await import('./requirements')).upsertRequirementsFromCall(tx, a.tenantId, project.id, eventId, analysis.requirements).catch(() => undefined);
+    }
     if (ev.status === 'scheduled' && new Date(ev.starts_at).getTime() < Date.now()) await tx.query(`update events set status = 'done' where tenant_id = $1 and id = $2`, [a.tenantId, eventId]);
     if (project && !previous)
       await tx.query(`insert into activities (tenant_id, kind, subject, body, related_object, related_id, metadata) values ($1,'meeting',$2,$3,'project',$4,$5)`, [

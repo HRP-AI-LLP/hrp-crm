@@ -11,6 +11,7 @@ import { enabledApps } from '../services/apps';
 import { enqueue, eventJobs } from '../services/jobs';
 import * as at from '../services/autotime';
 import * as calls from '../services/calls';
+import * as requirements from '../services/requirements';
 import * as mt from '../services/mail-threads';
 import * as mb from '../services/milestone-billing';
 import * as docs from '../services/books/doc-import';
@@ -123,6 +124,20 @@ export const projectRoutes = new Hono<AppEnv>()
   .get('/calls', async (c) => {
     const s = z.enum(['upcoming', 'recent', 'unassigned']).parse(c.req.query('scope') ?? 'upcoming');
     return c.json(await c.var.db.tx(scope(c, true), (tx) => calls.listMyCalls(rctx(c, tx), { scope: s })));
+  })
+
+  /* ───── requirements register: the deduplicated, traceable source of truth ───── */
+  .get('/projects/:id/requirements', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => requirements.listRequirements(rctx(c, tx), id(c)))))
+  .post('/projects/:id/requirements', async (c) => {
+    const b = z.object({ text: z.string().trim().min(4).max(4000), priority: z.enum(['must', 'should', 'could']).optional(), area: z.string().trim().max(120).nullish() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => requirements.addRequirement(rctx(c, tx), id(c), b)), 201);
+  })
+  .patch('/requirements/:rid', async (c) => {
+    const b = z
+      .object({ status: z.enum(['open', 'confirmed', 'changed', 'dropped', 'delivered']).optional(), priority: z.enum(['must', 'should', 'could']).optional(), text: z.string().trim().min(4).max(4000).optional(), area: z.string().trim().max(120).nullish() })
+      .parse(await c.req.json());
+    const r = await c.var.db.tx(scope(c), (tx) => requirements.updateRequirement(rctx(c, tx), c.req.param('rid'), b));
+    return r ? c.json(r) : c.json({ error: 'Not found' }, 404);
   })
   .get('/calls/meeting-accounts', async (c) => c.json({ accounts: await c.var.db.tx(scope(c, true), (tx) => calls.myMeetingChoices(rctx(c, tx))) }))
   .get('/calls/:id', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => calls.getCall(rctx(c, tx), id(c)))))

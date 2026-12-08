@@ -1111,9 +1111,11 @@ async function reviewContextFor(tx: Tx, tenantId: string, run: Run, before: numb
   // the source of truth the work must satisfy — what the client shared and said on calls — so an
   // evaluate gate can catch requirements that the documents missed, not just judge them in isolation
   if (run.project_id && mode !== 'code_review') {
-    const shared = await (await import('./project-docs')).docsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
+    const reg = await (await import('./requirements')).requirementsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
+    if (reg) parts.push(reg);
+    const shared = await (await import('./project-docs')).docsForAi(tx, tenantId, run.project_id, 6000).catch(() => '');
     if (shared) parts.push(shared);
-    const calls = await (await import('./project-context')).callsForAi(tx, tenantId, run.project_id, 10000).catch(() => '');
+    const calls = await (await import('./project-context')).callsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
     if (calls) parts.push(calls);
   }
   const arts = await tx.query<{ kind: string; subtype: string; title: string; body: string | null }>(
@@ -1198,6 +1200,9 @@ async function contextFor(tx: Tx, tenantId: string, run: Run, before: number) {
     const p = await tx.one<Record<string, any>>(`select name, description, work_key, ai_rules from projects where tenant_id = $1 and id = $2`, [tenantId, run.project_id]);
     if (p) parts.push(`Project: ${p.name}${p.work_key ? ` (${p.work_key})` : ''}${p.description ? `\n${String(p.description).slice(0, 3000)}` : ''}`);
     if (p?.ai_rules) parts.push(`Rules for this project — follow every one of them, and say so where a document depends on one:\n${String(p.ai_rules).slice(0, 12000)}`);
+    // the requirements register: the agreed, deduplicated source of truth, ahead of raw sources
+    const reg = await (await import('./requirements')).requirementsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
+    if (reg) parts.push(reg);
     const docs = await tx.query<{ title: string; subtype: string }>(
       `select title, subtype from sdlc_artifacts where tenant_id = $1 and project_id = $2 and status = 'approved' and (run_id is distinct from $3) order by updated_at desc limit 20`,
       [tenantId, run.project_id, run.id],
