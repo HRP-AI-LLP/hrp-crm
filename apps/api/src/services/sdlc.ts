@@ -1290,7 +1290,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
 
   if (run.status === 'planning') {
     const brief = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
-    const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, run.goal, 10).catch(() => '') : '';
+    const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, run.goal, { transformWith: ai }).catch(() => '') : '';
     const { composeContext } = await import('./context-engine');
     const context = composeContext(
       [
@@ -1350,7 +1350,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   if (run.project_id) {
     const ce = await import('./context-engine');
     const q = ce.expandQuery([run.goal, s.title].filter(Boolean).join(' '), s.instructions, s.doc_type);
-    const retrieved = await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, q, 10).catch(() => '');
+    const retrieved = await (await import('./project-knowledge')).retrieveProjectKnowledge(ai, run.project_id, q).catch(() => '');
     context = ce.composeContext(
       [
         { label: 'Source material retrieved for this step', text: retrieved, priority: 1, budget: 9000 },

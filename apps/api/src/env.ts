@@ -36,6 +36,8 @@ export interface Env {
   AI_SPEECH_LANGUAGE?: string;
   AI_MODEL_GEMINI?: string;
   AI_EMBEDDING_MODEL?: string;
+  /** optional: Workers AI cross-encoder reranker for RAG (defaults to @cf/baai/bge-reranker-base) */
+  AI_RERANK_MODEL?: string;
   CF_ZONE_ID?: string;
 
   // --- secrets (wrangler secret put) ---

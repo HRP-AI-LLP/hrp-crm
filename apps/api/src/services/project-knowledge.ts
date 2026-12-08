@@ -12,7 +12,7 @@
 import type { Env } from '../env';
 import type { Db } from '../lib/db';
 import { embed } from './ai/router';
-import { chunkText } from './ai/features';
+import { type AiCtx, chunkText, guardedChat } from './ai/features';
 import { upsertRequirementsFromCall } from './requirements';
 
 export type KbCtx = { env: Env; db: Db; tenantId: string; userId: string | null; requestId?: string };
@@ -28,8 +28,13 @@ export async function indexProjectKnowledge(
   src: { projectId: string; kind: 'call' | 'document' | 'artifact'; sourceId: string; title: string; text: string },
 ): Promise<void> {
   try {
-    const chunks = chunkText(src.text).slice(0, 400);
-    if (!chunks.length) return;
+    const raw = chunkText(src.text).slice(0, 400);
+    if (!raw.length) return;
+    // Contextual Retrieval: situate each chunk within its source before embedding/indexing, so a
+    // passage carries enough context to be matched on its own (title + kind prefix, cheap and
+    // deterministic — no per-chunk LLM call).
+    const prefix = `[${src.title.slice(0, 120)} · ${src.kind}] `;
+    const chunks = raw.map((ch) => prefix + ch);
     const { oldIds, ids } = await c.db.tx(tx(c), async (t) => {
       const old = await t.query<{ id: string }>(`select c.id from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id where c.tenant_id = $1 and k.source_id = $2`, [c.tenantId, src.sourceId]);
       await t.query(`delete from project_knowledge where tenant_id = $1 and source_id = $2`, [c.tenantId, src.sourceId]);
@@ -106,11 +111,9 @@ export async function dropProjectKnowledge(c: KbCtx, sourceId: string): Promise<
 type Hit = { id: string; content: string; title: string; kind: string };
 const RRF_K = 60; // reciprocal-rank-fusion constant (standard)
 
-/** Semantic candidates from Vectorize (project namespace), in rank order. [] when Vectorize is off. */
-async function semanticIds(c: KbCtx, projectId: string, query: string, n: number): Promise<string[]> {
-  if (!vectorizeOn(c.env)) return [];
-  const [vec] = await embed(c.env, [query]);
-  const res = await c.env.VECTORIZE!.query(vec!, { topK: n, namespace: projectId, returnMetadata: 'none' });
+/** Semantic candidates for one query vector from Vectorize (project namespace), in rank order. */
+async function vquery(c: KbCtx, projectId: string, vec: number[], n: number): Promise<string[]> {
+  const res = await c.env.VECTORIZE!.query(vec, { topK: n, namespace: projectId, returnMetadata: 'none' });
   return res.matches.map((m) => m.id);
 }
 
@@ -128,43 +131,138 @@ async function lexicalHits(c: KbCtx, projectId: string, query: string, n: number
   );
 }
 
-/**
- * Hybrid retrieval: run semantic (Vectorize) and lexical (Postgres FTS) search in parallel and fuse the
- * two rankings with Reciprocal Rank Fusion, so a passage that either embedding similarity OR keyword
- * match finds relevant surfaces — the recall of both with the precision of their agreement. Returns the
- * fused top-K passages formatted for an agent prompt, within a char budget. '' on empty/failure.
- */
-export async function retrieveProjectKnowledge(c: KbCtx, projectId: string, query: string, topK = 10, budget = 9000): Promise<string> {
+/** Query Transformation — Multi-Query: rephrase the search intent a couple of ways to widen recall. */
+async function multiQuery(ai: AiCtx, q: string): Promise<string[]> {
   try {
-    const q = query.slice(0, 1500).trim();
-    if (!q) return '';
-    const pool = Math.max(topK * 2, 20);
-    const [sem, lex] = await Promise.all([semanticIds(c, projectId, q, pool).catch(() => [] as string[]), lexicalHits(c, projectId, q, pool).catch(() => [] as Hit[])]);
-    // Reciprocal Rank Fusion over the two ranked lists, keyed by chunk id
+    const res = await guardedChat(ai, {
+      task: 'summary',
+      containsPii: true,
+      maxTokens: 160,
+      temperature: 0.3,
+      json: true,
+      messages: [
+        { role: 'system', content: 'Rewrite the search intent as two alternative queries that would surface relevant project material (requirements, call notes, documents). Reply JSON only: {"queries":["…","…"]}.' },
+        { role: 'user', content: q },
+      ],
+    });
+    const j = JSON.parse(res.text.slice(res.text.indexOf('{'), res.text.lastIndexOf('}') + 1)) as { queries?: unknown };
+    return Array.isArray(j.queries) ? (j.queries.filter((x) => typeof x === 'string') as string[]).slice(0, 2) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Query Transformation — HyDE: draft a hypothetical answer passage to embed (often matches better). */
+async function hyde(ai: AiCtx, q: string): Promise<string> {
+  try {
+    const res = await guardedChat(ai, {
+      task: 'summary',
+      containsPii: true,
+      maxTokens: 220,
+      temperature: 0.3,
+      messages: [
+        { role: 'system', content: 'Write a short, plausible paragraph (4–6 sentences) that would directly satisfy this requirement or query, as if excerpted from a project document. No preamble.' },
+        { role: 'user', content: q },
+      ],
+    });
+    return res.text.trim().slice(0, 1200);
+  } catch {
+    return '';
+  }
+}
+
+/** Cross-Encoder Reranking: re-score the fused candidates against the query with a reranker model. */
+async function rerank(env: Env, query: string, hits: Hit[], topK: number): Promise<Hit[]> {
+  if (!env.AI || hits.length <= 1) return hits.slice(0, topK);
+  try {
+    const model = env.AI_RERANK_MODEL ?? '@cf/baai/bge-reranker-base';
+    const run = env.AI.run as unknown as (m: string, i: unknown) => Promise<{ response?: { id: number; score: number }[] }>;
+    const res = await run(model, { query, contexts: hits.map((h) => ({ text: h.content })) });
+    const ranked = res?.response;
+    if (!Array.isArray(ranked) || !ranked.length) return hits.slice(0, topK);
+    return ranked
+      .map((r) => hits[r.id])
+      .filter((h): h is Hit => !!h)
+      .slice(0, topK);
+  } catch {
+    return hits.slice(0, topK);
+  }
+}
+
+/**
+ * Retrieve the passages most relevant to `query` from this project's knowledge, as an advanced RAG
+ * pipeline:
+ *   1. Query Transformation (optional, `transformWith`): Multi-Query rephrasings + a HyDE hypothetical.
+ *   2. Hybrid search: semantic (Vectorize) over every query/HyDE vector + lexical (Postgres FTS) over
+ *      every query, fused with Reciprocal Rank Fusion.
+ *   3. Cross-Encoder Reranking of the fused candidate pool against the original query.
+ * Returns the top passages formatted for an agent prompt, within a char budget. '' on empty/failure.
+ */
+export async function retrieveProjectKnowledge(
+  c: KbCtx,
+  projectId: string,
+  query: string,
+  opts: { topK?: number; budget?: number; transformWith?: AiCtx } = {},
+): Promise<string> {
+  try {
+    const topK = opts.topK ?? 10;
+    const budget = opts.budget ?? 9000;
+    const base = query.slice(0, 1500).trim();
+    if (!base) return '';
+    const pool = Math.max(topK * 3, 24);
+
+    // 1. Query Transformation
+    let queries = [base];
+    let hydeText = '';
+    if (opts.transformWith) {
+      const [variants, hypo] = await Promise.all([multiQuery(opts.transformWith, base), hyde(opts.transformWith, base)]);
+      queries = [...new Set([base, ...variants])].slice(0, 4);
+      hydeText = hypo;
+    }
+
+    // 2. Hybrid candidate gathering across all queries (+ HyDE), fused with RRF
     const score = new Map<string, number>();
-    sem.forEach((id, i) => score.set(id, (score.get(id) ?? 0) + 1 / (RRF_K + i)));
-    lex.forEach((h, i) => score.set(h.id, (score.get(h.id) ?? 0) + 1 / (RRF_K + i)));
+    const bump = (id: string, rank: number) => score.set(id, (score.get(id) ?? 0) + 1 / (RRF_K + rank));
+    if (vectorizeOn(c.env)) {
+      const toEmbed = hydeText ? [...queries, hydeText] : queries;
+      const vecs = await embed(c.env, toEmbed).catch(() => [] as number[][]);
+      const semLists = await Promise.all(vecs.map((v) => vquery(c, projectId, v, pool).catch(() => [] as string[])));
+      for (const list of semLists) list.forEach((id, i) => bump(id, i));
+    }
+    const lexLists = await Promise.all(queries.map((q) => lexicalHits(c, projectId, q, pool).catch(() => [] as Hit[])));
+    const have = new Map<string, Hit>();
+    for (const list of lexLists) {
+      list.forEach((h, i) => bump(h.id, i));
+      for (const h of list) have.set(h.id, h);
+    }
     if (!score.size) return '';
-    const ranked = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, topK).map(([id]) => id);
-    // fetch content for any ids we don't already have from the lexical list
-    const have = new Map(lex.map((h) => [h.id, h]));
-    const missing = ranked.filter((id) => !have.has(id));
+
+    // fetch content for the fused pool, then rerank against the original query
+    const poolIds = [...score.entries()].sort((a, b) => b[1] - a[1]).slice(0, pool).map(([id]) => id);
+    const missing = poolIds.filter((id) => !have.has(id));
     if (missing.length) {
       const rows = await c.db.tx(tx(c, true), (t) =>
         t.query<Hit>(`select c.id, c.content, k.title, k.kind from project_knowledge_chunks c join project_knowledge k on k.tenant_id = c.tenant_id and k.id = c.knowledge_id where c.tenant_id = $1 and c.id = any($2::uuid[])`, [c.tenantId, missing]),
       );
       for (const r of rows) have.set(r.id, r);
     }
+    const poolHits = poolIds.map((id) => have.get(id)).filter((h): h is Hit => !!h);
+
+    // 3. Cross-Encoder Reranking
+    const top = await rerank(c.env, base, poolHits, topK);
+
     const parts: string[] = [];
     let left = budget;
-    for (const id of ranked) {
-      const h = have.get(id);
-      if (!h || left <= 200) continue;
-      const take = h.content.slice(0, Math.min(left - 100, 1200));
+    for (const h of top) {
+      if (left <= 200) break;
+      const body = h.content.replace(/^\[[^\]]*\]\s*/, ''); // strip the stored context prefix for display
+      const take = body.slice(0, Math.min(left - 100, 1200));
       parts.push(`[${h.kind}: ${h.title}]\n${take}`);
       left -= take.length + h.title.length;
     }
-    return parts.length ? `Relevant source material, retrieved for this step (hybrid search over the project's calls, documents and prior work — cite or reconcile it, don't ignore it):\n\n${parts.join('\n\n')}` : '';
+    return parts.length
+      ? `Relevant source material, retrieved for this step (hybrid search + reranking over the project's calls, documents and prior work — cite or reconcile it, don't ignore it):\n\n${parts.join('\n\n')}`
+      : '';
   } catch {
     return '';
   }
