@@ -922,7 +922,7 @@ ${a.context ? `<context>\n${a.context}\n</context>\n` : ''}${
       ? `\nThe reviewer asked for changes to your previous version: "${a.feedback}"\nPrevious version:\n<context>\n${a.previous.slice(0, 20000)}\n</context>\nRewrite the document with those changes.\n`
       : ''
   }
-Format: GitHub-flavoured Markdown. Start with "# ${a.title}". ${dt.outline.length ? `Sections: ${dt.outline.join('; ')}.` : 'Choose the sections the reader needs.'} Use tables for structured lists (requirements, risks, endpoints, test scenarios), numbered ids (BR-1, FR-1, NFR-1 …) where they help tracing. Code (OpenAPI YAML, SQL DDL, configs) in fenced blocks.
+Format: GitHub-flavoured Markdown. Start with "# ${a.title}". ${dt.outline.length ? `Sections: ${dt.outline.join('; ')}.` : 'Choose the sections the reader needs.'} Use tables for structured lists (requirements, risks, endpoints, test scenarios), numbered ids (BR-1, FR-1, NFR-1 …) where they help tracing. Write every table as proper GitHub-flavoured Markdown with each row on its own line: a header row, then the |---| separator row, then one data row per line; never put a whole table on a single line. Code (OpenAPI YAML, SQL DDL, configs) in fenced blocks.
 
 Make the document complete and self-contained: include every section above, even if some are brief, and finish every section and table. Prefer tables and tight bullet points over long prose so the whole document fits — do not stop in the middle of a section, sentence or table.
 
