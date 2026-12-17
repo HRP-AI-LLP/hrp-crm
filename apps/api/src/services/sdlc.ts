@@ -133,7 +133,7 @@ export const STEP_KINDS = ['document', 'diagram', 'backlog', 'test_cases', 'revi
 type StepKind = (typeof STEP_KINDS)[number];
 
 const stepSchema = z.object({
-  agent: z.enum(AGENT_KEYS),
+  agent: z.string().trim().min(1).max(40),
   kind: z.enum(STEP_KINDS),
   title: z.string().trim().min(1).max(200),
   docType: z.string().max(40).nullish(),
@@ -929,7 +929,7 @@ const PLACEHOLDER = /\[\[\s*diagram\s*:\s*([a-z_0-9]+)\s*\|\s*([^|\]]{1,160})\|?
 const DOC_END = '<!-- END-OF-DOCUMENT -->';
 
 /** A document in markdown, with its diagrams made and embedded. */
-async function aiDocument(ai: AiCtx, a: { agent: AgentKey; docType: string; title: string; goal: string; instructions?: string | null; context: string; feedback?: string | null; previous?: string | null }) {
+async function aiDocument(ai: AiCtx, a: { agent: AgentKey; docType: string; title: string; goal: string; instructions?: string | null; context: string; feedback?: string | null; previous?: string | null; voice?: string | null }) {
   const dt = DOC_TYPES[a.docType] ?? DOC_TYPES.custom!;
   const diagramHint = (dt.diagrams ?? []).length ? `Suggested diagrams: ${(dt.diagrams ?? []).map((x) => `${x} (${DIAGRAM_LABELS[x]})`).join(', ')}.` : '';
   const prompt = `Write the "${a.title}" (${dt.label}) for this goal:
@@ -950,7 +950,7 @@ with <type> one of: ${DIAGRAM_TYPES.join(', ')}. Use 1 to 4 diagrams. ${diagramH
 Do not draw diagrams yourself (no Mermaid in the text) — only these lines.
 
 When the document is finished, end with a line containing only: ${DOC_END}`;
-  const voice = AGENTS[a.agent]?.voice ?? AGENTS.writer.voice;
+  const voice = a.voice ?? AGENTS[a.agent]?.voice ?? AGENTS.writer.voice;
   const route = `agent:${a.agent}`;
   const stripFences = (t: string) => t.replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```\s*$/i, '$1').trim();
   let md = stripFences(await ask(ai, SYSTEM(voice), prompt, { maxTokens: 8000, task: 'sdlc_document', route }));
@@ -1184,14 +1184,14 @@ export function effectiveGuardrails(env: Env, s: GuardrailSettings | null | unde
   };
 }
 
-async function aiPlan(ai: AiCtx, goal: string, hasProject: boolean, context: string) {
+async function aiPlan(ai: AiCtx, goal: string, hasProject: boolean, context: string, customAgents: Record<string, { name: string; does: string | null; voice: string }> = {}) {
   const text = await ask(
     ai,
     SYSTEM('a delivery lead who orchestrates a team of specialist AI agents'),
     `Plan how the team delivers this goal.
 Goal: ${goal}
 ${context ? `<context>\n${context}\n</context>\n` : ''}
-Agents: ${Object.entries(AGENTS).map(([k, v]) => `${k} (${v.name}: ${v.does})`).join('; ')}.
+Agents: ${[...Object.entries(AGENTS).map(([k, v]) => `${k} (${v.name}: ${v.does})`), ...Object.entries(customAgents).map(([k, v]) => `${k} (${v.name}: ${v.does ?? 'custom agent for this project'})`)].join('; ')}.
 Step kinds:
 - document: docType one of ${Object.keys(DOC_TYPES).join(', ')} (it includes its own diagrams)
 - diagram: diagramType one of ${DIAGRAM_TYPES.join(', ')} (a diagram on its own)
@@ -1220,11 +1220,11 @@ When unsure, prefer the smaller documentation plan rather than adding build step
  * must have answered first. Returns [] when the goal and context already settle everything.
  */
 type ClarifyQ = { q: string; type: 'single' | 'multi' | 'text'; options: string[] };
-async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, context: string): Promise<ClarifyQ[]> {
+async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, context: string, voice?: string | null): Promise<ClarifyQ[]> {
   const kindLabel = s.kind === 'diagram' ? `${s.diagram_type ?? ''} diagram`.trim() : s.kind === 'document' ? `${s.doc_type ?? 'custom'} document` : s.kind;
   const text = await ask(
     ai,
-    SYSTEM(AGENTS[s.agent as AgentKey]?.voice ?? 'a senior delivery specialist'),
+    SYSTEM(voice ?? AGENTS[s.agent as AgentKey]?.voice ?? 'a senior delivery specialist'),
     `You are about to produce this step: "${s.title}" (${kindLabel}).
 Overall goal: ${goal}
 ${s.instructions ? `Focus for this step: ${s.instructions}\n` : ''}${context ? `<context>\n${context}\n</context>\n` : ''}
@@ -1362,6 +1362,9 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     if (r && ['planning', 'running'].includes(r.status)) await enqueue(env, waiter, [{ type: 'sdlc.advance', tenantId, runId }]);
   };
 
+  // per-project custom agents: resolve each step's voice from them, falling back to the built-ins
+  const customAgents = run.project_id ? await db.tx({ ...sc, readOnly: true }, (tx) => customAgentMap(tx, tenantId, run.project_id!)).catch(() => ({} as Record<string, { name: string; does: string | null; voice: string }>)) : {};
+  const voiceFor = (agent: string) => AGENTS[agent as AgentKey]?.voice ?? customAgents[agent]?.voice ?? AGENTS.writer.voice;
   if (run.status === 'planning') {
     const brief = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, 1));
     const retrieved = run.project_id ? await (await import('./project-knowledge')).retrieveAdaptive(ai, run.project_id, run.goal, 'plan').catch(() => '') : '';
@@ -1377,7 +1380,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     );
     let plan: { title: string | null; steps: StepInput[] };
     try {
-      plan = await aiPlan(ai, run.goal, !!run.project_id, context);
+      plan = await aiPlan(ai, run.goal, !!run.project_id, context, customAgents);
     } catch {
       // no model, or an unusable plan: the ready-made one
       const t = TEMPLATES[run.project_id ? 'feature' : 'design']!;
@@ -1400,7 +1403,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     const next = await db.tx({ ...sc, readOnly: true }, (tx) => tx.one<Record<string, any>>(`select * from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'pending' order by position limit 1`, [tenantId, runId]));
     if (next && next.needs_review && !next.clarified && next.kind !== 'review') {
       const qctx = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, next.position));
-      const questions = await aiClarify(ai, run.goal, next, qctx).catch(() => [] as ClarifyQ[]);
+      const questions = await aiClarify(ai, run.goal, next, qctx, voiceFor(next.agent)).catch(() => [] as ClarifyQ[]);
       if (questions.length) {
         const set = await db.tx(sc, async (tx) => {
           const r = await tx.one<{ id: string }>(`update sdlc_steps set status = 'awaiting_input', questions = $3, clarified = false where tenant_id = $1 and id = $2 and status = 'pending' returning id`, [tenantId, next.id, JSON.stringify(questions.map((q, i) => ({ id: `q${i + 1}`, q: q.q, type: q.type, options: q.options, a: null })))]);
@@ -1471,7 +1474,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     let artifact: Parameters<typeof writeArtifact>[2] | null = null;
     const extra: Parameters<typeof writeArtifact>[2][] = [];
     if (s.kind === 'document') {
-      const doc = await aiDocument(ai, { agent: s.agent, docType: s.doc_type ?? 'custom', title: s.title, goal: run.goal, instructions: instr, context, feedback: s.feedback, previous: prev?.body ?? null });
+      const doc = await aiDocument(ai, { agent: s.agent, docType: s.doc_type ?? 'custom', title: s.title, goal: run.goal, instructions: instr, context, feedback: s.feedback, previous: prev?.body ?? null, voice: voiceFor(s.agent) });
       let md = doc.markdown;
       let n = 0;
       for (const dg of doc.diagrams) {
@@ -1484,7 +1487,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     } else if (s.kind === 'diagram') {
       const type = (s.diagram_type as DiagramType) ?? 'architecture';
       const brief = [s.title, instr, s.feedback && prev?.body ? `Change the previous version (${s.feedback}). Previous Mermaid:\n${prev.body}` : null].filter(Boolean).join('\n');
-      const dg = await aiDiagram(ai, type, brief, `${run.goal}\n\n${context}`, AGENTS[s.agent as AgentKey]?.voice, s.agent as AgentKey);
+      const dg = await aiDiagram(ai, type, brief, `${run.goal}\n\n${context}`, voiceFor(s.agent), s.agent as AgentKey);
       artifact = { id: prev?.id ?? null, projectId: run.project_id, runId, stepId: s.id, kind: 'diagram', subtype: type, title: s.title, body: dg.mermaid, spec: dg.spec, drawio: dg.drawio, note: s.feedback ? `Changed: ${s.feedback}` : 'Drawn by the agent' };
     } else if (s.kind === 'backlog') {
       output = await aiBacklog(ai, run.goal, context, instr, s.feedback, s.output);
@@ -1641,6 +1644,55 @@ export async function createArtifact(ctx: RecordCtx, input: z.infer<typeof newAr
 }
 
 /** What the UI offers: agents, document kinds, diagram kinds, ready-made plans. */
+/* ───────────────────────── custom agents (per project) ───────────────────────── */
+
+const agentSlug = (x: string) => (x.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+/, '').replace(/_+$/g, '').slice(0, 40) || 'agent');
+
+export const agentSchema = z.object({
+  key: z.string().trim().max(40).nullish(),
+  name: z.string().trim().min(1).max(60),
+  does: z.string().trim().max(400).nullish(),
+  voice: z.string().trim().min(1).max(2000),
+});
+
+/** All custom agents a project has, keyed by their slug, for resolving a step's voice. */
+export async function customAgentMap(tx: Tx, tenantId: string, projectId: string): Promise<Record<string, { name: string; does: string | null; voice: string }>> {
+  const rows = await tx.query<{ key: string; name: string; does: string | null; voice: string }>(`select key, name, does, voice from sdlc_agents where tenant_id = $1 and project_id = $2`, [tenantId, projectId]);
+  const m: Record<string, { name: string; does: string | null; voice: string }> = {};
+  for (const r of rows) m[r.key] = { name: r.name, does: r.does, voice: r.voice };
+  return m;
+}
+
+export async function listProjectAgents(ctx: RecordCtx, projectId: string) {
+  await projectAccess(ctx, projectId, 'view');
+  const items = await ctx.tx.query<Record<string, any>>(`select id, key, name, does, voice, created_at from sdlc_agents where tenant_id = $1 and project_id = $2 order by name`, [ctx.tenantId, projectId]);
+  return { items };
+}
+
+export async function saveProjectAgent(ctx: RecordCtx, projectId: string, input: z.infer<typeof agentSchema>, agentId?: string) {
+  await projectAccess(ctx, projectId, 'manage');
+  const key = agentSlug(input.key?.trim() || input.name);
+  if (AGENTS[key as AgentKey]) throw badRequest('That name clashes with a built-in agent — choose another');
+  const does = input.does?.trim() || null;
+  if (agentId) {
+    const r = await ctx.tx.one<{ id: string }>(`update sdlc_agents set key = $4, name = $5, does = $6, voice = $7, updated_at = now() where tenant_id = $1 and project_id = $2 and id = $3 returning id`, [ctx.tenantId, projectId, agentId, key, input.name, does, input.voice]);
+    if (!r) throw notFound('Agent not found');
+    return { id: r.id };
+  }
+  const r = await ctx.tx.one<{ id: string }>(
+    `insert into sdlc_agents (tenant_id, project_id, key, name, does, voice) values ($1,$2,$3,$4,$5,$6)
+       on conflict (tenant_id, project_id, key) do update set name = excluded.name, does = excluded.does, voice = excluded.voice, updated_at = now() returning id`,
+    [ctx.tenantId, projectId, key, input.name, does, input.voice],
+  );
+  return { id: r!.id, key };
+}
+
+export async function deleteProjectAgent(ctx: RecordCtx, projectId: string, agentId: string) {
+  await projectAccess(ctx, projectId, 'manage');
+  await ctx.tx.query(`delete from sdlc_agents where tenant_id = $1 and project_id = $2 and id = $3`, [ctx.tenantId, projectId, agentId]);
+  return { ok: true };
+}
+
 export function catalogue() {
   return {
     agents: Object.entries(AGENTS).map(([key, a]) => ({ key, name: a.name, does: a.does, group: AGENT_GROUPS.find(([, ks]) => ks.includes(key as AgentKey))?.[0] ?? 'Other' })),

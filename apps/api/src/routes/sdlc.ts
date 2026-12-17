@@ -46,6 +46,16 @@ export const sdlcRoutes = new Hono<AppEnv>()
     return c.json(await run(c, (ctx) => ps.saveRules(ctx, id(c), b.rules)));
   })
   .get('/sdlc/catalogue', (c) => c.json(sd.catalogue()))
+  .get('/sdlc/projects/:id/agents', async (c) => c.json(await run(c, (ctx) => sd.listProjectAgents(ctx, id(c)), true)))
+  .post('/sdlc/projects/:id/agents', async (c) => {
+    const b = sd.agentSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => sd.saveProjectAgent(ctx, id(c), b)), 201);
+  })
+  .put('/sdlc/projects/:pid/agents/:id', async (c) => {
+    const b = sd.agentSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => sd.saveProjectAgent(ctx, c.req.param('pid'), b, id(c))));
+  })
+  .delete('/sdlc/projects/:pid/agents/:id', async (c) => c.json(await run(c, (ctx) => sd.deleteProjectAgent(ctx, c.req.param('pid'), id(c)))))
   .get('/sdlc/runs', async (c) => {
     const p = c.req.query('projectId');
     return c.json({ items: await run(c, (ctx) => sd.listRuns(ctx, p && uuid.safeParse(p).success ? p : null), true) });

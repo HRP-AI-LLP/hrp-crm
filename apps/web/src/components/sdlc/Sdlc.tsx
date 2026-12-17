@@ -574,6 +574,84 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
   );
 }
 
+function AgentManager({ projectId, onClose }: { projectId: string; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['sdlc-agents', projectId], queryFn: () => get<{ items: Json[] }>(`/api/v1/sdlc/projects/${projectId}/agents`) });
+  const items: Json[] = (q.data?.items as Json[]) ?? [];
+  const [edit, setEdit] = useState<Json | null>(null);
+  const [name, setName] = useState('');
+  const [does, setDoes] = useState('');
+  const [voice, setVoice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const start = (a: Json | null) => {
+    setEdit(a);
+    setName(a?.name ?? '');
+    setDoes(a?.does ?? '');
+    setVoice(a?.voice ?? '');
+  };
+  const save = async () => {
+    if (!name.trim() || !voice.trim()) {
+      toast('Give the agent a name and a voice', true);
+      return;
+    }
+    setBusy(true);
+    try {
+      const b = { name: name.trim(), does: does.trim() || null, voice: voice.trim() };
+      if (edit?.id) await put(`/api/v1/sdlc/projects/${projectId}/agents/${edit.id}`, b);
+      else await post(`/api/v1/sdlc/projects/${projectId}/agents`, b);
+      await qc.invalidateQueries({ queryKey: ['sdlc-agents', projectId] });
+      start(null);
+      toast('Saved');
+    } catch {
+      toast('Could not save the agent', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (a: Json) => {
+    if (!confirm(`Delete the agent "${a.name}"?`)) return;
+    try {
+      await del(`/api/v1/sdlc/projects/${projectId}/agents/${a.id}`);
+      await qc.invalidateQueries({ queryKey: ['sdlc-agents', projectId] });
+      if (edit?.id === a.id) start(null);
+    } catch {
+      toast('Could not delete', true);
+    }
+  };
+  return (
+    <Modal title="Custom agents for this project" onClose={onClose} wide>
+      <div className="stack" style={{ gap: 12, minWidth: 'min(560px, 88vw)' }}>
+        <div className="stack" style={{ gap: 6 }}>
+          {items.length === 0 && <div className="muted small">No custom agents yet. Create one below, then pick it as the agent for any step.</div>}
+          {items.map((a) => (
+            <div key={a.id} className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
+                <b>{a.name}</b>
+                {a.does ? <span className="muted small"> — {a.does}</span> : null}
+              </span>
+              <span className="row" style={{ gap: 6 }}>
+                <button type="button" className="btn sm" onClick={() => start(a)}>Edit</button>
+                <button type="button" className="btn sm danger" onClick={() => remove(a)}>Delete</button>
+              </span>
+            </div>
+          ))}
+        </div>
+        <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--border, #ddd)', paddingTop: 10 }}>
+          <div className="small muted">{edit?.id ? `Editing "${edit.name}"` : 'New agent'}</div>
+          <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (e.g. Compliance Reviewer)" style={{ width: '100%', boxSizing: 'border-box' }} />
+          <input type="text" value={does} onChange={(e) => setDoes(e.target.value)} placeholder="What it does, in a few words (optional)" style={{ width: '100%', boxSizing: 'border-box' }} />
+          <textarea rows={3} value={voice} onChange={(e) => setVoice(e.target.value)} placeholder="Voice — how this agent thinks and writes, e.g. 'a compliance reviewer who checks every clause against India's DPDP Act 2023 and flags gaps plainly'" style={{ width: '100%', boxSizing: 'border-box' }} />
+          <div className="row" style={{ gap: 6 }}>
+            <button type="button" className="btn primary sm" disabled={busy} onClick={save}>{edit?.id ? 'Save changes' : 'Add agent'}</button>
+            {edit && <button type="button" className="btn ghost sm" onClick={() => start(null)}>New</button>}
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[]; steps: Json[] }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
@@ -1042,6 +1120,10 @@ function PlanEditor({ run, steps, onDone }: { run: Json; steps: Json[]; onDone: 
   );
   const [mode, setMode] = useState(run.review_mode as string);
   const [busy, setBusy] = useState(false);
+  const qc = useQueryClient();
+  const [mgr, setMgr] = useState(false);
+  const agentsQ = useQuery({ queryKey: ['sdlc-agents', run.project_id], queryFn: () => get<{ items: Json[] }>(`/api/v1/sdlc/projects/${run.project_id}/agents`), enabled: !!run.project_id });
+  const customAgents: Json[] = (agentsQ.data?.items as Json[]) ?? [];
   const set = (i: number, patch: Json) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
   const move = (i: number, d: number) =>
     setRows((r) => {
@@ -1110,6 +1192,15 @@ function PlanEditor({ run, steps, onDone }: { run: Json; steps: Json[]; onDone: 
                           ))}
                       </optgroup>
                     ))}
+                    {customAgents.length > 0 && (
+                      <optgroup label="Custom (this project)">
+                        {customAgents.map((a) => (
+                          <option key={a.key} value={a.key}>
+                            {a.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
                 </td>
                 <td>
@@ -1195,6 +1286,12 @@ function PlanEditor({ run, steps, onDone }: { run: Json; steps: Json[]; onDone: 
             <button type="button" className="btn sm" onClick={() => setRows((x) => [...x, { agent: 'evaluator', kind: 'review', docType: 'evaluate', title: 'Evaluator', instructions: '', needsReview: false }])}>
               + Review gate
             </button>
+            {run.project_id && (
+              <button type="button" className="btn sm ghost" onClick={() => setMgr(true)}>
+                Manage agents
+              </button>
+            )}
+            {mgr && run.project_id && <AgentManager projectId={run.project_id} onClose={() => { setMgr(false); qc.invalidateQueries({ queryKey: ['sdlc-agents', run.project_id] }); }} />}
           </div>
           <div className="row" style={{ gap: 6 }}>
             {run.status !== 'awaiting_plan' && (
