@@ -138,6 +138,21 @@ function pickVoice(gender: 'male' | 'female'): SpeechSynthesisVoice | null {
   return indianMatch || anyMatch || indian || list[0] || null;
 }
 
+/** On app load, ask for microphone access if the person hasn't already decided — so voice is ready.
+ *  Audio output (spoken replies) needs no permission, so there is nothing to request for the speaker. */
+async function ensureMicAccess() {
+  try {
+    const srOk = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
+    if (!srOk || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const st = await (navigator.permissions as { query?: (d: { name: PermissionName }) => Promise<PermissionStatus> } | undefined)?.query?.({ name: 'microphone' as PermissionName });
+      if (st && (st.state === 'granted' || st.state === 'denied')) return; // already decided — don't nag
+    } catch { /* Permissions API or the 'microphone' name is unsupported here */ }
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((t) => t.stop());
+  } catch { /* the person dismissed or blocked it */ }
+}
+
 // strip markdown/links so the reply is read aloud as plain speech
 const plainForSpeech = (s: string) =>
   s
@@ -625,6 +640,9 @@ export function AssistantLauncher() {
   const [history, setHistory] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
+  useEffect(() => {
+    void ensureMicAccess();
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
