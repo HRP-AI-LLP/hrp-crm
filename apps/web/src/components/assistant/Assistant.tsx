@@ -251,14 +251,17 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
 function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: string) => void, lang: string) {
   const onUttRef = useRef(onUtterance);
   onUttRef.current = onUtterance;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   useEffect(() => {
-    if (!SR || !active || paused) return;
+    if (!SR || !active) return;
     let stopped = false;
     const rec = new SR();
     rec.lang = lang || navigator.language || 'en-IN';
     rec.continuous = true;
     rec.interimResults = false;
     rec.onresult = (e: any) => {
+      if (pausedRef.current) return; // keep the mic up but ignore our own TTS / while thinking
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (e.results[i].isFinal) {
           const t = String(e.results[i][0].transcript).trim();
@@ -270,7 +273,7 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
     rec.onerror = () => { /* onend fires and retries */ };
     try { rec.start(); } catch { /* noop */ }
     return () => { stopped = true; try { rec.stop(); } catch { /* noop */ } };
-  }, [active, paused, lang]);
+  }, [active, lang]);
   return { supported: !!SR };
 }
 
