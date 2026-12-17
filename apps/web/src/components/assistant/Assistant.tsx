@@ -13,7 +13,7 @@ import { del, get, post, upload } from '../../lib/api';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
-import { useAuth } from '../lib/auth';
+import { useAuth } from '../../lib/auth';
 
 type Json = Record<string, any>;
 type Thread = { thread: Json; messages: Json[]; actions: Json[] };
@@ -128,7 +128,7 @@ function pickVoice(gender: 'male' | 'female', lang: string): SpeechSynthesisVoic
   if (!SYNTH) return null;
   const voices = SYNTH.getVoices();
   if (!voices.length) return null;
-  const base = (lang || 'en-IN').toLowerCase().split('-')[0];
+  const base = (lang || 'en-IN').toLowerCase().split('-')[0] || 'en';
   const byLang = voices.filter((v) => (v.lang || '').toLowerCase().startsWith(base));
   const list = byLang.length ? byLang : voices.filter((v) => (v.lang || '').toLowerCase().startsWith('en'));
   const pool = list.length ? list : voices;
@@ -175,13 +175,13 @@ function editDistance(a: string, b: string): number {
   const n = b.length;
   if (!m) return n;
   if (!n) return m;
-  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  let prev: number[] = Array.from({ length: n + 1 }, (_, j) => j);
   for (let i = 1; i <= m; i++) {
-    const cur = [i];
-    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    const cur: number[] = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
     prev = cur;
   }
-  return prev[n];
+  return prev[n]!;
 }
 
 // strip markdown/links so the reply is read aloud as plain speech
