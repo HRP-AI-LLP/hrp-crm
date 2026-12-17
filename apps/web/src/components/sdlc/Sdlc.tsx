@@ -525,6 +525,13 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
   const [note, setNote] = useState('');
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const changeHint =
+    step.kind === 'diagram' ? 'What should change in this diagram? e.g. “fewer steps, merge the two review stages, rename the actors”'
+    : step.kind === 'document' ? `What should change in “${step.title}”? e.g. “tighten the intro, add a risks section, cut a section”`
+    : step.kind === 'backlog' ? 'What should change? e.g. “split epic 2, drop the mobile stories, add acceptance criteria”'
+    : step.kind === 'test_cases' ? 'What should change? e.g. “add negative cases and an offline-flow test”'
+    : step.kind === 'code' ? 'What should change? e.g. “handle the empty state, add input validation”'
+    : 'What should change?';
   const send = async (verdict: 'approve' | 'changes' | 'skip') => {
     setBusy(true);
     await act(
@@ -538,7 +545,7 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
       {children}
       {asking ? (
         <div className="stack">
-          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What should change? e.g. “Add GST e-invoicing and a TDS section; drop the mobile app for phase 1”" autoFocus />
+          <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder={changeHint} autoFocus />
           <div className="row" style={{ gap: 6 }}>
             <button type="button" className="btn primary" disabled={busy || !note.trim()} onClick={() => send('changes')}>Send to the agent</button>
             <button type="button" className="btn ghost" onClick={() => setAsking(false)}>Cancel</button>

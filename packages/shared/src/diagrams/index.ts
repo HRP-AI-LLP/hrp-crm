@@ -302,10 +302,17 @@ function sequenceToMermaid(s: SequenceSpec): string {
 }
 
 function journeyToMermaid(s: JourneySpec): string {
-  const out = ['journey', `  title ${(s.title ?? `${s.actor}'s journey`).replace(/\n/g, ' ')}`];
+  // Mermaid "journey" uses ":" to split task | score | actors and treats ";" / newlines as terminators,
+  // so those characters must be stripped from every label or the whole diagram fails to parse.
+  const clean = (x: string) => x.replace(/[:;#\n\r]/g, ' ').replace(/\s+/g, ' ').trim();
+  const out = ['journey', `  title ${clean(s.title ?? `${s.actor}'s journey`)}`];
   for (const st of s.stages) {
-    out.push(`  section ${st.name.replace(/[:\n]/g, ' ')}`);
-    for (const t of st.steps) out.push(`    ${t.task.replace(/[:\n]/g, ' ')}: ${t.score}: ${(t.actors?.length ? t.actors : [s.actor]).map((a) => a.replace(/[,:]/g, ' ')).join(', ')}`);
+    out.push(`  section ${clean(st.name)}`);
+    for (const t of st.steps) {
+      const score = Math.min(5, Math.max(1, Math.round(Number(t.score) || 3)));
+      const actors = (t.actors?.length ? t.actors : [s.actor]).map((a) => clean(a).replace(/,/g, ' ')).filter(Boolean).join(', ') || clean(s.actor);
+      out.push(`    ${clean(t.task) || 'Step'}: ${score}: ${actors}`);
+    }
   }
   return out.join('\n');
 }
