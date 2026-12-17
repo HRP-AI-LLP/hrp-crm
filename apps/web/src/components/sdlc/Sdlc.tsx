@@ -15,6 +15,9 @@ const REVIEW_MODE_LABEL: Record<string, string> = { key: 'Key steps', each: 'Eve
 import { Guide } from '../admin/ConnectionKeys';
 import { Empty, Modal, Spinner, useToast } from '../ui';
 import { ArtifactModal, ArtifactPanel, DiagramView } from './Viewers';
+import { drawioFromSvg, fileName, rasterize, renderMermaid, saveBlob, saveText, standaloneSvg } from '../../lib/diagrams';
+import { printPdf, toDocx } from '../../lib/docexport';
+import { strToU8, zipSync } from 'fflate';
 
 type Json = Record<string, any>;
 type Catalogue = { agents: Json[]; agentGroups: string[]; docTypes: Json[]; diagramTypes: Json[]; templates: Json[]; testLevels: Json[]; reviewModes: Json[] };
@@ -454,6 +457,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
       </details>
       {run.error && run.status === 'failed' && <div className="notice" style={{ borderColor: 'var(--bad)' }}>{run.error}</div>}
       {(run.status === 'paused' || (run.status === 'cancelled' && /^(Auto-stopped|Paused):/.test(run.error ?? ''))) && <PausedBanner id={id} run={run} steps={steps} canAct={!!data.canAct} />}
+      {run.status === 'done' && (data.artifacts as Json[]).length > 0 && <Deliverables run={run} artifacts={data.artifacts as Json[]} steps={steps} />}
       {run.status === 'planning' && (
         <div className="panel panel-body row" style={{ gap: 10 }}>
           <Spinner /> The delivery lead is planning the steps…
@@ -566,6 +570,135 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[]; steps: Json[] }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState<string | null>(null);
+  const docs = artifacts.filter((a) => a.kind === 'document');
+  const diagrams = artifacts.filter((a) => a.kind === 'diagram');
+  const body = async (aid: string): Promise<Json> => ((await get(`/api/v1/sdlc/artifacts/${aid}`)) as Json).artifact as Json;
+
+  const dlDoc = async (a: Json, kind: 'md' | 'pdf' | 'docx') => {
+    setBusy(a.id + kind);
+    try {
+      const art = await body(a.id);
+      const md = String(art.body ?? '');
+      const name = fileName(art.title);
+      if (kind === 'md') saveText(md, `${name}.md`, 'text/markdown');
+      else if (kind === 'docx') saveBlob(await toDocx(art.title, md), `${name}.docx`);
+      else await printPdf(art.title, md);
+    } catch {
+      toast('Could not export that document', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const dlDiagram = async (a: Json, kind: 'png' | 'svg' | 'mmd' | 'drawio') => {
+    setBusy(a.id + kind);
+    try {
+      const art = await body(a.id);
+      const src = String(art.body ?? '');
+      const name = fileName(art.title);
+      if (kind === 'mmd') {
+        saveText(src, `${name}.mmd`, 'text/plain');
+        return;
+      }
+      const svg = await renderMermaid(src);
+      if (kind === 'svg') saveText(standaloneSvg(svg).svg, `${name}.svg`, 'image/svg+xml');
+      else if (kind === 'drawio') saveText((art.drawio as string) || drawioFromSvg(art.title, svg), `${name}.drawio`, 'application/xml');
+      else saveBlob((await rasterize(svg, 'png')).blob, `${name}.png`);
+    } catch {
+      toast('Could not export that diagram', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const downloadAll = async () => {
+    setBusy('all');
+    try {
+      const files: Record<string, Uint8Array> = {};
+      let i = 0;
+      for (const a of artifacts) {
+        i++;
+        const art = await body(a.id);
+        const name = `${String(i).padStart(2, '0')} ${fileName(art.title)}`;
+        if (art.kind === 'document') files[`${name}.md`] = strToU8(String(art.body ?? ''));
+        else {
+          files[`${name}.mmd`] = strToU8(String(art.body ?? ''));
+          try {
+            files[`${name}.svg`] = strToU8(standaloneSvg(await renderMermaid(String(art.body ?? ''))).svg);
+          } catch {
+            /* skip a diagram that will not render */
+          }
+        }
+      }
+      if (!Object.keys(files).length) {
+        toast('Nothing to download', true);
+        return;
+      }
+      saveBlob(new Blob([zipSync(files)], { type: 'application/zip' }), `${fileName(run.title)}.zip`);
+    } catch {
+      toast('Could not build the zip', true);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const createdCount = steps.filter((x) => x.kind === 'backlog' && x.status === 'approved').reduce((n, x) => n + (((x.output?.created as unknown[]) ?? []).length ?? 0), 0);
+  const hasCode = steps.some((x) => x.kind === 'code' && x.status === 'approved');
+
+  return (
+    <div className="panel" style={{ borderColor: 'var(--good, #2e7d32)' }}>
+      <div className="panel-body stack" style={{ gap: 12 }}>
+        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <h3 style={{ margin: 0 }}>Deliverables ({artifacts.length})</h3>
+          {artifacts.length > 0 && (
+            <button type="button" className="btn primary sm" disabled={busy === 'all'} onClick={downloadAll}>
+              {busy === 'all' ? 'Zipping…' : 'Download all (.zip)'}
+            </button>
+          )}
+        </div>
+        {docs.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="small muted">Documents</div>
+            {docs.map((a) => (
+              <div key={a.id} className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{a.title}</span>
+                <span className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'pdf')}>PDF</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'docx')}>Word</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'md')}>.md</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {diagrams.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            <div className="small muted">Diagrams</div>
+            {diagrams.map((a) => (
+              <div key={a.id} className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{a.title}</span>
+                <span className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'png')}>PNG</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'svg')}>SVG</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'drawio')}>.drawio</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'mmd')}>.mmd</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        {(createdCount > 0 || hasCode) && (
+          <div className="small muted">
+            {createdCount > 0 ? `${createdCount} backlog item(s) were created in the project — see Boards. ` : ''}
+            {hasCode ? 'Code was sent to the coding agent — see the linked repository.' : ''}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
