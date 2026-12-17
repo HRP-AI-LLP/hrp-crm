@@ -92,6 +92,16 @@ export const sdlcRoutes = new Hono<AppEnv>()
     if (r.advance) await advance(c, r.runId);
     return c.json({ ok: true, output: r.output ?? null });
   })
+  .post('/sdlc/steps/:id/clarify', async (c) => {
+    const body = sd.clarifySchema.parse(await c.req.json());
+    const r = await run(c, async (ctx) => {
+      const out = await sd.answerStep(ctx, id(c), body);
+      const s = await ctx.tx.one<{ run_id: string }>(`select run_id from sdlc_steps where tenant_id = $1 and id = $2`, [ctx.tenantId, id(c)]);
+      return { ...out, runId: s!.run_id };
+    });
+    if (r.advance) await advance(c, r.runId);
+    return c.json({ ok: true });
+  })
   .get('/sdlc/artifacts', async (c) => {
     const p = c.req.query('projectId');
     const kind = c.req.query('kind');

@@ -23,6 +23,7 @@ const RUN_STATUS: Record<string, [string, string]> = {
   planning: ['planning…', 'info'],
   awaiting_plan: ['plan ready — check it', 'warn'],
   running: ['working…', 'info'],
+  awaiting_input: ['needs your input', 'warn'],
   awaiting_review: ['needs your review', 'warn'],
   paused: ['paused — your call', 'warn'],
   done: ['done', 'good'],
@@ -32,6 +33,7 @@ const RUN_STATUS: Record<string, [string, string]> = {
 const STEP_STATUS: Record<string, [string, string]> = {
   pending: ['to do', ''],
   running: ['working…', 'info'],
+  awaiting_input: ['your input', 'warn'],
   awaiting_review: ['review', 'warn'],
   approved: ['approved', 'good'],
   skipped: ['skipped', ''],
@@ -385,7 +387,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
       return true;
     }, action === 'auto' ? 'These steps will complete without your approval' : action === 'review' ? 'These steps will wait for your review' : 'Removed from the plan');
   // follow the work: the step waiting for review, else the running one, else the last done
-  const auto = steps.find((s) => s.status === 'awaiting_review') ?? steps.find((s) => s.status === 'running' || s.status === 'failed') ?? [...steps].reverse().find((s) => s.status === 'approved') ?? steps[0];
+  const auto = steps.find((s) => s.status === 'awaiting_input') ?? steps.find((s) => s.status === 'awaiting_review') ?? steps.find((s) => s.status === 'running' || s.status === 'failed') ?? [...steps].reverse().find((s) => s.status === 'approved') ?? steps[0];
   const current = steps.find((s) => s.id === sel) ?? auto;
   if (isLoading || !data) return <Spinner />;
   const run = data.run;
@@ -561,6 +563,37 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
   );
 }
 
+function ClarifyBar({ step }: { step: Json }) {
+  const act = useAct();
+  const qs: { id: string; q: string; a: string | null }[] = Array.isArray(step.questions) ? step.questions : [];
+  const [ans, setAns] = useState<Record<string, string>>(() => Object.fromEntries(qs.map((q) => [q.id, q.a ?? ''])));
+  const [extra, setExtra] = useState('');
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    await act(() => post(`/api/v1/sdlc/steps/${step.id}/clarify`, { answers: qs.map((q) => ({ id: q.id, a: ans[q.id] ?? '' })), input: extra.trim() || null }), 'Thanks — the agent will use your answers');
+    setBusy(false);
+  };
+  return (
+    <div className="sd-review stack">
+      <div className="small muted">{agentLabel(step.agent)} has a few questions before writing this step. Answer what you can; leave the rest blank.</div>
+      {qs.map((q) => (
+        <div key={q.id} className="stack" style={{ gap: 4 }}>
+          <div className="small"><strong>{q.q}</strong></div>
+          <textarea rows={2} value={ans[q.id] ?? ''} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} placeholder="Your answer (optional)" />
+        </div>
+      ))}
+      <div className="stack" style={{ gap: 4 }}>
+        <div className="small muted">Anything else the agent should know?</div>
+        <textarea rows={2} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Extra instructions (optional)" />
+      </div>
+      <div className="row" style={{ gap: 6 }}>
+        <button type="button" className="btn primary" disabled={busy} onClick={send}>Send answers &amp; continue</button>
+      </div>
+    </div>
+  );
+}
+
 function StepDetail({ step, data }: { step: Json; data: Json }) {
   const act = useAct();
   const arts: Json[] = (data.artifacts as Json[]).filter((a) => a.step_id === step.id);
@@ -568,6 +601,7 @@ function StepDetail({ step, data }: { step: Json; data: Json }) {
   const figures = arts.filter((a) => a !== main);
   const [fig, setFig] = useState<string | null>(null);
   const reviewing = step.status === 'awaiting_review' && data.canAct;
+  const clarifying = step.status === 'awaiting_input' && data.canAct;
   const [output, setOutput] = useState<Json | null>(step.output && Object.keys(step.output).length ? step.output : null);
   return (
     <div className="stack">
@@ -596,6 +630,8 @@ function StepDetail({ step, data }: { step: Json; data: Json }) {
         </div>
       )}
       {step.status === 'failed' && <div className="notice" style={{ borderColor: 'var(--bad)' }}>{step.error}</div>}
+      {clarifying && <ClarifyBar step={step} />}
+      {step.status === 'awaiting_input' && !data.canAct && <div className="muted">Waiting for the owner to answer the agent's questions.</div>}
       {reviewing && <ReviewBar step={step} output={output} />}
       {main && <ArtifactPanel id={main.id} />}
       {figures.length > 0 && (

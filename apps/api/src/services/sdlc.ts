@@ -542,12 +542,30 @@ async function pruneStep(ctx: RecordCtx, run: Run, s: Record<string, any>) {
   }
 }
 
+export const clarifySchema = z.object({
+  answers: z.array(z.object({ id: z.string().max(20), a: z.string().max(8000) })).default([]),
+  input: z.string().max(8000).nullish(),
+});
+
 export const reviewSchema = z.object({
   verdict: z.enum(['approve', 'changes', 'skip']),
   note: z.string().max(8000).nullish(),
   /** Backlog / test cases as edited by the reviewer (what will be created). */
   output: z.record(z.string(), z.unknown()).nullish(),
 });
+
+export async function answerStep(ctx: RecordCtx, stepId: string, input: z.infer<typeof clarifySchema>) {
+  const s = await ctx.tx.one<Record<string, any>>(`select * from sdlc_steps where tenant_id = $1 and id = $2 for update`, [ctx.tenantId, stepId]);
+  if (!s) throw notFound('Step not found');
+  const run = await mustAct(ctx, s.run_id);
+  if (run.status === 'cancelled') throw conflict('This run was cancelled');
+  if (s.status !== 'awaiting_input') throw conflict('This step is not waiting for your input');
+  const byId = new Map((input.answers ?? []).map((x) => [x.id, x.a]));
+  const questions = (Array.isArray(s.questions) ? s.questions : []).map((q: { id: string; q: string; a: string | null }) => ({ ...q, a: byId.has(q.id) ? String(byId.get(q.id)).trim() || null : q.a ?? null }));
+  await ctx.tx.query(`update sdlc_steps set questions = $3, user_input = $4, clarified = true, status = 'pending' where tenant_id = $1 and id = $2`, [ctx.tenantId, stepId, JSON.stringify(questions), input.input?.trim() || null]);
+  await ctx.tx.query(`update sdlc_runs set status = 'running', updated_at = now() where tenant_id = $1 and id = $2 and status in ('awaiting_input', 'awaiting_review', 'failed')`, [ctx.tenantId, s.run_id]);
+  return { advance: true };
+}
 
 export async function reviewStep(ctx: RecordCtx, stepId: string, input: z.infer<typeof reviewSchema>) {
   const s = await ctx.tx.one<Record<string, any>>(`select * from sdlc_steps where tenant_id = $1 and id = $2 for update`, [ctx.tenantId, stepId]);
@@ -1197,6 +1215,27 @@ When unsure, prefer the smaller documentation plan rather than adding build step
   return { title: raw.title?.slice(0, 200) ?? null, steps: steps.slice(0, 30) };
 }
 
+/**
+ * Before producing a step the person is kept in the loop for, the agent lists the genuine questions it
+ * must have answered first. Returns [] when the goal and context already settle everything.
+ */
+async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, context: string): Promise<string[]> {
+  const kindLabel = s.kind === 'diagram' ? `${s.diagram_type ?? ''} diagram`.trim() : s.kind === 'document' ? `${s.doc_type ?? 'custom'} document` : s.kind;
+  const text = await ask(
+    ai,
+    SYSTEM(AGENTS[s.agent as AgentKey]?.voice ?? 'a senior delivery specialist'),
+    `You are about to produce this step: "${s.title}" (${kindLabel}).
+Overall goal: ${goal}
+${s.instructions ? `Focus for this step: ${s.instructions}\n` : ''}${context ? `<context>\n${context}\n</context>\n` : ''}
+Before you write, list ONLY the genuine questions you must have answered to produce this step well — scope choices, ambiguous terms, which option the person wants, facts that are missing. Do NOT ask anything the context above already answers, and do NOT ask about things you can reasonably decide yourself. Fewer, sharper questions are better; ask nothing if you have what you need.
+Reply with JSON only: {"questions": ["…"]}. Reply {"questions": []} when you need nothing.`,
+    { json: true, maxTokens: 1200, task: 'sdlc_clarify' },
+  );
+  const raw = extractJson(text) as { questions?: unknown };
+  const qs = Array.isArray(raw.questions) ? raw.questions.filter((q): q is string => typeof q === 'string' && q.trim().length > 0).map((q) => q.trim().slice(0, 500)) : [];
+  return qs.slice(0, 6);
+}
+
 /* ───────────────────────── running ───────────────────────── */
 
 async function contextFor(tx: Tx, tenantId: string, run: Run, before: number) {
@@ -1223,6 +1262,19 @@ async function contextFor(tx: Tx, tenantId: string, run: Run, before: number) {
     if (calls) parts.push(calls);
     const chats = await pc.chatsForAi(tx, tenantId, run.project_id, 10000).catch(() => '');
     if (chats) parts.push(chats);
+    // clarifications the person has already answered on this project — reuse them, don't re-ask
+    const clar = await tx.query<{ title: string; questions: any; user_input: string | null }>(
+      `select s.title, s.questions, s.user_input from sdlc_steps s join sdlc_runs r on r.tenant_id = s.tenant_id and r.id = s.run_id
+        where s.tenant_id = $1 and r.project_id = $2 and s.clarified and (s.questions <> '[]'::jsonb or s.user_input is not null)
+        order by s.finished_at desc nulls last, s.position limit 40`,
+      [tenantId, run.project_id],
+    );
+    const qa: string[] = [];
+    for (const c of clar) {
+      for (const q of (Array.isArray(c.questions) ? c.questions : []) as { q: string; a: string | null }[]) if (q.a && q.a.trim()) qa.push(`- Q: ${q.q}\n  A: ${q.a}`);
+      if (c.user_input && String(c.user_input).trim()) qa.push(`- (${c.title}) ${String(c.user_input).trim()}`);
+    }
+    if (qa.length) parts.push(`Clarifications the person has already given on this project — treat these as settled, do not ask them again:\n${qa.join('\n').slice(0, 6000)}`);
     const board = await pc.boardForAi(tx, tenantId, run.project_id, 4000).catch(() => '');
     if (board) parts.push(board);
   }
@@ -1328,6 +1380,27 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   }
 
   // the next step
+  // ── clarify gate: the next pending stop-step surfaces its doubts before it writes (once) ──
+  {
+    const next = await db.tx({ ...sc, readOnly: true }, (tx) => tx.one<Record<string, any>>(`select * from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'pending' order by position limit 1`, [tenantId, runId]));
+    if (next && next.needs_review && !next.clarified && next.kind !== 'review') {
+      const qctx = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, next.position));
+      const questions = await aiClarify(ai, run.goal, next, qctx).catch(() => [] as string[]);
+      if (questions.length) {
+        const set = await db.tx(sc, async (tx) => {
+          const r = await tx.one<{ id: string }>(`update sdlc_steps set status = 'awaiting_input', questions = $3, clarified = false where tenant_id = $1 and id = $2 and status = 'pending' returning id`, [tenantId, next.id, JSON.stringify(questions.map((q, i) => ({ id: `q${i + 1}`, q, a: null })))]);
+          if (r) {
+            await tx.query(`update sdlc_runs set status = 'awaiting_input', updated_at = now() where tenant_id = $1 and id = $2 and status in ('planning', 'running')`, [tenantId, runId]);
+            await note(tx, tenantId, run.created_by, `AI delivery needs your input: ${next.title}`, runId);
+          }
+          return !!r;
+        });
+        if (set) return; // wait for the person's answers
+      } else {
+        await db.tx(sc, (tx) => tx.query(`update sdlc_steps set clarified = true where tenant_id = $1 and id = $2 and status = 'pending'`, [tenantId, next.id]));
+      }
+    }
+  }
   const step = await db.tx(sc, async (tx) => {
     // lock the run and re-check its status under the lock, so a Stop (cancel) that lands right now wins
     const locked = await tx.one<{ status: string }>(`select status from sdlc_runs where tenant_id = $1 and id = $2 for update`, [tenantId, runId]);
@@ -1353,6 +1426,13 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   });
   if (!step) return;
   const { s, prev, items } = step;
+  // clarifications the person gave for this step (and any extra input) steer what the agent writes
+  const answered = Array.isArray(s.questions) ? (s.questions as { q: string; a: string | null }[]).filter((x) => x.a && x.a.trim()) : [];
+  const clarifyNote = [
+    answered.length ? `Clarifications the person gave for this step:\n${answered.map((x) => `- Q: ${x.q}\n  A: ${x.a}`).join('\n')}` : '',
+    s.user_input && String(s.user_input).trim() ? `Extra instructions from the person: ${String(s.user_input).trim()}` : '',
+  ].filter(Boolean).join('\n\n');
+  const instr = [s.instructions, clarifyNote].filter(Boolean).join('\n\n') || null;
   // context engineering: retrieve the passages most relevant to THIS step (hybrid search), then
   // assemble a budgeted, de-duplicated context with the retrieved material and brief up front
   let context = step.context;
@@ -1376,7 +1456,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     let artifact: Parameters<typeof writeArtifact>[2] | null = null;
     const extra: Parameters<typeof writeArtifact>[2][] = [];
     if (s.kind === 'document') {
-      const doc = await aiDocument(ai, { agent: s.agent, docType: s.doc_type ?? 'custom', title: s.title, goal: run.goal, instructions: s.instructions, context, feedback: s.feedback, previous: prev?.body ?? null });
+      const doc = await aiDocument(ai, { agent: s.agent, docType: s.doc_type ?? 'custom', title: s.title, goal: run.goal, instructions: instr, context, feedback: s.feedback, previous: prev?.body ?? null });
       let md = doc.markdown;
       let n = 0;
       for (const dg of doc.diagrams) {
@@ -1388,13 +1468,13 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
       artifact = { id: prev?.id ?? null, projectId: run.project_id, runId, stepId: s.id, kind: 'document', subtype: s.doc_type ?? 'custom', title: s.title, body: md, spec: null, drawio: null, note: s.feedback ? `Changed: ${s.feedback}` : 'Written by the agent' };
     } else if (s.kind === 'diagram') {
       const type = (s.diagram_type as DiagramType) ?? 'architecture';
-      const brief = [s.title, s.instructions, s.feedback && prev?.body ? `Change the previous version (${s.feedback}). Previous Mermaid:\n${prev.body}` : null].filter(Boolean).join('\n');
+      const brief = [s.title, instr, s.feedback && prev?.body ? `Change the previous version (${s.feedback}). Previous Mermaid:\n${prev.body}` : null].filter(Boolean).join('\n');
       const dg = await aiDiagram(ai, type, brief, `${run.goal}\n\n${context}`, AGENTS[s.agent as AgentKey]?.voice, s.agent as AgentKey);
       artifact = { id: prev?.id ?? null, projectId: run.project_id, runId, stepId: s.id, kind: 'diagram', subtype: type, title: s.title, body: dg.mermaid, spec: dg.spec, drawio: dg.drawio, note: s.feedback ? `Changed: ${s.feedback}` : 'Drawn by the agent' };
     } else if (s.kind === 'backlog') {
-      output = await aiBacklog(ai, run.goal, context, s.instructions, s.feedback, s.output);
+      output = await aiBacklog(ai, run.goal, context, instr, s.feedback, s.output);
     } else if (s.kind === 'test_cases') {
-      output = { ...(await aiTests(ai, run.goal, context, items, s.instructions, s.feedback, s.output, s.doc_type ?? 'functional', s.agent)), level: s.doc_type ?? 'functional' };
+      output = { ...(await aiTests(ai, run.goal, context, items, instr, s.feedback, s.output, s.doc_type ?? 'functional', s.agent)), level: s.doc_type ?? 'functional' };
     } else if (s.kind === 'code') {
       output = { items: items.filter((i) => ['story', 'bug', 'task', 'spike'].includes(i.type)) };
     } else if (s.kind === 'review') {
