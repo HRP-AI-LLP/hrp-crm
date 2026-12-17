@@ -104,7 +104,7 @@ export async function today(ctx: RecordCtx) {
     const dealOk = has(ctx, 'deal');
     out.forecast = await ctx.tx.one(
       `select
-         ${dealOk ? `(select coalesce(sum(d.amount * coalesce(nullif(d.probability, 0), s.probability, 0) / 100.0 * coalesce(d.exchange_rate, 1)), 0)::float8
+         ${dealOk ? `(select coalesce(sum(d.amount * coalesce(nullif(d.probability, 0), s.probability, 0) / 100.0), 0)::float8
              from deals d join pipeline_stages s on s.tenant_id = d.tenant_id and s.id = d.stage_id
             where d.tenant_id = $1 and s.category = 'open' and d.deleted_at is null)` : `null::float8`} as pipeline_weighted,
          ${books ? `(select coalesce(sum(i.balance_due * coalesce(i.exchange_rate, 1)), 0)::float8
