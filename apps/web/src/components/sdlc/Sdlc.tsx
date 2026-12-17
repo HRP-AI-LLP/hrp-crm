@@ -570,9 +570,45 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
   );
 }
 
+type ClarifyQ = { id: string; q: string; type?: 'single' | 'multi' | 'text'; options?: string[]; a: string | null };
+
+function ClarifyQuestion({ q, onChange }: { q: ClarifyQ; onChange: (v: string) => void }) {
+  const opts = Array.isArray(q.options) ? q.options : [];
+  const type: 'single' | 'multi' | 'text' = q.type === 'multi' ? 'multi' : q.type === 'text' || opts.length === 0 ? 'text' : 'single';
+  const [pick, setPick] = useState('');
+  const [checks, setChecks] = useState<string[]>([]);
+  const [other, setOther] = useState('');
+  const emit = (p: string, c: string[], o: string) => onChange(type === 'text' ? o : type === 'multi' ? [...c, o.trim()].filter(Boolean).join('; ') : o.trim() || p);
+  const toggle = (o: string) => {
+    const next = checks.includes(o) ? checks.filter((x) => x !== o) : [...checks, o];
+    setChecks(next);
+    emit(pick, next, other);
+  };
+  return (
+    <div className="stack" style={{ gap: 6, maxWidth: '100%' }}>
+      <div className="small"><strong>{q.q}</strong></div>
+      {type === 'text' ? (
+        <textarea rows={2} value={other} onChange={(e) => { setOther(e.target.value); emit(pick, checks, e.target.value); }} placeholder="Your answer (optional)" style={{ width: '100%', boxSizing: 'border-box' }} />
+      ) : (
+        <>
+          <div className="stack" style={{ gap: 4 }}>
+            {opts.map((o) => (
+              <label key={o} className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type={type === 'multi' ? 'checkbox' : 'radio'} name={q.id} checked={type === 'multi' ? checks.includes(o) : pick === o} onChange={() => (type === 'multi' ? toggle(o) : (setPick(o), emit(o, checks, other)))} style={{ marginTop: 3, flex: '0 0 auto' }} />
+                <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{o}</span>
+              </label>
+            ))}
+          </div>
+          <input type="text" value={other} onChange={(e) => { setOther(e.target.value); emit(pick, checks, e.target.value); }} placeholder="Or type your own" style={{ width: '100%', boxSizing: 'border-box' }} />
+        </>
+      )}
+    </div>
+  );
+}
+
 function ClarifyBar({ step }: { step: Json }) {
   const act = useAct();
-  const qs: { id: string; q: string; options?: string[]; a: string | null }[] = Array.isArray(step.questions) ? step.questions : [];
+  const qs: ClarifyQ[] = Array.isArray(step.questions) ? step.questions : [];
   const [ans, setAns] = useState<Record<string, string>>(() => Object.fromEntries(qs.map((q) => [q.id, q.a ?? ''])));
   const [extra, setExtra] = useState('');
   const [busy, setBusy] = useState(false);
@@ -582,26 +618,14 @@ function ClarifyBar({ step }: { step: Json }) {
     setBusy(false);
   };
   return (
-    <div className="sd-review stack">
+    <div className="sd-review stack" style={{ maxWidth: '100%' }}>
       <div className="small muted">{agentLabel(step.agent)} has a few questions before writing this step. Answer what you can; leave the rest blank.</div>
       {qs.map((q) => (
-        <div key={q.id} className="stack" style={{ gap: 4 }}>
-          <div className="small"><strong>{q.q}</strong></div>
-          {Array.isArray(q.options) && q.options.length > 0 && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {q.options.map((o) => (
-                <button type="button" key={o} className={`btn sm ${ans[q.id] === o ? 'primary' : 'ghost'}`} onClick={() => setAns({ ...ans, [q.id]: o })}>
-                  {o}
-                </button>
-              ))}
-            </div>
-          )}
-          <textarea rows={2} value={ans[q.id] ?? ''} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} placeholder={Array.isArray(q.options) && q.options.length ? 'Pick an option above or type your own' : 'Your answer (optional)'} />
-        </div>
+        <ClarifyQuestion key={q.id} q={q} onChange={(v) => setAns((a) => ({ ...a, [q.id]: v }))} />
       ))}
       <div className="stack" style={{ gap: 4 }}>
         <div className="small muted">Anything else the agent should know?</div>
-        <textarea rows={2} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Extra instructions (optional)" />
+        <textarea rows={2} value={extra} onChange={(e) => setExtra(e.target.value)} placeholder="Extra instructions (optional)" style={{ width: '100%', boxSizing: 'border-box' }} />
       </div>
       <div className="row" style={{ gap: 6 }}>
         <button type="button" className="btn primary" disabled={busy} onClick={send}>Send answers &amp; continue</button>

@@ -1219,7 +1219,8 @@ When unsure, prefer the smaller documentation plan rather than adding build step
  * Before producing a step the person is kept in the loop for, the agent lists the genuine questions it
  * must have answered first. Returns [] when the goal and context already settle everything.
  */
-async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, context: string): Promise<{ q: string; options: string[] }[]> {
+type ClarifyQ = { q: string; type: 'single' | 'multi' | 'text'; options: string[] };
+async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, context: string): Promise<ClarifyQ[]> {
   const kindLabel = s.kind === 'diagram' ? `${s.diagram_type ?? ''} diagram`.trim() : s.kind === 'document' ? `${s.doc_type ?? 'custom'} document` : s.kind;
   const text = await ask(
     ai,
@@ -1227,18 +1228,24 @@ async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, contex
     `You are about to produce this step: "${s.title}" (${kindLabel}).
 Overall goal: ${goal}
 ${s.instructions ? `Focus for this step: ${s.instructions}\n` : ''}${context ? `<context>\n${context}\n</context>\n` : ''}
-Before you write, ALWAYS confirm your understanding with the person first — the way a careful consultant checks scope before starting, and the way a good assistant asks a few clarifying questions before doing a task. Ask 2 to 5 genuinely useful questions: scope choices, ambiguous terms, which option they want, priorities, and the key assumptions you would otherwise make. Favour questions you can offer concrete choices for. Do not ask something the context already answers plainly, but it is better to confirm an assumption than to guess silently.
-For EACH question, give 2 to 4 specific options the person can pick — grounded in the context and sensible defaults — with the option you would choose listed first. The person can always type their own answer, so do not add an "other" or "none" option.
-Reply with JSON only: {"questions":[{"q":"…","options":["…","…"]}]}. Give at least 2 questions.`,
+Before you write, ALWAYS confirm your understanding with the person first — the way a careful consultant checks scope before starting, and the way a good assistant asks a few clarifying questions before doing a task. Ask 2 to 5 genuinely useful questions: scope choices, ambiguous terms, which option they want, priorities, and the key assumptions you would otherwise make. Do not ask something the context already answers plainly, but it is better to confirm an assumption than to guess silently.
+Choose the best input type for each question:
+- "single": the person picks ONE option (radio buttons) — use for either/or and which-one choices.
+- "multi": the person picks ONE OR MORE options (checkboxes) — use for "select all that apply".
+- "text": an open answer with no sensible preset options.
+For "single" and "multi" give 2 to 4 short, concrete options grounded in the context, the option you would choose first; keep each option to a few words where possible, never a long paragraph. For "text" give no options. The person can always type their own answer, so do not add an "other" or "none" option.
+Reply with JSON only: {"questions":[{"q":"…","type":"single","options":["…","…"]},{"q":"…","type":"text","options":[]}]}. Give at least 2 questions.`,
     { json: true, maxTokens: 1500, task: 'sdlc_clarify' },
   );
   const raw = extractJson(text) as { questions?: unknown };
   const out = Array.isArray(raw.questions)
-    ? raw.questions.flatMap((x: any) => {
+    ? raw.questions.flatMap((x: any): ClarifyQ[] => {
         const q = typeof x?.q === 'string' ? x.q.trim() : '';
-        if (!q) return [] as { q: string; options: string[] }[];
-        const options = Array.isArray(x?.options) ? x.options.filter((o: any) => typeof o === 'string' && o.trim()).map((o: string) => o.trim().slice(0, 200)).slice(0, 4) : [];
-        return [{ q: q.slice(0, 500), options }];
+        if (!q) return [];
+        const options = Array.isArray(x?.options) ? x.options.filter((o: any) => typeof o === 'string' && o.trim()).map((o: string) => o.trim().slice(0, 240)).slice(0, 4) : [];
+        const t: ClarifyQ['type'] = x?.type === 'multi' ? 'multi' : x?.type === 'text' ? 'text' : 'single';
+        const type: ClarifyQ['type'] = options.length ? (t === 'text' ? 'single' : t) : 'text';
+        return [{ q: q.slice(0, 500), type, options }];
       })
     : [];
   return out.slice(0, 5);
@@ -1393,10 +1400,10 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
     const next = await db.tx({ ...sc, readOnly: true }, (tx) => tx.one<Record<string, any>>(`select * from sdlc_steps where tenant_id = $1 and run_id = $2 and status = 'pending' order by position limit 1`, [tenantId, runId]));
     if (next && next.needs_review && !next.clarified && next.kind !== 'review') {
       const qctx = await db.tx({ ...sc, readOnly: true }, (tx) => contextFor(tx, tenantId, run, next.position));
-      const questions = await aiClarify(ai, run.goal, next, qctx).catch(() => [] as { q: string; options: string[] }[]);
+      const questions = await aiClarify(ai, run.goal, next, qctx).catch(() => [] as ClarifyQ[]);
       if (questions.length) {
         const set = await db.tx(sc, async (tx) => {
-          const r = await tx.one<{ id: string }>(`update sdlc_steps set status = 'awaiting_input', questions = $3, clarified = false where tenant_id = $1 and id = $2 and status = 'pending' returning id`, [tenantId, next.id, JSON.stringify(questions.map((q, i) => ({ id: `q${i + 1}`, q: q.q, options: q.options, a: null })))]);
+          const r = await tx.one<{ id: string }>(`update sdlc_steps set status = 'awaiting_input', questions = $3, clarified = false where tenant_id = $1 and id = $2 and status = 'pending' returning id`, [tenantId, next.id, JSON.stringify(questions.map((q, i) => ({ id: `q${i + 1}`, q: q.q, type: q.type, options: q.options, a: null })))]);
           if (r) {
             await tx.query(`update sdlc_runs set status = 'awaiting_input', updated_at = now() where tenant_id = $1 and id = $2 and status in ('planning', 'running')`, [tenantId, runId]);
             await note(tx, tenantId, run.created_by, `AI delivery needs your input: ${next.title}`, runId);
