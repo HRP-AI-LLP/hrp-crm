@@ -144,14 +144,47 @@ function useSpeech() {
     if (!on) SYNTH?.cancel();
   }, [on]);
   useEffect(() => () => SYNTH?.cancel(), []);
+  const [speaking, setSpeaking] = useState(false);
   const speak = (text: string) => {
     if (!on || !SYNTH || !text.trim()) return;
     SYNTH.cancel();
     const u = new SpeechSynthesisUtterance(plainForSpeech(text).slice(0, 4000));
     u.lang = navigator.language || 'en-IN';
+    u.onstart = () => setSpeaking(true);
+    u.onend = () => setSpeaking(false);
+    u.onerror = () => setSpeaking(false);
     SYNTH.speak(u);
   };
-  return { supported: !!SYNTH, on, setOn, speak, cancel: () => SYNTH?.cancel() };
+  return { supported: !!SYNTH, on, setOn, speak, speaking, cancel: () => { SYNTH?.cancel(); setSpeaking(false); } };
+}
+
+/** Hands-free "Jarvis" loop: listen continuously, auto-send each spoken utterance, pause while the
+ *  assistant is thinking or speaking, then resume. Front-end only — it still routes through the
+ *  normal assistant, so any change it proposes still waits for your approval. */
+function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: string) => void) {
+  const onUttRef = useRef(onUtterance);
+  onUttRef.current = onUtterance;
+  useEffect(() => {
+    if (!SR || !active || paused) return;
+    let stopped = false;
+    const rec = new SR();
+    rec.lang = navigator.language || 'en-IN';
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.onresult = (e: any) => {
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) {
+          const t = String(e.results[i][0].transcript).trim();
+          if (t) onUttRef.current(t);
+        }
+      }
+    };
+    rec.onend = () => { if (!stopped) { try { rec.start(); } catch { /* already running */ } } };
+    rec.onerror = () => { /* onend fires and retries */ };
+    try { rec.start(); } catch { /* noop */ }
+    return () => { stopped = true; try { rec.stop(); } catch { /* noop */ } };
+  }, [active, paused]);
+  return { supported: !!SR };
 }
 
 /** One chat: messages, change cards, and the box to type in. */
@@ -187,6 +220,7 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
   };
   const dictation = useDictation((said) => setText((t) => (t ? `${t} ${said}` : said)));
   const speech = useSpeech();
+  const [hands, setHands] = useState(false);
   const spokenRef = useRef<string | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ['assistant', threadId], queryFn: () => get<Thread>(`/api/v1/assistant/threads/${threadId}`), enabled: !!threadId });
   const set = (t: Thread) => qc.setQueryData(['assistant', t.thread.id], t);
@@ -225,6 +259,8 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
       setPendingText(null);
     }
   };
+  useHandsFree(hands, busy || speech.speaking, (said) => void send(said));
+  useEffect(() => { if (hands) speech.setOn(true); }, [hands]);
   const decide = async (a: Json, ok: boolean, body?: unknown) => {
     setBusy(true);
     try {
@@ -382,6 +418,16 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
           <button type="button" className={`btn ghost ${speech.on ? 'on' : ''}`} onClick={() => speech.setOn((v) => !v)} title={speech.on ? 'Reading replies aloud — tap to mute' : 'Read replies aloud'} aria-label="Read replies aloud" aria-pressed={speech.on}>
             {speech.on ? '🔊' : '🔈'}
           </button>
+        )}
+        {dictation.supported && speech.supported && (
+          <button type="button" className={`btn ghost ${hands ? 'on' : ''}`} onClick={() => setHands((v) => !v)} title={hands ? 'Hands-free is on — talk and it replies, continuously. Tap to stop.' : 'Hands-free voice: talk to it like Jarvis and it replies aloud, continuously'} aria-label="Hands-free voice" aria-pressed={hands}>
+            🎧
+          </button>
+        )}
+        {hands && (
+          <span className="small muted" aria-live="polite" style={{ marginRight: 'auto', alignSelf: 'center' }}>
+            {busy ? 'Thinking…' : speech.speaking ? 'Speaking…' : 'Listening…'}
+          </span>
         )}
         <button className="btn primary" disabled={busy || uploading || !text.trim()}>
           Send
