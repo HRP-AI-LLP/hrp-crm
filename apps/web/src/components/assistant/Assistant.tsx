@@ -12,7 +12,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { del, get, post, upload } from '../../lib/api';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
-import { Spinner, useToast } from '../ui';
+import { Modal, Spinner, useToast } from '../ui';
 
 type Json = Record<string, any>;
 type Thread = { thread: Json; messages: Json[]; actions: Json[] };
