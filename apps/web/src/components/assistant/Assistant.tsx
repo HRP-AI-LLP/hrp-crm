@@ -102,8 +102,8 @@ function ActionCard({ a, busy, onApprove, onReject }: { a: Json; busy: boolean; 
 const SR: any = typeof window !== 'undefined' ? (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition : undefined;
 const SYNTH: SpeechSynthesis | undefined = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
 
-type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female' };
-const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female' };
+type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string };
+const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN' };
 
 /** Name, wake word and voice for the assistant — editable by the person, kept per browser. */
 function useAssistantConfig() {
@@ -124,19 +124,34 @@ function useAssistantConfig() {
 }
 
 /** Best-effort male/female voice pick from the browser's installed voices (prefers Indian English). */
-function pickVoice(gender: 'male' | 'female'): SpeechSynthesisVoice | null {
+function pickVoice(gender: 'male' | 'female', lang: string): SpeechSynthesisVoice | null {
   if (!SYNTH) return null;
   const voices = SYNTH.getVoices();
   if (!voices.length) return null;
-  const pool = voices.filter((v) => (v.lang || '').toLowerCase().startsWith('en'));
-  const list = pool.length ? pool : voices;
-  const female = ['female', 'woman', 'zira', 'samantha', 'victoria', 'tessa', 'aria', 'jenny', 'neerja', 'heera', 'susan', 'google uk english female', 'google us english'];
-  const male = ['male', ' man', 'david', 'mark', 'daniel', 'alex', 'rishi', 'prabhat', 'google uk english male', 'ravi'];
+  const base = (lang || 'en-IN').toLowerCase().split('-')[0];
+  const byLang = voices.filter((v) => (v.lang || '').toLowerCase().startsWith(base));
+  const list = byLang.length ? byLang : voices.filter((v) => (v.lang || '').toLowerCase().startsWith('en'));
+  const pool = list.length ? list : voices;
+  const female = ['female', 'woman', 'zira', 'samantha', 'victoria', 'tessa', 'aria', 'jenny', 'neerja', 'heera', 'susan', 'swara', 'google uk english female', 'google us english'];
+  const male = ['male', ' man', 'david', 'mark', 'daniel', 'alex', 'rishi', 'prabhat', 'madhur', 'ravi', 'google uk english male'];
   const hints = gender === 'male' ? male : female;
-  const indianMatch = list.find((v) => (v.lang || '').toLowerCase() === 'en-in' && hints.some((h) => v.name.toLowerCase().includes(h.trim())));
-  const anyMatch = list.find((v) => hints.some((h) => v.name.toLowerCase().includes(h.trim())));
-  const indian = list.find((v) => (v.lang || '').toLowerCase() === 'en-in');
-  return indianMatch || anyMatch || indian || list[0] || null;
+  const match = pool.find((v) => hints.some((h) => v.name.toLowerCase().includes(h.trim())));
+  const indian = pool.find((v) => (v.lang || '').toLowerCase().endsWith('-in'));
+  return match || indian || pool[0] || null;
+}
+
+/** Detect an Indian script in text so spoken replies use a matching voice (e.g. Hindi reply -> hi-IN). */
+function scriptLang(text: string): string | null {
+  if (/[\u0900-\u097F]/.test(text)) return 'hi-IN';
+  if (/[\u0B80-\u0BFF]/.test(text)) return 'ta-IN';
+  if (/[\u0C00-\u0C7F]/.test(text)) return 'te-IN';
+  if (/[\u0C80-\u0CFF]/.test(text)) return 'kn-IN';
+  if (/[\u0D00-\u0D7F]/.test(text)) return 'ml-IN';
+  if (/[\u0980-\u09FF]/.test(text)) return 'bn-IN';
+  if (/[\u0A80-\u0AFF]/.test(text)) return 'gu-IN';
+  if (/[\u0A00-\u0A7F]/.test(text)) return 'pa-IN';
+  if (/[\u0B00-\u0B7F]/.test(text)) return 'or-IN';
+  return null;
 }
 
 /** On app load, ask for microphone access if the person hasn't already decided — so voice is ready.
@@ -180,7 +195,7 @@ const plainForSpeech = (s: string) =>
     .trim();
 
 /** Push-to-talk dictation. Appends what it hears to whatever is already typed. */
-function useDictation(onText: (append: string) => void) {
+function useDictation(onText: (append: string) => void, lang: string) {
   const [listening, setListening] = useState(false);
   const recRef = useRef<any>(null);
   useEffect(() => () => { try { recRef.current?.stop(); } catch { /* noop */ } }, []);
@@ -188,7 +203,7 @@ function useDictation(onText: (append: string) => void) {
     if (!SR) return;
     if (listening) { try { recRef.current?.stop(); } catch { /* noop */ } return; }
     const rec = new SR();
-    rec.lang = navigator.language || 'en-IN';
+    rec.lang = lang || navigator.language || 'en-IN';
     rec.interimResults = false;
     rec.continuous = false;
     rec.onresult = (e: any) => {
@@ -204,7 +219,7 @@ function useDictation(onText: (append: string) => void) {
 }
 
 /** Read assistant replies aloud when the viewer turns it on. The choice sticks per browser. */
-function useSpeech(voiceGender: 'male' | 'female') {
+function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
   const [on, setOn] = useState(() => {
     try { return localStorage.getItem('asst-speak') === '1'; } catch { return false; }
   });
@@ -218,8 +233,9 @@ function useSpeech(voiceGender: 'male' | 'female') {
     if (!on || !SYNTH || !text.trim()) return;
     SYNTH.cancel();
     const u = new SpeechSynthesisUtterance(plainForSpeech(text).slice(0, 4000));
-    u.lang = navigator.language || 'en-IN';
-    const v = pickVoice(voiceGender);
+    const lang = scriptLang(text) || voiceLang || navigator.language || 'en-IN';
+    u.lang = lang;
+    const v = pickVoice(voiceGender, lang);
     if (v) u.voice = v;
     u.onstart = () => setSpeaking(true);
     u.onend = () => setSpeaking(false);
@@ -232,14 +248,14 @@ function useSpeech(voiceGender: 'male' | 'female') {
 /** Hands-free voice loop: listen continuously, send each spoken command, pause while the
  *  assistant is thinking or speaking, then resume. Front-end only — it still routes through the
  *  normal assistant, so any change it proposes still waits for your approval. */
-function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: string) => void) {
+function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: string) => void, lang: string) {
   const onUttRef = useRef(onUtterance);
   onUttRef.current = onUtterance;
   useEffect(() => {
     if (!SR || !active || paused) return;
     let stopped = false;
     const rec = new SR();
-    rec.lang = navigator.language || 'en-IN';
+    rec.lang = lang || navigator.language || 'en-IN';
     rec.continuous = true;
     rec.interimResults = false;
     rec.onresult = (e: any) => {
@@ -254,7 +270,7 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
     rec.onerror = () => { /* onend fires and retries */ };
     try { rec.start(); } catch { /* noop */ }
     return () => { stopped = true; try { rec.stop(); } catch { /* noop */ } };
-  }, [active, paused]);
+  }, [active, paused, lang]);
   return { supported: !!SR };
 }
 
@@ -262,17 +278,18 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
   const [name, setName] = useState(cfg.name);
   const [wake, setWake] = useState(cfg.wakeWord);
   const [gender, setGender] = useState<'male' | 'female'>(cfg.voiceGender);
+  const [lang, setLang] = useState(cfg.lang);
   const save = () => {
     const n = name.trim() || 'Parth';
-    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender });
+    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang });
     onClose();
   };
   const test = () => {
     if (!SYNTH) return;
     SYNTH.cancel();
     const u = new SpeechSynthesisUtterance(`Hello, I am ${name.trim() || 'Parth'}. How can I help?`);
-    u.lang = navigator.language || 'en-IN';
-    const v = pickVoice(gender);
+    u.lang = lang || navigator.language || 'en-IN';
+    const v = pickVoice(gender, lang);
     if (v) u.voice = v;
     SYNTH.speak(u);
   };
@@ -293,6 +310,24 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
           <label className="row" style={{ gap: 8, cursor: 'pointer' }}><input type="radio" name="asst-voice" checked={gender === 'male'} onChange={() => setGender('male')} /> Male</label>
           <div className="small muted">Uses the voices your browser/device has installed, so the exact voice varies by device.</div>
         </div>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Language it listens in (replies match the language you speak)</span>
+          <select value={lang} onChange={(e) => setLang(e.target.value)}>
+            <option value="en-IN">English / Hinglish (India)</option>
+            <option value="hi-IN">Hindi (हिंदी)</option>
+            <option value="mr-IN">Marathi (मराठी)</option>
+            <option value="bn-IN">Bengali (বাংলা)</option>
+            <option value="ta-IN">Tamil (தமிழ்)</option>
+            <option value="te-IN">Telugu (తెలుగు)</option>
+            <option value="gu-IN">Gujarati (ગુજરાતી)</option>
+            <option value="kn-IN">Kannada (ಕನ್ನಡ)</option>
+            <option value="ml-IN">Malayalam (മലയാളം)</option>
+            <option value="pa-IN">Punjabi (ਪੰਜਾਬੀ)</option>
+            <option value="or-IN">Odia (ଓଡ଼ିଆ)</option>
+            <option value="en-US">English (US)</option>
+          </select>
+          <div className="small muted">Pick the language you'll mostly speak; Parth replies in whatever language you use, and speaks it back.</div>
+        </label>
         <div className="row" style={{ gap: 6 }}>
           <button type="button" className="btn primary sm" onClick={save}>Save</button>
           <button type="button" className="btn sm" onClick={test}>Test voice</button>
@@ -336,9 +371,9 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
       if (fileRef.current) fileRef.current.value = '';
     }
   };
-  const dictation = useDictation((said) => setText((t) => (t ? `${t} ${said}` : said)));
   const { cfg, update: updateCfg } = useAssistantConfig();
-  const speech = useSpeech(cfg.voiceGender);
+  const dictation = useDictation((said) => setText((t) => (t ? `${t} ${said}` : said)), cfg.lang);
+  const speech = useSpeech(cfg.voiceGender, cfg.lang);
   const [hands, setHands] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const spokenRef = useRef<string | null>(null);
@@ -455,7 +490,7 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
     }
     void send(said);
   };
-  useHandsFree(hands, busy || speech.speaking, onVoice);
+  useHandsFree(hands, busy || speech.speaking, onVoice, cfg.lang);
 
   const messages = (data?.messages ?? []).filter((m) => m.role !== 'tool');
   const byMsg = new Map<string, Json[]>();
