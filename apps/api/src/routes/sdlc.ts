@@ -133,6 +133,16 @@ export const sdlcRoutes = new Hono<AppEnv>()
     return c.json(await run(c, (ctx) => sd.saveArtifact(ctx, id(c), body)));
   })
   .delete('/sdlc/artifacts/:id', async (c) => c.json(await run(c, (ctx) => sd.deleteArtifact(ctx, id(c)))))
+  .post('/sdlc/artifacts/:id/improve', async (c) => {
+    const b = sd.improveSchema.parse(await c.req.json());
+    const r = await run(c, async (ctx) => {
+      const out = await sd.improveArtifact(ctx, id(c), b);
+      const a = await ctx.tx.one<{ run_id: string }>(`select run_id from sdlc_artifacts where tenant_id = $1 and id = $2`, [ctx.tenantId, id(c)]);
+      return { ...out, runId: a!.run_id };
+    });
+    if (r.advance) await advance(c, r.runId);
+    return c.json({ ok: true });
+  })
   .get('/sdlc/artifacts/:id/versions/:v', async (c) => {
     const v = z.coerce.number().int().min(1).parse(c.req.param('v'));
     return c.json(await run(c, (ctx) => sd.artifactVersion(ctx, id(c), v), true));

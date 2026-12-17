@@ -1644,6 +1644,42 @@ export async function createArtifact(ctx: RecordCtx, input: z.infer<typeof newAr
 }
 
 /** What the UI offers: agents, document kinds, diagram kinds, ready-made plans. */
+/* ───────────────────────── improve an artifact ───────────────────────── */
+
+export const improveSchema = z.object({
+  agent: z.string().trim().min(1).max(40),
+  instructions: z.string().trim().min(1).max(8000),
+  mode: z.enum(['in_place', 'new']).default('in_place'),
+});
+
+/**
+ * Improve a finished document/diagram. "in_place" re-runs the step that made it (with the chosen
+ * agent and instructions) so the same artifact gets a new version; "new" appends a fresh step that
+ * produces a separate artifact. Either way the run picks the work up again.
+ */
+export async function improveArtifact(ctx: RecordCtx, artifactId: string, input: z.infer<typeof improveSchema>) {
+  const a = await ctx.tx.one<Record<string, any>>(`select id, run_id, step_id, kind, subtype, title from sdlc_artifacts where tenant_id = $1 and id = $2`, [ctx.tenantId, artifactId]);
+  if (!a) throw notFound('Artifact not found');
+  if (a.kind !== 'document' && a.kind !== 'diagram') throw badRequest('Only documents and diagrams can be improved this way');
+  const run = await mustAct(ctx, a.run_id);
+  if (run.status === 'cancelled') throw conflict('This run was cancelled');
+  if (['planning', 'awaiting_plan'].includes(run.status)) throw conflict('Wait for the run to finish planning first');
+  if (input.mode === 'in_place') {
+    // re-run the step that produced it: prev = this artifact, feedback = the improvement → a new version
+    await ctx.tx.query(`update sdlc_steps set agent = $3, feedback = $4, status = 'pending', clarified = true, error = null where tenant_id = $1 and id = $2`, [ctx.tenantId, a.step_id, input.agent, input.instructions]);
+  } else {
+    const pos = (await ctx.tx.one<{ n: number }>(`select coalesce(max(position), 0)::int as n from sdlc_steps where tenant_id = $1 and run_id = $2`, [ctx.tenantId, a.run_id]))!.n;
+    const review = run.review_mode === 'none' ? false : true;
+    const title = `${a.title} — ${input.instructions}`.slice(0, 200);
+    await ctx.tx.query(
+      `insert into sdlc_steps (tenant_id, run_id, position, agent, kind, title, doc_type, diagram_type, instructions, needs_review, clarified) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true)`,
+      [ctx.tenantId, a.run_id, pos + 1, input.agent, a.kind, title, a.kind === 'document' ? a.subtype : null, a.kind === 'diagram' ? a.subtype : null, input.instructions, review],
+    );
+  }
+  await ctx.tx.query(`update sdlc_runs set status = 'running', updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, a.run_id]);
+  return { advance: true };
+}
+
 /* ───────────────────────── custom agents (per project) ───────────────────────── */
 
 const agentSlug = (x: string) => (x.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^[^a-z]+/, '').replace(/_+$/g, '').slice(0, 40) || 'agent');

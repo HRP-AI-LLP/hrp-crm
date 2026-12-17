@@ -652,9 +652,80 @@ function AgentManager({ projectId, onClose }: { projectId: string; onClose: () =
   );
 }
 
+function ImproveArtifact({ artifact, projectId, onClose }: { artifact: Json; projectId: string | null; onClose: () => void }) {
+  const cat = useCatalogue();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const agentsQ = useQuery({ queryKey: ['sdlc-agents', projectId], queryFn: () => get<{ items: Json[] }>(`/api/v1/sdlc/projects/${projectId}/agents`), enabled: !!projectId });
+  const custom: Json[] = (agentsQ.data?.items as Json[]) ?? [];
+  const [agent, setAgent] = useState(String(artifact.kind === 'diagram' ? 'architect' : 'writer'));
+  const [instructions, setInstructions] = useState('');
+  const [mode, setMode] = useState<'in_place' | 'new'>('in_place');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!instructions.trim()) {
+      toast('Say what to improve or change', true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await post(`/api/v1/sdlc/artifacts/${artifact.id}/improve`, { agent, instructions: instructions.trim(), mode });
+      await qc.invalidateQueries({ queryKey: ['sdlc-run'] });
+      toast(mode === 'in_place' ? 'Improving this artifact…' : 'Creating a new artifact…');
+      onClose();
+    } catch {
+      toast('Could not start the improvement', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={`Improve: ${artifact.title}`} onClose={onClose} wide>
+      <div className="stack" style={{ gap: 10, minWidth: 'min(560px, 88vw)' }}>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Agent</span>
+          <select value={agent} onChange={(e) => setAgent(e.target.value)}>
+            {(cat.data?.agentGroups ?? []).map((g: string) => (
+              <optgroup key={g} label={g}>
+                {(cat.data?.agents ?? []).filter((a: Json) => a.group === g).map((a: Json) => (
+                  <option key={a.key} value={a.key}>{a.name}</option>
+                ))}
+              </optgroup>
+            ))}
+            {custom.length > 0 && (
+              <optgroup label="Custom (this project)">
+                {custom.map((a) => (<option key={a.key} value={a.key}>{a.name}</option>))}
+              </optgroup>
+            )}
+          </select>
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">What should it improve or change?</span>
+          <textarea rows={3} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="e.g. tighten the summary, add a risks section, align the diagram with the component names" style={{ width: '100%', boxSizing: 'border-box' }} autoFocus />
+        </label>
+        <div className="stack" style={{ gap: 4 }}>
+          <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input type="radio" name="improve-mode" checked={mode === 'in_place'} onChange={() => setMode('in_place')} style={{ marginTop: 3 }} />
+            <span style={{ flex: 1 }}>Update this artifact in place (one artifact, with version history)</span>
+          </label>
+          <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+            <input type="radio" name="improve-mode" checked={mode === 'new'} onChange={() => setMode('new')} style={{ marginTop: 3 }} />
+            <span style={{ flex: 1 }}>Create a new artifact (keeps the original, adds a new one)</span>
+          </label>
+        </div>
+        <div className="row" style={{ gap: 6 }}>
+          <button type="button" className="btn primary sm" disabled={busy} onClick={save}>Improve</button>
+          <button type="button" className="btn ghost sm" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[]; steps: Json[] }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
+  const [improve, setImprove] = useState<Json | null>(null);
   const docs = artifacts.filter((a) => a.kind === 'document');
   const diagrams = artifacts.filter((a) => a.kind === 'diagram');
   const body = async (aid: string): Promise<Json> => ((await get(`/api/v1/sdlc/artifacts/${aid}`)) as Json).artifact as Json;
@@ -749,6 +820,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'pdf')}>PDF</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'docx')}>Word</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'md')}>.md</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => setImprove(a)}>Improve</button>
                 </span>
               </div>
             ))}
@@ -765,6 +837,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'svg')}>SVG</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'drawio')}>.drawio</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'mmd')}>.mmd</button>
+                  <button type="button" className="btn sm" disabled={!!busy} onClick={() => setImprove(a)}>Improve</button>
                 </span>
               </div>
             ))}
@@ -776,6 +849,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
             {hasCode ? 'Code was sent to the coding agent — see the linked repository.' : ''}
           </div>
         )}
+        {improve && <ImproveArtifact artifact={improve} projectId={run.project_id ?? null} onClose={() => setImprove(null)} />}
       </div>
     </div>
   );
