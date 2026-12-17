@@ -39,18 +39,19 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   if (url.pathname.startsWith('/assets/') || PRECACHE.includes(url.pathname)) {
+    const isHtml = (r) => (r.headers.get('content-type') || '').includes('text/html');
     event.respondWith(
-      caches.match(req, { cacheName: SHELL }).then(
-        (hit) =>
-          hit ||
-          fetch(req).then((res) => {
-            if (res.ok && url.pathname.startsWith('/assets/')) {
-              const copy = res.clone();
-              caches.open(SHELL).then((c) => c.put(req, copy));
-            }
-            return res;
-          }),
-      ),
+      caches.match(req, { cacheName: SHELL }).then((hit) => {
+        // a hashed asset that resolves to HTML is a stale/poisoned entry or a 404 fallback — never serve it as a module
+        if (hit && !isHtml(hit)) return hit;
+        return fetch(req).then((res) => {
+          if (res.ok && url.pathname.startsWith('/assets/') && !isHtml(res)) {
+            const copy = res.clone();
+            caches.open(SHELL).then((c) => c.put(req, copy));
+          }
+          return res;
+        });
+      }),
     );
   }
 });
