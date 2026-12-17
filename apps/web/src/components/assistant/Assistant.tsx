@@ -212,7 +212,7 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
     const sent = files;
     setFiles([]);
     try {
-      const t = await post<Thread>('/api/v1/assistant/chat', { threadId, message: m, page: loc.pathname, ...(sent.length ? { attachments: sent } : {}) });
+      const t = await post<Thread>('/api/v1/assistant/chat', { threadId, message: m, page: `${loc.pathname}${loc.search}`, ...(sent.length ? { attachments: sent } : {}) });
       set(t);
       if (t.thread.id !== threadId) onThread(t.thread.id);
       qc.invalidateQueries({ queryKey: ['assistant-threads'] });
@@ -235,7 +235,7 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
       const t = await get<Thread>(`/api/v1/assistant/threads/${threadId}`);
       set(t);
       if (!t.actions.some((x) => x.status === 'proposed')) {
-        const n = await post<Thread>(`/api/v1/assistant/threads/${threadId}/continue`, { page: loc.pathname });
+        const n = await post<Thread>(`/api/v1/assistant/threads/${threadId}/continue`, { page: `${loc.pathname}${loc.search}` });
         set(n);
       }
     } catch (e) {

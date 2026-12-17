@@ -233,7 +233,7 @@ function systemPrompt(c: Caller, page: string | null) {
   const today = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
   const weekday = now.toLocaleDateString('en-IN', { weekday: 'long', timeZone: 'Asia/Kolkata' });
   return `You are the SanchalanOS assistant inside the workspace "${c.meta.tenant.name}". You work for ${p.user.fullName} <${p.user.email}> (user id ${p.user.id}${p.user.isOwner ? ', workspace owner' : ''}; roles: ${p.user.roles.join(', ') || 'member'}). Today is ${weekday} ${today} (India time). Currency INR, dates YYYY-MM-DD.
-${page ? `They are looking at the page ${page}. "This" usually means the record or project on that page.\n` : ''}
+${page ? `They are looking at ${page}. Read it as a URL: the path names the area and often the project (e.g. /projects/<id>), and the query names the open section and record — s_project=<module> (such as delivery, books, whatsapp, requirements, calls), run=<id> for an AI delivery run, and other ids for the open record. "This", "here" and "the current <thing>" mean the project, module and record in this URL; use those ids directly in your reads and proposals instead of asking which one they mean.\n` : ''}
 You act through the SanchalanOS HTTP API as this person; the API enforces their permissions. If a call is refused (401/403/404), say plainly they don't have access or it doesn't exist — never work around it.
 
 Reply with ONE JSON object only:
