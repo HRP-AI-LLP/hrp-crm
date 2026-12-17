@@ -102,8 +102,8 @@ function ActionCard({ a, busy, onApprove, onReject }: { a: Json; busy: boolean; 
 const SR: any = typeof window !== 'undefined' ? (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition : undefined;
 const SYNTH: SpeechSynthesis | undefined = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
 
-type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string; voiceMode: boolean };
-const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN', voiceMode: true };
+type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string; voiceMode: boolean; listenWindow: number };
+const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN', voiceMode: true, listenWindow: 15 };
 
 /** Name, wake word and voice for the assistant — editable by the person, kept per browser. */
 function useAssistantConfig() {
@@ -280,9 +280,10 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
   const [gender, setGender] = useState<'male' | 'female'>(cfg.voiceGender);
   const [lang, setLang] = useState(cfg.lang);
   const [voiceMode, setVoiceMode] = useState(cfg.voiceMode);
+  const [listenWindow, setListenWindow] = useState(cfg.listenWindow);
   const save = () => {
     const n = name.trim() || 'Parth';
-    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang, voiceMode });
+    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang, voiceMode, listenWindow: Math.max(3, Math.min(120, Number(listenWindow) || 15)) });
     onClose();
   };
   const test = () => {
@@ -332,6 +333,11 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
         <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
           <input type="checkbox" checked={voiceMode} onChange={(e) => setVoiceMode(e.target.checked)} style={{ marginTop: 3 }} />
           <span style={{ flex: 1 }}>Always listen for the wake word, even when the assistant is closed (say "{name || 'Parth'}" anytime). Needs microphone permission.</span>
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Keep listening after a reply (seconds)</span>
+          <input type="number" min={3} max={120} value={listenWindow} onChange={(e) => setListenWindow(Number(e.target.value))} style={{ width: '120px', boxSizing: 'border-box' }} />
+          <div className="small muted">How long Parth keeps listening for a follow-up before it stops. You can reply without saying the wake word again during this time.</div>
         </label>
         <div className="row" style={{ gap: 6 }}>
           <button type="button" className="btn primary sm" onClick={save}>Save</button>
@@ -620,6 +626,7 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
           }}
           aria-label="Message to the assistant"
         />
+        <div className="asst-tools">
         <input ref={fileRef} type="file" multiple hidden onChange={(e) => attach(e.target.files)} />
         <button type="button" className="btn ghost" disabled={busy || uploading} onClick={() => fileRef.current?.click()} title="Attach documents or pictures (a BRD, notes, sketches, screenshots)" aria-label="Attach files">
           {uploading ? '…' : '📎'}
@@ -646,13 +653,14 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
         )}
         {settingsOpen && <AssistantSettings cfg={cfg} update={updateCfg} onClose={() => setSettingsOpen(false)} />}
         {hands && (
-          <span className="small muted" aria-live="polite" style={{ marginRight: 'auto', alignSelf: 'center' }}>
+          <span className="small muted" aria-live="polite" style={{ alignSelf: 'center' }}>
             {busy ? 'Thinking…' : speech.speaking ? 'Speaking…' : `Listening for "${cfg.name}"…`}
           </span>
         )}
-        <button className="btn primary" disabled={busy || uploading || !text.trim()}>
+        <button className="btn primary" disabled={busy || uploading || !text.trim()} style={{ marginLeft: 'auto' }}>
           Send
         </button>
+        </div>
       </form>
     </div>
   );
@@ -716,10 +724,60 @@ export function AssistantLauncher() {
   const { cfg } = useAssistantConfig();
   const { me } = useAuth();
   const speech = useSpeech(cfg.voiceGender, cfg.lang);
-  const [voiceCmd, setVoiceCmd] = useState<string | null>(null);
+  const [active, setActive] = useState(false);
+  const [thinking, setThinking] = useState(false);
+  const vThread = useRef<string | null>(thread);
+  const pending = useRef<Json[]>([]);
   useEffect(() => { if (cfg.voiceMode) speech.setOn(true); }, [cfg.voiceMode]);
-  // always-on wake word: listen while the panel is closed; on "<name>" open the assistant and greet / run the command
-  const onWake = (said: string) => {
+  const greet = () => {
+    const h = new Date().getHours();
+    const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+    const name = me?.user.fullName?.trim().split(/\s+/)[0] || '';
+    speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
+  };
+  const runCommand = async (cmd: string) => {
+    setThinking(true);
+    try {
+      const t = await post<Thread>('/api/v1/assistant/chat', { threadId: vThread.current, message: cmd, page: `${loc.pathname}${loc.search}` });
+      vThread.current = t.thread.id;
+      setThread(t.thread.id);
+      remember(t.thread.id);
+      pending.current = (t.actions || []).filter((a) => a.status === 'proposed');
+      const reply = [...(t.messages || [])].reverse().find((m) => m.role === 'assistant' && !m.data?.error)?.content;
+      speech.speak(reply ? String(reply) : 'Done.');
+    } catch {
+      speech.speak('Sorry, something went wrong.');
+    } finally {
+      setThinking(false);
+    }
+  };
+  // one continuous recognizer: wake word when idle, free conversation while the window is active
+  const onUtterance = (said: string) => {
+    const t = said.toLowerCase().trim();
+    if (active) {
+      if (/\b(stop|bye|goodbye|exit|cancel|that'?s all|thanks|thank you|bas|band karo|ruk jao|chup)\b/.test(t) && t.split(/\s+/).length <= 4) {
+        setActive(false);
+        pending.current = [];
+        speech.cancel();
+        return;
+      }
+      if (pending.current.length) {
+        if (/\b(yes|yeah|yep|approve|do it|go ahead|confirm|okay|ok|proceed|sure|haan|haanji|kar do)\b/.test(t)) {
+          const acts = pending.current;
+          pending.current = [];
+          void (async () => { for (const a of acts) { try { await post(`/api/v1/assistant/actions/${a.id}/approve`, {}); } catch { /* */ } } speech.speak('Done.'); })();
+          return;
+        }
+        if (/\b(no|nope|cancel|reject|don'?t|do not|nahi|mat karo)\b/.test(t)) {
+          const acts = pending.current;
+          pending.current = [];
+          void (async () => { for (const a of acts) { try { await post(`/api/v1/assistant/actions/${a.id}/reject`, {}); } catch { /* */ } } speech.speak('Okay, cancelled.'); })();
+          return;
+        }
+      }
+      void runCommand(said);
+      return;
+    }
     const wake = cfg.wakeWord.trim().toLowerCase().replace(/[^a-z0-9]/gi, '');
     if (!wake) return;
     const raw = said.trim().split(/\s+/);
@@ -727,16 +785,18 @@ export function AssistantLauncher() {
     const idx = norm.findIndex((w) => w && (w === wake || (wake.length >= 4 && editDistance(w, wake) <= 1)));
     if (idx === -1) return;
     const cmd = raw.slice(idx + 1).join(' ').replace(/^[\s,.:!?-]+/, '').trim();
-    setOpen(true);
-    if (cmd) setVoiceCmd(cmd);
-    else {
-      const h = new Date().getHours();
-      const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
-      const name = me?.user.fullName?.trim().split(/\s+/)[0] || '';
-      speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
-    }
+    setActive(true);
+    if (cmd) void runCommand(cmd);
+    else greet();
   };
-  useHandsFree(cfg.voiceMode && !open, speech.speaking, onWake, cfg.lang);
+  useHandsFree(cfg.voiceMode && !open && !loc.pathname.startsWith('/assistant'), speech.speaking || thinking, onUtterance, cfg.lang);
+  // conversation window: after a reply, keep listening for the configured seconds, then close
+  useEffect(() => {
+    if (!active || speech.speaking || thinking) return;
+    const secs = Math.max(3, cfg.listenWindow || 15);
+    const id = setTimeout(() => { setActive(false); pending.current = []; }, secs * 1000);
+    return () => clearTimeout(id);
+  }, [active, speech.speaking, thinking, cfg.listenWindow]);
   useEffect(() => {
     // try on load, and again on the first interaction (Chrome often needs a user gesture to prompt)
     void ensureMicAccess();
@@ -771,6 +831,15 @@ export function AssistantLauncher() {
   if (loc.pathname.startsWith('/assistant')) return null;
   return (
     <>
+      {active && (
+        <div className="voice-overlay" role="dialog" aria-label="Voice assistant" onClick={() => { setActive(false); pending.current = []; speech.cancel(); }}>
+          <div className={`voice-orb ${thinking ? 'thinking' : speech.speaking ? 'speaking' : 'listening'}`}>
+            <img src="/logo-mark.png" alt="" draggable={false} />
+          </div>
+          <div className="voice-status">{thinking ? 'Thinking…' : speech.speaking ? 'Speaking…' : `Listening… ask ${cfg.name} anything`}</div>
+          <div className="voice-hint">Tap anywhere to close</div>
+        </div>
+      )}
       {!open && (
         <button className="asst-fab" onClick={() => setOpen(true)} title="Assistant (Ctrl+J)" aria-label="Open the assistant">
           ✦
@@ -795,7 +864,7 @@ export function AssistantLauncher() {
               </button>
             </div>
           </div>
-          {history ? <ThreadList current={thread} onPick={pick} /> : <AssistantChat threadId={thread} onThread={pick} compact autoVoice={cfg.voiceMode} initialCommand={voiceCmd} onCommandSent={() => setVoiceCmd(null)} />}
+          {history ? <ThreadList current={thread} onPick={pick} /> : <AssistantChat threadId={thread} onThread={pick} compact />}
         </aside>
       )}
     </>
