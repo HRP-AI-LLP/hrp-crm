@@ -565,7 +565,7 @@ function ReviewBar({ step, output, children }: { step: Json; output?: Json | nul
 
 function ClarifyBar({ step }: { step: Json }) {
   const act = useAct();
-  const qs: { id: string; q: string; a: string | null }[] = Array.isArray(step.questions) ? step.questions : [];
+  const qs: { id: string; q: string; options?: string[]; a: string | null }[] = Array.isArray(step.questions) ? step.questions : [];
   const [ans, setAns] = useState<Record<string, string>>(() => Object.fromEntries(qs.map((q) => [q.id, q.a ?? ''])));
   const [extra, setExtra] = useState('');
   const [busy, setBusy] = useState(false);
@@ -580,7 +580,16 @@ function ClarifyBar({ step }: { step: Json }) {
       {qs.map((q) => (
         <div key={q.id} className="stack" style={{ gap: 4 }}>
           <div className="small"><strong>{q.q}</strong></div>
-          <textarea rows={2} value={ans[q.id] ?? ''} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} placeholder="Your answer (optional)" />
+          {Array.isArray(q.options) && q.options.length > 0 && (
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {q.options.map((o) => (
+                <button type="button" key={o} className={`btn sm ${ans[q.id] === o ? 'primary' : 'ghost'}`} onClick={() => setAns({ ...ans, [q.id]: o })}>
+                  {o}
+                </button>
+              ))}
+            </div>
+          )}
+          <textarea rows={2} value={ans[q.id] ?? ''} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} placeholder={Array.isArray(q.options) && q.options.length ? 'Pick an option above or type your own' : 'Your answer (optional)'} />
         </div>
       ))}
       <div className="stack" style={{ gap: 4 }}>
