@@ -25,7 +25,7 @@ const vectorizeOn = (env: Env) => !!(env.VECTORIZE && env.AI);
  */
 export async function indexProjectKnowledge(
   c: KbCtx,
-  src: { projectId: string; kind: 'call' | 'document' | 'artifact' | 'overview'; sourceId: string; title: string; text: string; summary?: string | null; baseLevel?: number },
+  src: { projectId: string; kind: 'call' | 'document' | 'artifact' | 'overview' | 'whatsapp'; sourceId: string; title: string; text: string; summary?: string | null; baseLevel?: number },
 ): Promise<void> {
   try {
     const raw = chunkText(src.text).slice(0, 400);
@@ -95,7 +95,7 @@ export async function buildProjectOverview(c: KbCtx, projectId: string): Promise
  * register from the analyses already saved on past calls. Lets increments land on live projects
  * without re-analysing everything. Returns what it touched.
  */
-export async function reindexProject(c: KbCtx, projectId: string): Promise<{ calls: number; documents: number; requirementsAdded: number }> {
+export async function reindexProject(c: KbCtx, projectId: string): Promise<{ calls: number; documents: number; whatsappChats: number; requirementsAdded: number }> {
   const { calls, docs } = await c.db.tx(tx(c, true), async (t) => ({
     calls: await t.query<{ id: string; title: string; transcript: string | null; analysis: { summary?: string | null; requirements?: { text: string; priority: 'must' | 'should' | 'could'; area?: string | null }[] } | null }>(
       `select e.id, e.title, n.transcript, n.analysis
@@ -126,8 +126,20 @@ export async function reindexProject(c: KbCtx, projectId: string): Promise<{ cal
     if (call.transcript) await indexProjectKnowledge(c, { projectId, kind: 'call', sourceId: call.id, title: call.title, text: call.transcript, summary: call.analysis?.summary ?? null });
   }
   for (const d of docs) if (d.text_content) await indexProjectKnowledge(c, { projectId, kind: 'document', sourceId: d.id, title: d.title, text: d.text_content, summary: d.summary });
+  // WhatsApp project chats: one knowledge source per chat, built from its messages
+  const chats = await c.db.tx(tx(c, true), (t) => t.query<{ id: string; title: string }>(`select id, title from project_chats where tenant_id = $1 and project_id = $2`, [c.tenantId, projectId]));
+  let whatsappChats = 0;
+  for (const ch of chats) {
+    const msgs = await c.db.tx(tx(c, true), (t) =>
+      t.query<{ at: string; sender: string; side: string; body: string }>(`select to_char(at, 'YYYY-MM-DD HH24:MI') as at, sender, side, body from project_chat_messages where tenant_id = $1 and chat_id = $2 order by at`, [c.tenantId, ch.id]),
+    );
+    if (!msgs.length) continue;
+    const text = msgs.map((m) => `${m.at} ${m.sender} (${m.side}): ${m.body}`).join('\n');
+    await indexProjectKnowledge(c, { projectId, kind: 'whatsapp', sourceId: ch.id, title: `WhatsApp: ${ch.title}`, text });
+    whatsappChats++;
+  }
   await buildProjectOverview(c, projectId); // RAPTOR-style top-level rollup
-  return { calls: calls.length, documents: docs.length, requirementsAdded };
+  return { calls: calls.length, documents: docs.length, whatsappChats, requirementsAdded };
 }
 
 /**

@@ -1117,6 +1117,8 @@ async function reviewContextFor(tx: Tx, tenantId: string, run: Run, before: numb
     if (shared) parts.push(shared);
     const calls = await (await import('./project-context')).callsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
     if (calls) parts.push(calls);
+    const chats = await (await import('./project-context')).chatsForAi(tx, tenantId, run.project_id, 7000).catch(() => '');
+    if (chats) parts.push(chats);
   }
   const arts = await tx.query<{ kind: string; subtype: string; title: string; body: string | null }>(
     `select a.kind, a.subtype, a.title, a.body from sdlc_artifacts a join sdlc_steps s on s.tenant_id = a.tenant_id and s.id = a.step_id
@@ -1216,6 +1218,8 @@ async function contextFor(tx: Tx, tenantId: string, run: Run, before: number) {
     const pc = await import('./project-context');
     const calls = await pc.callsForAi(tx, tenantId, run.project_id, 14000).catch(() => '');
     if (calls) parts.push(calls);
+    const chats = await pc.chatsForAi(tx, tenantId, run.project_id, 10000).catch(() => '');
+    if (chats) parts.push(chats);
     const board = await pc.boardForAi(tx, tenantId, run.project_id, 4000).catch(() => '');
     if (board) parts.push(board);
   }

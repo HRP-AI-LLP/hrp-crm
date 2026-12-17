@@ -77,3 +77,33 @@ export async function boardForAi(tx: Tx, tenantId: string, projectId: string, bu
   const text = parts.join('\n\n');
   return text ? `Current project board:\n${text}`.slice(0, budget) : '';
 }
+
+
+/**
+ * The project's WhatsApp chats (contact threads, groups and imported exports), most recent first, within
+ * a character budget. Each message is "date sender (side): body"; side is team (us) or client (the
+ * customer), so the agent can tell who asked for what. Reads project_chats + project_chat_messages.
+ */
+export async function chatsForAi(tx: Tx, tenantId: string, projectId: string, budget = 10000): Promise<string> {
+  const chats = await tx.query<{ id: string; title: string }>(
+    `select id, title from project_chats where tenant_id = $1 and project_id = $2 order by last_message_at desc nulls last limit 20`,
+    [tenantId, projectId],
+  );
+  if (!chats.length) return '';
+  const parts: string[] = [];
+  let left = budget;
+  for (const ch of chats) {
+    if (left <= 300) break;
+    const msgs = await tx.query<{ at: string; sender: string; side: string; body: string }>(
+      `select to_char(at, 'YYYY-MM-DD HH24:MI') as at, sender, side, body from project_chat_messages where tenant_id = $1 and chat_id = $2 order by at desc limit 150`,
+      [tenantId, ch.id],
+    );
+    if (!msgs.length) continue;
+    const lines = msgs.reverse().map((m) => `${m.at} ${m.sender} (${m.side}): ${m.body}`);
+    const block = `### WhatsApp: ${ch.title}\n${lines.join('\n')}`;
+    const take = block.slice(0, left - 100);
+    parts.push(take);
+    left -= take.length;
+  }
+  return parts.length ? `WhatsApp chats on this project (most recent first; "team" = us, "client" = the customer):\n\n${parts.join('\n\n')}` : '';
+}
