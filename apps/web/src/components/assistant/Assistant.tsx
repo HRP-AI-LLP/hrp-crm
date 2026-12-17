@@ -13,6 +13,7 @@ import { del, get, post, upload } from '../../lib/api';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
+import { useAuth } from '../lib/auth';
 
 type Json = Record<string, any>;
 type Thread = { thread: Json; messages: Json[]; actions: Json[] };
@@ -153,6 +154,21 @@ async function ensureMicAccess() {
   } catch { /* the person dismissed or blocked it */ }
 }
 
+/** Small Levenshtein distance, so a wake word misheard by speech recognition (Parth -> part/path) still wakes it. */
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+
 // strip markdown/links so the reply is read aloud as plain speech
 const plainForSpeech = (s: string) =>
   s
@@ -291,6 +307,7 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
 export function AssistantChat({ threadId, onThread, compact }: { threadId: string | null; onThread: (id: string | null) => void; compact?: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const { me } = useAuth();
   const loc = useLocation();
   const nav = useNavigate();
   const [text, setText] = useState('');
@@ -418,14 +435,21 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
         return;
       }
     }
-    // require the wake word to address it, so it ignores ambient speech
+    // require the wake word to address it, so it ignores ambient speech (tolerant of mishearings)
     const wake = cfg.wakeWord.trim().toLowerCase().replace(/[^a-z0-9]/gi, '');
     if (wake) {
-      const words = said.trim().split(/\s+/);
-      const idx = words.findIndex((w) => w.toLowerCase().replace(/[^a-z0-9]/gi, '') === wake);
+      const raw = said.trim().split(/\s+/);
+      const norm = raw.map((w) => w.toLowerCase().replace(/[^a-z0-9]/gi, ''));
+      const idx = norm.findIndex((w) => w && (w === wake || (wake.length >= 4 && editDistance(w, wake) <= 1)));
       if (idx === -1) return;
-      const cmd = words.slice(idx + 1).join(' ').replace(/^[\s,.:!?-]+/, '').trim();
-      if (!cmd) { speech.speak('Yes?'); return; }
+      const cmd = raw.slice(idx + 1).join(' ').replace(/^[\s,.:!?-]+/, '').trim();
+      if (!cmd) {
+        const h = new Date().getHours();
+        const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+        const name = me?.user.fullName?.trim().split(/\s+/)[0] || '';
+        speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
+        return;
+      }
       void send(cmd);
       return;
     }
