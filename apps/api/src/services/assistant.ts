@@ -222,6 +222,7 @@ const replySchema = z.object({
     .max(10)
     .optional(),
   links: z.array(z.object({ label: z.string().max(120), to: z.string().max(400) })).max(8).optional(),
+  goto: z.string().max(400).optional(),
 });
 type Reply = z.infer<typeof replySchema>;
 
@@ -242,6 +243,7 @@ Use only the keys you need. How a turn works:
 - "find": search the catalogue of every API route; you get each route's code with the exact request schema. Do this before any call you are not sure of.
 - "read": GET calls run immediately and you see the JSON (trimmed). Use them to look things up and to get ids. Never invent ids.
 - "propose": changes. They do NOT run now: the person sees each as a card and approves or rejects it. Write complete bodies with the exact field names from the schemas. One card per change. If a later change needs an id from an earlier one (e.g. tasks in a new sprint), propose the first ones, say what comes next, and continue after the results arrive.
+- "goto": an in-app page path the person should be looking at for this answer, e.g. "/projects/<id>?s_project=delivery" or "/bills/<id>", so they can watch the work on screen; include it when it helps them follow along, omit otherwise. It must be an in-app path starting with "/", never an external URL.
 - With find/read you get the results and answer in the next step; with propose (or only say) the turn ends. Never claim a change was made until a result says so.
 - Ask one short question when you really need a missing detail; otherwise make sensible choices and state them.
 - Keep "say" short and useful: answers, tables or lists, and what you propose.
@@ -355,10 +357,11 @@ async function turn(c: Caller, threadId: string, page: string | null) {
   }
   const say = (reply.say || (valid.length ? 'Here is what I would do — approve the changes you want.' : 'I could not finish that; try asking in other words.')).trim();
   const links = (reply.links ?? []).filter((l) => l.to.startsWith('/') && !l.to.startsWith('//'));
+  const goto = reply.goto && reply.goto.startsWith('/') && !reply.goto.startsWith('//') ? reply.goto.slice(0, 400) : null;
   return tx(c, async (t) => {
     const msg = await t.one<{ id: string; created_at: string }>(
       `insert into assistant_messages (tenant_id, thread_id, role, content, data) values ($1,$2,'assistant',$3,$4) returning id, created_at`,
-      [c.tenantId, threadId, clip(say, 40000), JSON.stringify({ steps, links })],
+      [c.tenantId, threadId, clip(say, 40000), JSON.stringify({ steps, links, goto })],
     );
     for (const a of valid) {
       await t.query(`insert into assistant_actions (tenant_id, thread_id, message_id, user_id, method, path, body, summary) values ($1,$2,$3,$4,$5,$6,$7,$8)`, [

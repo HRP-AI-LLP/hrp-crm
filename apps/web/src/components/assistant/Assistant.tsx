@@ -192,6 +192,7 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
   const qc = useQueryClient();
   const toast = useToast();
   const loc = useLocation();
+  const nav = useNavigate();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [pendingText, setPendingText] = useState<string | null>(null);
@@ -222,6 +223,7 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
   const speech = useSpeech();
   const [hands, setHands] = useState(false);
   const spokenRef = useRef<string | null>(null);
+  const navedRef = useRef<string | null>(null);
   const { data, isLoading } = useQuery({ queryKey: ['assistant', threadId], queryFn: () => get<Thread>(`/api/v1/assistant/threads/${threadId}`), enabled: !!threadId });
   const set = (t: Thread) => qc.setQueryData(['assistant', t.thread.id], t);
   useEffect(() => {
@@ -236,6 +238,16 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
       speech.speak(String(last.content));
     }
   }, [data, busy, speech.on]);
+  // in hands-free, follow the assistant to the page it is working on, so you watch it on screen
+  useEffect(() => {
+    if (!hands) return;
+    const last = [...(data?.messages ?? [])].reverse().find((m) => m.role === 'assistant' && (m.data as Json | undefined)?.goto);
+    if (last && last.id !== navedRef.current) {
+      navedRef.current = last.id;
+      const to = String((last.data as Json).goto);
+      if (to.startsWith('/') && to !== `${loc.pathname}${loc.search}`) nav(to);
+    }
+  }, [data, hands]);
 
   const send = async (msg: string) => {
     const m = msg.trim();
@@ -259,7 +271,6 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
       setPendingText(null);
     }
   };
-  useHandsFree(hands, busy || speech.speaking, (said) => void send(said));
   useEffect(() => { if (hands) speech.setOn(true); }, [hands]);
   const decide = async (a: Json, ok: boolean, body?: unknown) => {
     setBusy(true);
@@ -290,6 +301,24 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
     }
     await decide(list[list.length - 1]!, true);
   };
+
+  // in hands-free, a spoken "yes/approve" or "no/reject" answers a pending change; anything else is a new instruction
+  const onVoice = (said: string) => {
+    const t = said.toLowerCase().trim();
+    const pend = (data?.actions ?? []).filter((a: Json) => a.status === 'proposed');
+    if (pend.length) {
+      if (/\b(yes|yeah|yep|approve|do it|go ahead|confirm|okay|ok|proceed|sure)\b/.test(t)) {
+        void approveAll(pend);
+        return;
+      }
+      if (/\b(no|nope|cancel|reject|stop|skip|do not|don't)\b/.test(t)) {
+        pend.forEach((a) => void decide(a, false));
+        return;
+      }
+    }
+    void send(said);
+  };
+  useHandsFree(hands, busy || speech.speaking, onVoice);
 
   const messages = (data?.messages ?? []).filter((m) => m.role !== 'tool');
   const byMsg = new Map<string, Json[]>();
