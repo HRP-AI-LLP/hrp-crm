@@ -102,8 +102,8 @@ function ActionCard({ a, busy, onApprove, onReject }: { a: Json; busy: boolean; 
 const SR: any = typeof window !== 'undefined' ? (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition : undefined;
 const SYNTH: SpeechSynthesis | undefined = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
 
-type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string };
-const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN' };
+type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string; voiceMode: boolean };
+const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN', voiceMode: true };
 
 /** Name, wake word and voice for the assistant — editable by the person, kept per browser. */
 function useAssistantConfig() {
@@ -279,9 +279,10 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
   const [wake, setWake] = useState(cfg.wakeWord);
   const [gender, setGender] = useState<'male' | 'female'>(cfg.voiceGender);
   const [lang, setLang] = useState(cfg.lang);
+  const [voiceMode, setVoiceMode] = useState(cfg.voiceMode);
   const save = () => {
     const n = name.trim() || 'Parth';
-    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang });
+    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang, voiceMode });
     onClose();
   };
   const test = () => {
@@ -328,6 +329,10 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
           </select>
           <div className="small muted">Pick the language you'll mostly speak; Parth replies in whatever language you use, and speaks it back.</div>
         </label>
+        <label className="row" style={{ gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
+          <input type="checkbox" checked={voiceMode} onChange={(e) => setVoiceMode(e.target.checked)} style={{ marginTop: 3 }} />
+          <span style={{ flex: 1 }}>Always listen for the wake word, even when the assistant is closed (say "{name || 'Parth'}" anytime). Needs microphone permission.</span>
+        </label>
         <div className="row" style={{ gap: 6 }}>
           <button type="button" className="btn primary sm" onClick={save}>Save</button>
           <button type="button" className="btn sm" onClick={test}>Test voice</button>
@@ -339,7 +344,7 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
 }
 
 /** One chat: messages, change cards, and the box to type in. */
-export function AssistantChat({ threadId, onThread, compact }: { threadId: string | null; onThread: (id: string | null) => void; compact?: boolean }) {
+export function AssistantChat({ threadId, onThread, compact, autoVoice, initialCommand, onCommandSent }: { threadId: string | null; onThread: (id: string | null) => void; compact?: boolean; autoVoice?: boolean; initialCommand?: string | null; onCommandSent?: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const { me } = useAuth();
@@ -491,6 +496,15 @@ export function AssistantChat({ threadId, onThread, compact }: { threadId: strin
     void send(said);
   };
   useHandsFree(hands, busy || speech.speaking, onVoice, cfg.lang);
+  useEffect(() => { if (autoVoice) setHands(true); }, [autoVoice]);
+  const cmdSentRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (initialCommand && initialCommand.trim() && cmdSentRef.current !== initialCommand) {
+      cmdSentRef.current = initialCommand;
+      void send(initialCommand);
+      onCommandSent?.();
+    }
+  }, [initialCommand]);
 
   const messages = (data?.messages ?? []).filter((m) => m.role !== 'tool');
   const byMsg = new Map<string, Json[]>();
@@ -699,6 +713,30 @@ export function AssistantLauncher() {
   const [history, setHistory] = useState(false);
   const loc = useLocation();
   const nav = useNavigate();
+  const { cfg } = useAssistantConfig();
+  const { me } = useAuth();
+  const speech = useSpeech(cfg.voiceGender, cfg.lang);
+  const [voiceCmd, setVoiceCmd] = useState<string | null>(null);
+  useEffect(() => { if (cfg.voiceMode) speech.setOn(true); }, [cfg.voiceMode]);
+  // always-on wake word: listen while the panel is closed; on "<name>" open the assistant and greet / run the command
+  const onWake = (said: string) => {
+    const wake = cfg.wakeWord.trim().toLowerCase().replace(/[^a-z0-9]/gi, '');
+    if (!wake) return;
+    const raw = said.trim().split(/\s+/);
+    const norm = raw.map((w) => w.toLowerCase().replace(/[^a-z0-9]/gi, ''));
+    const idx = norm.findIndex((w) => w && (w === wake || (wake.length >= 4 && editDistance(w, wake) <= 1)));
+    if (idx === -1) return;
+    const cmd = raw.slice(idx + 1).join(' ').replace(/^[\s,.:!?-]+/, '').trim();
+    setOpen(true);
+    if (cmd) setVoiceCmd(cmd);
+    else {
+      const h = new Date().getHours();
+      const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+      const name = me?.user.fullName?.trim().split(/\s+/)[0] || '';
+      speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
+    }
+  };
+  useHandsFree(cfg.voiceMode && !open, speech.speaking, onWake, cfg.lang);
   useEffect(() => {
     // try on load, and again on the first interaction (Chrome often needs a user gesture to prompt)
     void ensureMicAccess();
@@ -757,7 +795,7 @@ export function AssistantLauncher() {
               </button>
             </div>
           </div>
-          {history ? <ThreadList current={thread} onPick={pick} /> : <AssistantChat threadId={thread} onThread={pick} compact />}
+          {history ? <ThreadList current={thread} onPick={pick} /> : <AssistantChat threadId={thread} onThread={pick} compact autoVoice={cfg.voiceMode} initialCommand={voiceCmd} onCommandSent={() => setVoiceCmd(null)} />}
         </aside>
       )}
     </>
