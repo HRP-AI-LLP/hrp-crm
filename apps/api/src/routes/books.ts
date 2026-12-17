@@ -842,6 +842,8 @@ export const booksRoutes = new Hono<AppEnv>()
           return payables(ctx, to);
         case 'gstr-3b':
           return rep.gstr3b(ctx, z.string().regex(/^\d{4}-\d{2}$/).parse(c.req.query('month') ?? today().slice(0, 7)));
+        case 'itc-register':
+          return rep.itcRegister(ctx, from, to, z.enum(['month', 'quarter', 'half_year', 'year']).parse(c.req.query('group') ?? 'month'));
         case 'tds':
           return rep.tdsReport(ctx, from, to);
         case 'budget-vs-actual':
@@ -1256,6 +1258,8 @@ const recurringSchema = z.object({
 function flatten(report: string, data: any): Record<string, unknown>[] {
   if (Array.isArray(data)) return data;
   switch (report) {
+    case 'itc-register':
+      return ((data.rows ?? []) as any[]).map((r) => ({ period: r.label, gstr3b: r.filingStatus, taken_booked: r.booked.total, adjusted_in_filings: r.adjustedInFilings.total, yet_to_claim: r.yetToClaim.total, gstr2b_not_in_books: r.gstr2bNotInBooks ?? '' }));
     case 'trial-balance':
       return data.rows;
     case 'profit-and-loss':

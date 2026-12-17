@@ -3209,6 +3209,107 @@ function askedMonth() {
   }
 }
 
+function ItcRegister() {
+  const [group, setGroup] = useState<'month' | 'quarter' | 'half_year' | 'year'>('month');
+  const [from, setFrom] = useState(fyStart());
+  const [to, setTo] = useState(today());
+  const q = useQuery({ queryKey: ['books', 'itc-register', group, from, to], queryFn: () => get<Json>(`/api/v1/books/reports/itc-register?group=${group}&from=${from}&to=${to}`) });
+  const d = q.data;
+  const m = (n: number | null | undefined) => (n == null ? '\u2014' : money2(n));
+  const GROUPS: [typeof group, string][] = [
+    ['month', 'Monthly'],
+    ['quarter', 'Quarterly'],
+    ['half_year', 'Half-yearly'],
+    ['year', 'Yearly'],
+  ];
+  return (
+    <div className="stack">
+      <h3 style={{ margin: 0 }}>Input tax credit (ITC) register</h3>
+      <p className="muted small" style={{ margin: 0, maxWidth: 760 }}>
+        Input GST taken into the books, how much is already adjusted in filed GSTR-3B returns, and how much is still to be claimed. Quarters and half-years follow the Apr-Mar financial year.
+      </p>
+      <div className="row" style={{ alignItems: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+        <div className="row" style={{ gap: 4 }}>
+          {GROUPS.map(([k, label]) => (
+            <button key={k} className={`btn sm ${group === k ? 'primary' : ''}`} onClick={() => setGroup(k)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <label className="field">
+          From
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        </label>
+        <label className="field">
+          To
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        </label>
+      </div>
+      {!d ? (
+        <Spinner />
+      ) : (
+        <div className="table-wrap">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th>GSTR-3B</th>
+                <th className="num">Taken (booked)</th>
+                <th className="num">Adjusted in filings</th>
+                <th className="num">Yet to claim</th>
+                <th className="num">In GSTR-2B, not in books</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(d.rows as Json[]).map((r) => (
+                <tr key={r.key}>
+                  <td>{r.label}</td>
+                  <td>
+                    <span className={`chip ${r.filingStatus === 'filed' ? 'good' : r.filingStatus === 'partial' ? 'warn' : ''}`}>{r.filingStatus}</span>
+                  </td>
+                  <td className="num">{m(r.booked.total)}</td>
+                  <td className="num">{m(r.adjustedInFilings.total)}</td>
+                  <td className="num">{m(r.yetToClaim.total)}</td>
+                  <td className="num">{m(r.gstr2bNotInBooks)}</td>
+                </tr>
+              ))}
+              {!(d.rows as Json[]).length && (
+                <tr>
+                  <td colSpan={6} className="muted small">
+                    No input credit in this range.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+            {!!(d.rows as Json[]).length && (
+              <tfoot>
+                <tr>
+                  <td>
+                    <b>Total</b>
+                  </td>
+                  <td />
+                  <td className="num">
+                    <b>{m(d.totals.booked)}</b>
+                  </td>
+                  <td className="num">
+                    <b>{m(d.totals.adjustedInFilings)}</b>
+                  </td>
+                  <td className="num">
+                    <b>{m(d.totals.yetToClaim)}</b>
+                  </td>
+                  <td className="num">
+                    <b>{m(d.totals.gstr2bNotInBooks)}</b>
+                  </td>
+                </tr>
+              </tfoot>
+            )}
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function GstTds() {
   const [asked] = useState(askedMonth);
   const [month, setMonth] = useState(asked ?? today().slice(0, 7));
@@ -3261,6 +3362,7 @@ function GstTds() {
           />
         </label>
       </div>
+      <ItcRegister />
       <h3 style={{ margin: 0 }}>GSTR-3B summary</h3>
       {!d ? (
         <Spinner />

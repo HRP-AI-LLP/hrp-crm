@@ -461,6 +461,165 @@ export async function gstr3b(ctx: RecordCtx, month: string) {
   };
 }
 
+/**
+ * ITC register: input tax credit by period (month / quarter / half-year / year across the range),
+ * showing what has been TAKEN into the books, how much is already ADJUSTED in filed GSTR-3B returns,
+ * how much is YET TO CLAIM (periods whose GSTR-3B is not yet filed), and the GSTR-2B gap (credit
+ * available at the portal but not yet in the books). Quarters and half-years align to the Indian
+ * financial year (Apr-Mar). Booked ITC uses the same basis as gstr3b(): eligible non-RCM bills +
+ * eligible expenses + reverse-charge bills.
+ */
+export async function itcRegister(ctx: RecordCtx, from: string, to: string, group: 'month' | 'quarter' | 'half_year' | 'year') {
+  const bills = await ctx.tx.query<{ ym: string; b_igst: number; b_cgst: number; b_sgst: number; r_igst: number; r_cgst: number; r_sgst: number }>(
+    `select to_char(bill_date, 'YYYY-MM') as ym,
+       coalesce(sum(case when not reverse_charge and itc_eligible then s * igst_total * exchange_rate end), 0)::float8 as b_igst,
+       coalesce(sum(case when not reverse_charge and itc_eligible then s * cgst_total * exchange_rate end), 0)::float8 as b_cgst,
+       coalesce(sum(case when not reverse_charge and itc_eligible then s * sgst_total * exchange_rate end), 0)::float8 as b_sgst,
+       coalesce(sum(case when reverse_charge then s * igst_total * exchange_rate end), 0)::float8 as r_igst,
+       coalesce(sum(case when reverse_charge then s * cgst_total * exchange_rate end), 0)::float8 as r_cgst,
+       coalesce(sum(case when reverse_charge then s * sgst_total * exchange_rate end), 0)::float8 as r_sgst
+     from (select *, case when doc_type = 'vendor_credit' then -1 else 1 end as s from bills
+            where tenant_id = $1 and status not in ('draft', 'void') and deleted_at is null and bill_date between $2::date and $3::date) x
+     group by 1`,
+    [ctx.tenantId, from, to],
+  );
+  const exps = await ctx.tx.query<{ ym: string; e_igst: number; e_cgst: number; e_sgst: number }>(
+    `select to_char(expense_date, 'YYYY-MM') as ym,
+       coalesce(sum(case when supply_type = 'inter' then tax_amount * exchange_rate end), 0)::float8 as e_igst,
+       coalesce(sum(case when supply_type = 'intra' then round(tax_amount * exchange_rate / 2, 2) end), 0)::float8 as e_cgst,
+       coalesce(sum(case when supply_type = 'intra' then tax_amount * exchange_rate - round(tax_amount * exchange_rate / 2, 2) end), 0)::float8 as e_sgst
+     from expenses where tenant_id = $1 and itc_eligible and status in ('approved', 'recorded', 'reimbursed') and deleted_at is null and expense_date between $2::date and $3::date
+     group by 1`,
+    [ctx.tenantId, from, to],
+  );
+  const b2 = await ctx.tx.query<{ period: string; avail: number; gap: number }>(
+    `select i.period as period,
+       coalesce(sum(case when l.itc_available then l.igst + l.cgst + l.sgst end), 0)::float8 as avail,
+       coalesce(sum(case when l.itc_available and l.match_status = 'unmatched' then l.igst + l.cgst + l.sgst end), 0)::float8 as gap
+     from gstr2b_lines l join gstr2b_imports i on i.tenant_id = l.tenant_id and i.id = l.import_id
+     where l.tenant_id = $1 group by i.period`,
+    [ctx.tenantId],
+  );
+  const filings = await ctx.tx.query<{ period: string; status: string; arn: string | null; filed_at: string | null }>(
+    `select period, status, arn, filed_at from gst_filings where tenant_id = $1 and return_type = 'GSTR3B'`,
+    [ctx.tenantId],
+  );
+
+  const ymToMMYYYY = (ym: string) => `${ym.slice(5, 7)}${ym.slice(0, 4)}`;
+  const b2By = new Map(b2.map((r) => [r.period, r]));
+  const filBy = new Map(filings.map((f) => [f.period, f]));
+  const billBy = new Map(bills.map((r) => [r.ym, r]));
+  const expBy = new Map(exps.map((r) => [r.ym, r]));
+
+  const fyOf = (ym: string) => {
+    const y = Number(ym.slice(0, 4));
+    const m = Number(ym.slice(5, 7));
+    const start = m >= 4 ? y : y - 1;
+    return { start, idx: (m - 4 + 12) % 12, label: `FY${start}-${String((start + 1) % 100).padStart(2, '0')}` };
+  };
+  const QN = ['Q1 (Apr-Jun)', 'Q2 (Jul-Sep)', 'Q3 (Oct-Dec)', 'Q4 (Jan-Mar)'];
+  const HN = ['H1 (Apr-Sep)', 'H2 (Oct-Mar)'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const bucketOf = (ym: string): { key: string; label: string } => {
+    const fy = fyOf(ym);
+    if (group === 'month') return { key: ym, label: `${MON[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}` };
+    if (group === 'quarter') return { key: `${fy.start}-Q${Math.floor(fy.idx / 3) + 1}`, label: `${QN[Math.floor(fy.idx / 3)]} ${fy.label}` };
+    if (group === 'half_year') return { key: `${fy.start}-H${Math.floor(fy.idx / 6) + 1}`, label: `${HN[Math.floor(fy.idx / 6)]} ${fy.label}` };
+    return { key: `${fy.start}`, label: fy.label };
+  };
+
+  const months: string[] = [];
+  {
+    const d = new Date(`${from}T00:00:00Z`);
+    const end = new Date(`${to}T00:00:00Z`);
+    d.setUTCDate(1);
+    while (d <= end) {
+      months.push(d.toISOString().slice(0, 7));
+      d.setUTCMonth(d.getUTCMonth() + 1);
+    }
+  }
+
+  const z = (): Gst => ({ igst: 0, cgst: 0, sgst: 0 });
+  type Bucket = {
+    key: string;
+    label: string;
+    months: { ym: string; filed: boolean; arn: string | null; filedAt: string | null }[];
+    bills: Gst;
+    expenses: Gst;
+    reverseCharge: Gst;
+    booked: Gst & { total: number };
+    adjustedInFilings: Gst & { total: number };
+    yetToClaim: Gst & { total: number };
+    gstr2bAvailable: number;
+    gstr2bNotInBooks: number;
+    has2b: boolean;
+  };
+  const add = (a: Gst, b: { igst: number; cgst: number; sgst: number }) => {
+    a.igst = r2(a.igst + (b.igst || 0));
+    a.cgst = r2(a.cgst + (b.cgst || 0));
+    a.sgst = r2(a.sgst + (b.sgst || 0));
+  };
+  const buckets = new Map<string, Bucket>();
+  for (const ym of months) {
+    const { key, label } = bucketOf(ym);
+    let bk = buckets.get(key);
+    if (!bk) {
+      bk = { key, label, months: [], bills: z(), expenses: z(), reverseCharge: z(), booked: { ...z(), total: 0 }, adjustedInFilings: { ...z(), total: 0 }, yetToClaim: { ...z(), total: 0 }, gstr2bAvailable: 0, gstr2bNotInBooks: 0, has2b: false };
+      buckets.set(key, bk);
+    }
+    const b = billBy.get(ym);
+    const e = expBy.get(ym);
+    const billG = { igst: b?.b_igst || 0, cgst: b?.b_cgst || 0, sgst: b?.b_sgst || 0 };
+    const rcmG = { igst: b?.r_igst || 0, cgst: b?.r_cgst || 0, sgst: b?.r_sgst || 0 };
+    const expG = { igst: e?.e_igst || 0, cgst: e?.e_cgst || 0, sgst: e?.e_sgst || 0 };
+    add(bk.bills, billG);
+    add(bk.reverseCharge, rcmG);
+    add(bk.expenses, expG);
+    const monthBooked = { igst: r2(billG.igst + rcmG.igst + expG.igst), cgst: r2(billG.cgst + rcmG.cgst + expG.cgst), sgst: r2(billG.sgst + rcmG.sgst + expG.sgst) };
+    add(bk.booked, monthBooked);
+    const fil = filBy.get(ymToMMYYYY(ym));
+    const filed = fil?.status === 'filed';
+    bk.months.push({ ym, filed, arn: fil?.arn ?? null, filedAt: fil?.filed_at ?? null });
+    add(filed ? bk.adjustedInFilings : bk.yetToClaim, monthBooked);
+    const bb = b2By.get(ymToMMYYYY(ym));
+    if (bb) {
+      bk.has2b = true;
+      bk.gstr2bAvailable = r2(bk.gstr2bAvailable + bb.avail);
+      bk.gstr2bNotInBooks = r2(bk.gstr2bNotInBooks + bb.gap);
+    }
+  }
+  const rows = [...buckets.values()]
+    .map((bk) => ({
+      key: bk.key,
+      label: bk.label,
+      months: bk.months,
+      bills: bk.bills,
+      expenses: bk.expenses,
+      reverseCharge: bk.reverseCharge,
+      booked: { ...bk.booked, total: r2(bk.booked.igst + bk.booked.cgst + bk.booked.sgst) },
+      adjustedInFilings: { ...bk.adjustedInFilings, total: r2(bk.adjustedInFilings.igst + bk.adjustedInFilings.cgst + bk.adjustedInFilings.sgst) },
+      yetToClaim: { ...bk.yetToClaim, total: r2(bk.yetToClaim.igst + bk.yetToClaim.cgst + bk.yetToClaim.sgst) },
+      filingStatus: bk.months.every((m) => m.filed) ? 'filed' : bk.months.some((m) => m.filed) ? 'partial' : 'pending',
+      gstr2bAvailable: bk.has2b ? bk.gstr2bAvailable : null,
+      gstr2bNotInBooks: bk.has2b ? bk.gstr2bNotInBooks : null,
+    }))
+    .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+  const sum = (pick: (r: (typeof rows)[number]) => number) => r2(rows.reduce((t, r) => t + pick(r), 0));
+  return {
+    group,
+    from,
+    to,
+    rows,
+    totals: {
+      booked: sum((r) => r.booked.total),
+      adjustedInFilings: sum((r) => r.adjustedInFilings.total),
+      yetToClaim: sum((r) => r.yetToClaim.total),
+      gstr2bNotInBooks: rows.some((r) => r.gstr2bNotInBooks != null) ? sum((r) => r.gstr2bNotInBooks ?? 0) : null,
+    },
+  };
+}
+
 /** TDS deducted on vendor bills (payable, by section) and by customers on receipts (receivable). */
 export async function tdsReport(ctx: RecordCtx, from: string, to: string) {
   const payable = await ctx.tx.query(
