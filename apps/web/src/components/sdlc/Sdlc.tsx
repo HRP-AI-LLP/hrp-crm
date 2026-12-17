@@ -727,6 +727,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
   const [busy, setBusy] = useState<string | null>(null);
   const [improve, setImprove] = useState<Json | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [open, setOpen] = useState(true);
   const docs = artifacts.filter((a) => a.kind === 'document');
   const diagrams = artifacts.filter((a) => a.kind === 'diagram');
   const body = async (aid: string): Promise<Json> => ((await get(`/api/v1/sdlc/artifacts/${aid}`)) as Json).artifact as Json;
@@ -804,14 +805,17 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
     <div className="panel" style={{ borderColor: 'var(--good, #2e7d32)' }}>
       <div className="panel-body stack" style={{ gap: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <h3 style={{ margin: 0 }}>Deliverables ({artifacts.length})</h3>
+          <button type="button" className="link-btn" onClick={() => setOpen((o) => !o)} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
+            <span aria-hidden>{open ? '▾' : '▸'}</span>
+            <h3 style={{ margin: 0 }}>Deliverables ({artifacts.length})</h3>
+          </button>
           {artifacts.length > 0 && (
             <button type="button" className="btn primary sm" disabled={busy === 'all'} onClick={downloadAll}>
               {busy === 'all' ? 'Zipping…' : 'Download all (.zip)'}
             </button>
           )}
         </div>
-        {docs.length > 0 && (
+        {open && docs.length > 0 && (
           <div className="stack" style={{ gap: 6 }}>
             <div className="small muted">Documents</div>
             {docs.map((a) => (
@@ -828,7 +832,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
             ))}
           </div>
         )}
-        {diagrams.length > 0 && (
+        {open && diagrams.length > 0 && (
           <div className="stack" style={{ gap: 6 }}>
             <div className="small muted">Diagrams</div>
             {diagrams.map((a) => (
@@ -846,7 +850,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
             ))}
           </div>
         )}
-        {(createdCount > 0 || hasCode) && (
+        {open && (createdCount > 0 || hasCode) && (
           <div className="small muted">
             {createdCount > 0 ? `${createdCount} backlog item(s) were created in the project — see Boards. ` : ''}
             {hasCode ? 'Code was sent to the coding agent — see the linked repository.' : ''}
