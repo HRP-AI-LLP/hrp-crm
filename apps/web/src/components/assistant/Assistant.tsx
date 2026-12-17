@@ -641,7 +641,19 @@ export function AssistantLauncher() {
   const loc = useLocation();
   const nav = useNavigate();
   useEffect(() => {
+    // try on load, and again on the first interaction (Chrome often needs a user gesture to prompt)
     void ensureMicAccess();
+    const trigger = () => {
+      window.removeEventListener('pointerdown', trigger);
+      window.removeEventListener('keydown', trigger);
+      void ensureMicAccess();
+    };
+    window.addEventListener('pointerdown', trigger, { once: true });
+    window.addEventListener('keydown', trigger, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', trigger);
+      window.removeEventListener('keydown', trigger);
+    };
   }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
