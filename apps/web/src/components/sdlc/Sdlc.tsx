@@ -726,6 +726,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [improve, setImprove] = useState<Json | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
   const docs = artifacts.filter((a) => a.kind === 'document');
   const diagrams = artifacts.filter((a) => a.kind === 'diagram');
   const body = async (aid: string): Promise<Json> => ((await get(`/api/v1/sdlc/artifacts/${aid}`)) as Json).artifact as Json;
@@ -817,6 +818,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
               <div key={a.id} className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{a.title}</span>
                 <span className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn sm" onClick={() => setPreview(a.id)}>Preview</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'pdf')}>PDF</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'docx')}>Word</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDoc(a, 'md')}>.md</button>
@@ -833,6 +835,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
               <div key={a.id} className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{a.title}</span>
                 <span className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn sm" onClick={() => setPreview(a.id)}>Preview</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'png')}>PNG</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'svg')}>SVG</button>
                   <button type="button" className="btn sm" disabled={!!busy} onClick={() => dlDiagram(a, 'drawio')}>.drawio</button>
@@ -850,6 +853,7 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
           </div>
         )}
         {improve && <ImproveArtifact artifact={improve} projectId={run.project_id ?? null} onClose={() => setImprove(null)} />}
+        {preview && <ArtifactModal id={preview} onClose={() => setPreview(null)} />}
       </div>
     </div>
   );
