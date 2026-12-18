@@ -6,6 +6,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { del, get, patch, post } from '../../lib/api';
+import { LOCAL_KINDS, type LocalEndpoint, type LocalKind, type LocalStyle, loadLocalEndpoints, pingLocal, saveLocalEndpoints } from '../../lib/localai';
 import { Spinner, useToast } from '../ui';
 
 type Json = Record<string, any>;
@@ -133,6 +134,81 @@ export function VoiceModelsTab() {
       <p className="muted">Parth and the assistant use these voice models. Add several accounts per provider and order them — if one hits a limit or fails, the next is tried automatically. With none configured, the browser's free on-device speech is used.</p>
       <Section kind="tts" title="Voice output (text-to-speech)" items={items} registry={registry} refresh={refresh} />
       <Section kind="stt" title="Voice input (speech-to-text)" items={items} registry={registry} refresh={refresh} />
+      <LocalAiTools />
+    </div>
+  );
+}
+
+
+function LocalAiTools() {
+  const toast = useToast();
+  const [list, setList] = useState<LocalEndpoint[]>(() => loadLocalEndpoints());
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [style, setStyle] = useState<LocalStyle>('openai');
+  const [model, setModel] = useState('');
+  const [kinds, setKinds] = useState<LocalKind[]>([]);
+  const [busy, setBusy] = useState(false);
+  const persist = (next: LocalEndpoint[]) => { setList(next); saveLocalEndpoints(next); };
+  const toggleKind = (k: LocalKind) => setKinds((ks) => (ks.includes(k) ? ks.filter((x) => x !== k) : [...ks, k]));
+
+  const add = async () => {
+    if (!name.trim() || !url.trim()) { toast('Give it a name and a URL (e.g. http://localhost:11434)', true); return; }
+    if (!kinds.length) { toast('Pick at least one thing it can do', true); return; }
+    setBusy(true);
+    const reachable = await pingLocal(url.trim(), style);
+    setBusy(false);
+    if (!reachable) { toast('Could not reach it from this browser. Is it running, and does it allow this site (CORS)?', true); return; }
+    const ep: LocalEndpoint = { id: crypto.randomUUID(), name: name.trim(), url: url.trim(), style, model: model.trim() || undefined, kinds, allowed: true };
+    persist([...list, ep]);
+    setName(''); setUrl(''); setModel(''); setKinds([]);
+    toast('Connected and allowed on this device');
+  };
+  const setAllowed = (id: string, allowed: boolean) => persist(list.map((e) => (e.id === id ? { ...e, allowed } : e)));
+  const remove = (id: string) => { if (confirm('Remove this local tool?')) persist(list.filter((e) => e.id !== id)); };
+
+  return (
+    <div className="panel">
+      <div className="panel-body stack" style={{ gap: 10 }}>
+        <h3 style={{ margin: 0 }}>Local AI tools on this device</h3>
+        <div className="small muted">Connect AI tools you already run on this computer — Ollama, a Whisper server, Tesseract/OCR, image or video generators. Your browser calls them directly, so they stay on your machine; they must allow this site (CORS). Permissions are saved on this device and used until you revoke them here. Voice uses them automatically when allowed; other capabilities are added per feature.</div>
+        {list.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            {list.map((e) => (
+              <div key={e.id} className="row" style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                <span className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <b>{e.name}</b>
+                  <span className="muted small">{e.url} · {e.style}{e.model ? ` · ${e.model}` : ''} · {e.kinds.join(', ')}</span>
+                </span>
+                <span className="row" style={{ gap: 6 }}>
+                  <button type="button" className={`btn sm ${e.allowed ? '' : 'ghost'}`} onClick={() => setAllowed(e.id, !e.allowed)} title={e.allowed ? 'Allowed — tap to revoke' : 'Revoked — tap to allow'}>{e.allowed ? 'Allowed' : 'Revoked'}</button>
+                  <button type="button" className="btn sm danger" onClick={() => remove(e.id)}>Remove</button>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name (e.g. Local Whisper)" style={{ flex: 1, minWidth: 150 }} />
+            <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://localhost:9000" style={{ flex: 1, minWidth: 180 }} />
+            <select value={style} onChange={(e) => setStyle(e.target.value as LocalStyle)} aria-label="API style">
+              <option value="openai">OpenAI-compatible</option>
+              <option value="ollama">Ollama</option>
+              <option value="custom">Custom</option>
+            </select>
+            <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="model (optional)" style={{ width: 150 }} />
+          </div>
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+            {LOCAL_KINDS.map((k) => (
+              <label key={k.key} className="row small" style={{ gap: 4, cursor: 'pointer' }}>
+                <input type="checkbox" checked={kinds.includes(k.key)} onChange={() => toggleKind(k.key)} /> {k.label}
+              </label>
+            ))}
+          </div>
+          <div><button type="button" className="btn primary sm" disabled={busy} onClick={add}>{busy ? 'Testing…' : 'Test & connect'}</button></div>
+        </div>
+      </div>
     </div>
   );
 }

@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { del, get, post, postAudio, postBlob, upload } from '../../lib/api';
+import { localFor } from '../../lib/localai';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
@@ -249,9 +250,22 @@ function useVoiceNote(onText: (t: string) => void, lang: string) {
         if (!blob.size) return;
         setBusy(true);
         try {
-          const r = await postAudio<{ text?: string }>(`/api/v1/assistant/voice/stt?lang=${encodeURIComponent(lang || 'en-IN')}`, blob);
-          if (r.text && r.text.trim()) onText(r.text.trim());
-        } catch { /* no STT provider configured or it failed */ } finally { setBusy(false); }
+          let text = '';
+          // 1) a local speech-to-text on this device (e.g. a Whisper server), if allowed
+          const local = localFor('stt', 'openai');
+          if (local) {
+            try {
+              const fd = new FormData();
+              fd.append('file', blob, 'audio.webm');
+              fd.append('model', local.model || 'whisper-1');
+              const lr = await fetch(`${local.url.replace(/\/+$/, '')}/v1/audio/transcriptions`, { method: 'POST', body: fd });
+              if (lr.ok) { const j = (await lr.json().catch(() => ({}))) as { text?: string }; text = (j.text || '').trim(); }
+            } catch { /* fall through to the cloud model */ }
+          }
+          // 2) the configured cloud speech model (server proxy with key fallback)
+          if (!text) { const r = await postAudio<{ text?: string }>(`/api/v1/assistant/voice/stt?lang=${encodeURIComponent(lang || 'en-IN')}`, blob); text = (r.text || '').trim(); }
+          if (text) onText(text);
+        } catch { /* no STT available */ } finally { setBusy(false); }
       };
       recRef.current = rec;
       rec.start();
@@ -299,17 +313,29 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
     const lang = scriptLang(text) || voiceLang || navigator.language || 'en-IN';
     setSpeaking(true);
     void (async () => {
-      try {
-        const blob = await postBlob('/api/v1/assistant/voice/tts', { text: clean, lang });
-        if (!blob || !blob.size) throw new Error('empty');
+      const playBlob = async (blob: Blob) => {
         const url = URL.createObjectURL(blob);
         const a = new Audio(url);
         audioRef.current = a;
         a.onended = () => { setSpeaking(false); URL.revokeObjectURL(url); if (audioRef.current === a) audioRef.current = null; };
         a.onerror = () => { URL.revokeObjectURL(url); if (audioRef.current === a) audioRef.current = null; speakBrowser(text); };
         await a.play();
+      };
+      // 1) a local text-to-speech on this device, if one is set up and allowed
+      const local = localFor('tts', 'openai');
+      if (local) {
+        try {
+          const r = await fetch(`${local.url.replace(/\/+$/, '')}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: local.model || 'tts-1', voice: 'alloy', input: clean, response_format: 'mp3' }) });
+          if (r.ok) { const b = await r.blob(); if (b.size) { await playBlob(b); return; } }
+        } catch { /* fall through to cloud, then browser */ }
+      }
+      // 2) the configured cloud voice model (server proxy, its own key fallback)
+      try {
+        const blob = await postBlob('/api/v1/assistant/voice/tts', { text: clean, lang });
+        if (!blob || !blob.size) throw new Error('empty');
+        await playBlob(blob);
       } catch {
-        speakBrowser(text); // no provider configured, limit hit, autoplay blocked, etc.
+        speakBrowser(text); // 3) free browser voice
       }
     })();
   };
