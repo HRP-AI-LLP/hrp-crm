@@ -458,7 +458,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
       </details>
       {run.error && run.status === 'failed' && <div className="notice" style={{ borderColor: 'var(--bad)' }}>{run.error}</div>}
       {(run.status === 'paused' || (run.status === 'cancelled' && /^(Auto-stopped|Paused):/.test(run.error ?? ''))) && <PausedBanner id={id} run={run} steps={steps} canAct={!!data.canAct} />}
-      {run.status === 'done' && (data.artifacts as Json[]).length > 0 && <Deliverables run={run} artifacts={data.artifacts as Json[]} steps={steps} />}
+      {(data.artifacts as Json[]).length > 0 && ['running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <Deliverables run={run} artifacts={data.artifacts as Json[]} steps={steps} live={run.status !== 'done'} />}
       {run.status === 'planning' && (
         <div className="panel panel-body row" style={{ gap: 10 }}>
           <Spinner /> The delivery lead is planning the steps…
@@ -755,7 +755,7 @@ function ImproveArtifact({ artifact, projectId, onClose }: { artifact: Json; pro
   );
 }
 
-function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[]; steps: Json[] }) {
+function Deliverables({ run, artifacts, steps, live }: { run: Json; artifacts: Json[]; steps: Json[]; live?: boolean }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
   const [improve, setImprove] = useState<Json | null>(null);
@@ -835,12 +835,13 @@ function Deliverables({ run, artifacts, steps }: { run: Json; artifacts: Json[];
   const hasCode = steps.some((x) => x.kind === 'code' && x.status === 'approved');
 
   return (
-    <div className="panel" style={{ borderColor: 'var(--good, #2e7d32)' }}>
+    <div className="panel" style={{ borderColor: live ? 'var(--info, #2a66cc)' : 'var(--good, #2e7d32)' }}>
       <div className="panel-body stack" style={{ gap: 12 }}>
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <button type="button" className="link-btn" onClick={() => setOpen((o) => !o)} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}>
             <span aria-hidden>{open ? '▾' : '▸'}</span>
-            <h3 style={{ margin: 0 }}>Deliverables ({artifacts.length})</h3>
+            <h3 style={{ margin: 0 }}>{live ? 'Solution so far' : 'Deliverables'} ({artifacts.length})</h3>
+            {live && <span className="chip info">building live</span>}
           </button>
           {artifacts.length > 0 && (
             <button type="button" className="btn primary sm" disabled={busy === 'all'} onClick={downloadAll}>
