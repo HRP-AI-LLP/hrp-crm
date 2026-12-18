@@ -3,13 +3,14 @@ import { type Context, Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { notFound } from '../lib/errors';
-import { scope } from '../middleware';
+import { requireAdmin, scope } from '../middleware';
 import type { AiCtx } from '../services/ai/features';
 import { enqueue } from '../services/jobs';
 import type { RecordCtx } from '../services/records';
 import * as ps from '../services/product-studio';
 import * as sd from '../services/sdlc';
 import * as cc from '../services/cloud-connections';
+import * as voice from '../services/voice';
 import { safeCtx } from './public';
 
 const uuid = z.string().uuid();
@@ -57,6 +58,30 @@ export const sdlcRoutes = new Hono<AppEnv>()
   .post('/sdlc/projects/:id/repos/create', async (c) => {
     const b = cc.createRepoSchema.parse(await c.req.json());
     return c.json(await run(c, (ctx) => cc.createRepository(ctx, c.env, id(c), b)), 201);
+  })
+  // voice models (Parth / assistant): configurable providers with multi-key fallback
+  .get('/assistant/voice/registry', (c) => c.json(voice.voiceRegistry()))
+  .get('/assistant/voice/providers', requireAdmin('metadata'), async (c) => c.json(await run(c, (ctx) => voice.listVoiceProviders(ctx), true)))
+  .post('/assistant/voice/providers', requireAdmin('metadata'), async (c) => {
+    const b = voice.providerSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => voice.createVoiceProvider(ctx, c.env, b)), 201);
+  })
+  .patch('/assistant/voice/providers/:id', requireAdmin('metadata'), async (c) => {
+    const b = voice.providerPatchSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => voice.updateVoiceProvider(ctx, c.env, id(c), b)));
+  })
+  .delete('/assistant/voice/providers/:id', requireAdmin('metadata'), async (c) => c.json(await run(c, (ctx) => voice.deleteVoiceProvider(ctx, id(c)))))
+  .post('/assistant/voice/tts', async (c) => {
+    const b = z.object({ text: z.string().trim().min(1).max(5000), lang: z.string().max(20).optional() }).parse(await c.req.json());
+    const out = await run(c, (ctx) => voice.synthesize(ctx, c.env, b));
+    return c.body(out.audio, 200, { 'content-type': out.contentType, 'cache-control': 'no-store', 'x-voice-provider': out.provider });
+  })
+  .post('/assistant/voice/stt', async (c) => {
+    const ct = c.req.header('content-type') || 'audio/webm';
+    const lang = c.req.query('lang') || undefined;
+    const audio = new Uint8Array(await c.req.arrayBuffer());
+    if (!audio.length) return c.json({ error: { message: 'No audio' } }, 400);
+    return c.json(await run(c, (ctx) => voice.transcribe(ctx, c.env, { audio, contentType: ct, lang })));
   })
   .get('/sdlc/projects/:id/agents', async (c) => c.json(await run(c, (ctx) => sd.listProjectAgents(ctx, id(c)), true)))
   .post('/sdlc/projects/:id/agents', async (c) => {
