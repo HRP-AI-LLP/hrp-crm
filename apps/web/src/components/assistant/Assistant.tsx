@@ -104,6 +104,10 @@ function ActionCard({ a, busy, onApprove, onReject }: { a: Json; busy: boolean; 
 const SR: any = typeof window !== 'undefined' ? (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition : undefined;
 const SYNTH: SpeechSynthesis | undefined = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
 
+// Spoken wake-word spellings per script, so the wake word is caught even when speech recognition
+// returns a native script (e.g. Hindi returns "पार्थ", not "parth"). Keyed by the lower-cased wake word.
+const WAKE_ALIASES: Record<string, string[]> = { parth: ['पार्थ', 'पारथ', 'पार्थ', 'parath', 'paarth', 'partha'] };
+
 type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string; voiceMode: boolean; listenWindow: number; honorific: string };
 const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN', voiceMode: true, listenWindow: 15, honorific: '' };
 /** Prefix spoken text with the chosen honorific (Sir / Ma'am), so Parth addresses the person like a real assistant. */
@@ -697,11 +701,15 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
       }
     }
     // require the wake word to address it, so it ignores ambient speech (tolerant of mishearings)
-    const wake = cfg.wakeWord.trim().toLowerCase().replace(/[^a-z0-9]/gi, '');
+    const wakeRaw = cfg.wakeWord.trim().toLowerCase();
+    const strip = (w: string) => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); // keep letters of ANY script, not only a-z
+    const wake = strip(wakeRaw);
     if (wake) {
+      const isLatin = /^[a-z0-9]+$/.test(wake);
+      const aliases = [wake, ...((WAKE_ALIASES[wakeRaw] ?? []).map(strip))].filter(Boolean);
       const raw = said.trim().split(/\s+/);
-      const norm = raw.map((w) => w.toLowerCase().replace(/[^a-z0-9]/gi, ''));
-      const idx = norm.findIndex((w) => w && (w === wake || (wake.length >= 4 && editDistance(w, wake) <= 1)));
+      const norm = raw.map(strip);
+      const idx = norm.findIndex((w) => w && (aliases.includes(w) || (isLatin && wake.length >= 4 && editDistance(w, wake) <= 1)));
       if (idx === -1) return;
       const cmd = raw.slice(idx + 1).join(' ').replace(/^[\s,.:!?-]+/, '').trim();
       if (!cmd) {

@@ -177,7 +177,8 @@ function anthropic(apiKey: string, model: string) {
           model,
           max_tokens: req.maxTokens ?? 700,
           ...(withTemp && req.temperature !== undefined ? { temperature: req.temperature } : {}),
-          ...(system ? { system: req.json ? `${system}\nRespond with a single JSON object only.` : system } : {}),
+          // cache the (large, stable) system prompt so repeated steps/turns reuse it — much faster TTFT and cheaper
+          ...(system ? { system: [{ type: 'text', text: req.json ? `${system}\nRespond with a single JSON object only.` : system, cache_control: { type: 'ephemeral' } }] } : {}),
           messages: withImagesAnthropic(req),
         }),
       });
