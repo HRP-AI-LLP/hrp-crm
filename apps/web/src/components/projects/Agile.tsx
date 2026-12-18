@@ -65,6 +65,7 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
   const [closing, setClosing] = useState<Json | null>(null);
   const [newItem, setNewItem] = useState('');
   const [newType, setNewType] = useState('story');
+  const [newPoints, setNewPoints] = useState('');
   const [show, setShow] = useState<'board' | 'backlog'>('backlog');
   if (!b) return <Spinner />;
   const sprints = b.sprints as Json[];
@@ -92,10 +93,12 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
         () =>
           put(`/api/v1/projects/${id}/agile/tasks/${r.id}`, {
             workType: newType,
+            ...(newPoints.trim() ? { storyPoints: Number(newPoints) } : {}),
           }),
         'Added to the backlog',
       );
       setNewItem('');
+      setNewPoints('');
     }
   };
 
@@ -253,8 +256,8 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
               </span>
             </div>
             {member && (
-              <div className="row" style={{ margin: '8px 0', gap: 6 }}>
-                <select value={newType} onChange={(e) => setNewType(e.target.value)} aria-label="Type">
+              <div className="wi-add">
+                <select className="wi-add-type" value={newType} onChange={(e) => setNewType(e.target.value)} aria-label="Work item type">
                   {WORK_TYPES.map(([k, l, ic]) => (
                     <option key={k} value={k}>
                       {ic} {l}
@@ -262,13 +265,24 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
                   ))}
                 </select>
                 <input
-                  style={{ flex: 1 }}
-                  placeholder="As a donor, I want to… (press Enter)"
+                  className="wi-add-title"
+                  placeholder="Add a backlog item — a user story, task or bug (press Enter)"
                   value={newItem}
                   onChange={(e) => setNewItem(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && newItem.trim() && add()}
                 />
-                <button className="btn sm primary" disabled={!newItem.trim()} onClick={add}>
+                <input
+                  className="wi-add-pts"
+                  type="number"
+                  min={0}
+                  placeholder="Pts"
+                  value={newPoints}
+                  onChange={(e) => setNewPoints(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && newItem.trim() && add()}
+                  aria-label="Story points (optional)"
+                  title="Story points (optional)"
+                />
+                <button className="btn sm primary wi-add-btn" disabled={!newItem.trim()} onClick={add}>
                   Add
                 </button>
               </div>
