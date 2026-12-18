@@ -43,6 +43,7 @@ const STEP_STATUS: Record<string, [string, string]> = {
   failed: ['failed', 'bad'],
 };
 const KIND_LABEL: Record<string, string> = { document: 'Document', diagram: 'Diagram', backlog: 'Backlog', test_cases: 'Test cases', review: 'Review gate', code: 'Code' };
+const KIND_ICON: Record<string, string> = { document: '📄', diagram: '🔀', backlog: '🗂️', test_cases: '✅', review: '🔎', code: '💻', provision: '☁️' };
 
 const useCatalogue = () => useQuery({ queryKey: ['sdlc-catalogue'], queryFn: () => get<Catalogue>('/api/v1/sdlc/catalogue'), staleTime: Infinity });
 const useProjects = () => useQuery({ queryKey: ['projects', 'all-list'], queryFn: () => get<Json[]>('/api/v1/projects?status=active') });
@@ -467,6 +468,8 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         <PlanEditor run={run} steps={steps} onDone={() => setEditPlan(false)} />
       ) : (
         steps.length > 0 && (
+          <>
+            {['planning', 'running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <PipelineFlow steps={steps} status={run.status} current={current?.id} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
               {data.canAct && pending.length > 0 && (
@@ -511,8 +514,38 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
             </div>
             <div className="sd-detail">{current && <StepDetail key={`${current.id}-${current.status}-${current.attempts}`} step={current} data={data} />}</div>
           </div>
+          </>
         )
       )}
+    </div>
+  );
+}
+
+function PipelineFlow({ steps, status, current }: { steps: Json[]; status: string; current?: string }) {
+  const done = steps.filter((s) => ['approved', 'skipped'].includes(s.status)).length;
+  const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
+  const live = status === 'running' || status === 'planning';
+  return (
+    <div className={`sd-flow ${live ? 'live' : ''}`} aria-label={`Delivery pipeline: ${done} of ${steps.length} steps complete`}>
+      <div className="sd-flow-head">
+        <span className="sd-flow-title">{live ? 'Delivery in motion' : status === 'done' ? 'Delivered' : 'Delivery pipeline'}</span>
+        <span className="sd-flow-bar"><i style={{ width: `${pct}%` }} /></span>
+        <span className="muted small">{done}/{steps.length}</span>
+      </div>
+      <div className="sd-flow-track">
+        {steps.map((s, i) => {
+          const prevDone = i > 0 && ['approved', 'skipped'].includes(steps[i - 1]!.status);
+          const isCur = s.id === current || s.status === 'running';
+          return (
+            <div key={s.id} className={`sd-fnode-wrap ${i > 0 ? 'has-link' : ''} ${prevDone ? 'linked' : ''} ${isCur ? 'curlink' : ''}`}>
+              <div className={`sd-fnode ${s.status} ${isCur ? 'cur' : ''}`} title={`${s.title} — ${agentLabel(s.agent)} · ${KIND_LABEL[s.kind] ?? s.kind}`}>
+                <span className="sd-fnode-ico" aria-hidden>{s.status === 'approved' ? '✓' : s.status === 'failed' ? '!' : KIND_ICON[s.kind] ?? '•'}</span>
+              </div>
+              <span className="sd-fnode-cap">{agentLabel(s.agent).split(' ')[0]}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

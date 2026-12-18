@@ -1860,3 +1860,27 @@ a.rc-ref:hover { border-color: var(--accent); }
 .viewas-banner{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:#b45309;color:#fff;font-size:14px;font-weight:500}
 .viewas-banner .btn{background:#fff;color:#b45309;border-color:#fff}
 .viewas-banner b{font-weight:700}
+
+/* ── AI delivery: live animated pipeline ───────────────────────── */
+.sd-flow { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; margin: 14px 0; background: var(--panel, #fff); }
+.sd-flow-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.sd-flow-title { font-weight: 600; font-size: 13px; }
+.sd-flow.live .sd-flow-title { color: var(--info, #2a66cc); }
+.sd-flow-bar { flex: 1; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
+.sd-flow-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--good, #2a9d4a), var(--info, #2a66cc)); border-radius: 3px; transition: width .6s ease; }
+.sd-flow-track { display: flex; align-items: flex-start; gap: 14px; overflow-x: auto; padding: 4px 2px 2px; }
+.sd-fnode-wrap { position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px; min-width: 40px; }
+.sd-fnode-wrap.has-link::before { content: ''; position: absolute; top: 17px; left: -14px; width: 14px; height: 3px; border-radius: 2px; background: var(--border); }
+.sd-fnode-wrap.linked::before { background: var(--good, #2a9d4a); }
+.sd-fnode-wrap.curlink::before { background: linear-gradient(90deg, var(--good, #2a9d4a), var(--info, #2a66cc)); background-size: 200% 100%; animation: sdDash 1s linear infinite; }
+.sd-fnode { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; line-height: 1; border: 2px solid var(--border); background: var(--panel, #fff); color: var(--muted, #888); transition: border-color .3s, background .3s, color .3s; }
+.sd-fnode.approved, .sd-fnode.skipped { border-color: var(--good, #2a9d4a); background: color-mix(in srgb, var(--good, #2a9d4a) 16%, transparent); color: var(--good, #2a9d4a); }
+.sd-fnode.skipped { opacity: .5; }
+.sd-fnode.running, .sd-fnode.cur { border-color: var(--info, #2a66cc); color: var(--info, #2a66cc); animation: sdPulse 1.4s ease-in-out infinite; }
+.sd-fnode.awaiting_review, .sd-fnode.awaiting_input { border-color: var(--warn, #d08700); color: var(--warn, #d08700); animation: sdPulse 1.9s ease-in-out infinite; }
+.sd-fnode.failed { border-color: var(--bad, #d23f3f); color: var(--bad, #d23f3f); animation: sdShake .5s ease-in-out; }
+.sd-fnode-cap { font-size: 10px; color: var(--muted, #888); white-space: nowrap; max-width: 60px; overflow: hidden; text-overflow: ellipsis; }
+@keyframes sdPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 40%, transparent); } 50% { box-shadow: 0 0 0 6px transparent; } }
+@keyframes sdDash { from { background-position: 0 0; } to { background-position: 200% 0; } }
+@keyframes sdShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
+@media (prefers-reduced-motion: reduce) { .sd-fnode, .sd-fnode-wrap.curlink::before { animation: none !important; } }
