@@ -74,8 +74,8 @@ export function cloudProviders() {
 export const connectionSchema = z.object({
   provider: z.string().trim().min(1).max(40),
   label: z.string().trim().min(1).max(80),
-  credentials: z.record(z.string()).default({}),
-  meta: z.record(z.string()).default({}),
+  credentials: z.record(z.string(), z.string()).default({}),
+  meta: z.record(z.string(), z.string()).default({}),
 });
 
 type Row = { id: string; project_id: string | null; provider: string; label: string; auth_enc: string | null; meta: Record<string, string>; status: string; status_note: string | null; last_checked_at: string | null; created_at: string };
