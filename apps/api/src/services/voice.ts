@@ -22,7 +22,7 @@ export const TTS_PROVIDERS: Record<string, Prov> = {
   amazon: { label: 'Amazon Polly', meta: [{ name: 'region', label: 'Region', placeholder: 'ap-south-1' }, { name: 'voice', label: 'Voice', placeholder: 'Kajal' }, { name: 'secret_key', label: 'Secret access key' }] },
   sarvam: { label: 'Sarvam AI (India)', madeInIndia: true, meta: [{ name: 'language_code', label: 'Language', placeholder: 'en-IN / hi-IN' }, { name: 'voice', label: 'Speaker', placeholder: 'meera' }, { name: 'model', label: 'Model', placeholder: 'bulbul:v1' }] },
   huggingface: { label: 'Hugging Face (open source)', meta: [{ name: 'model', label: 'TTS model', placeholder: 'facebook/mms-tts-eng' }] },
-  openai_compatible: { label: 'OpenAI-compatible / self-hosted', meta: [{ name: 'base_url', label: 'Base URL', placeholder: 'https://your-host/v1' }, { name: 'model', label: 'Model', placeholder: 'tts-1' }, { name: 'voice', label: 'Voice', placeholder: 'alloy' }] },
+  openai_compatible: { label: 'OpenAI-compatible / self-hosted', meta: [{ name: 'base_url', label: 'Base URL (no /v1 — added for you)', placeholder: 'https://your-host' }, { name: 'model', label: 'Model', placeholder: 'tts-1' }, { name: 'voice', label: 'Voice', placeholder: 'alloy' }] },
 };
 export const STT_PROVIDERS: Record<string, Prov> = {
   openai: { label: 'OpenAI Whisper', meta: [{ name: 'model', label: 'Model', placeholder: 'whisper-1 / gpt-4o-transcribe' }, { name: 'base_url', label: 'Base URL', placeholder: 'https://api.openai.com' }] },
@@ -31,7 +31,7 @@ export const STT_PROVIDERS: Record<string, Prov> = {
   azure: { label: 'Azure Speech (STT)', meta: [{ name: 'region', label: 'Region', placeholder: 'centralindia' }, { name: 'language', label: 'Language', placeholder: 'en-IN' }] },
   sarvam: { label: 'Sarvam AI (India)', madeInIndia: true, meta: [{ name: 'model', label: 'Model', placeholder: 'saarika:v2' }, { name: 'language', label: 'Language', placeholder: 'en-IN / hi-IN' }] },
   huggingface: { label: 'Hugging Face (open source)', meta: [{ name: 'model', label: 'ASR model', placeholder: 'openai/whisper-large-v3' }, { name: 'language', label: 'Language', placeholder: 'en-IN' }] },
-  openai_compatible: { label: 'OpenAI-compatible / self-hosted (Whisper)', meta: [{ name: 'base_url', label: 'Base URL', placeholder: 'https://your-host/v1' }, { name: 'model', label: 'Model', placeholder: 'whisper-1' }] },
+  openai_compatible: { label: 'OpenAI-compatible / self-hosted (Whisper)', meta: [{ name: 'base_url', label: 'Base URL (no /v1 — added for you)', placeholder: 'https://your-host' }, { name: 'model', label: 'Model', placeholder: 'whisper-1' }] },
 };
 
 export function voiceRegistry() {
