@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { del, get, post, postAudio, postBlob, upload } from '../../lib/api';
-import { localFor } from '../../lib/localai';
+import { localFor, localVisionText } from '../../lib/localai';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
@@ -484,6 +484,23 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [pendingText, setPendingText] = useState<string | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const ocrRef = useRef<HTMLInputElement>(null);
+  const hasLocalImg = typeof window !== 'undefined' && !!(localFor('ocr') || localFor('vision'));
+  const runLocalImage = async (file: File) => {
+    const ep = localFor('ocr') || localFor('vision');
+    if (!ep) { toast('Connect a local OCR or vision tool in Settings → Voice models first', true); return; }
+    setOcrBusy(true);
+    try {
+      const out = await localVisionText(ep, file, 'Extract all text from this image verbatim, preserving line breaks. Output only the text.');
+      if (out.trim()) setText((t) => (t ? `${t}\n${out.trim()}` : out.trim()));
+      else toast('No text found in the image', true);
+    } catch (e) {
+      toast((e as Error).message || 'Local OCR failed', true);
+    } finally {
+      setOcrBusy(false);
+    }
+  };
   const [files, setFiles] = useState<{ id: string; name: string }[]>([]);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -766,6 +783,14 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
           <button type="button" className={`btn ghost ${voiceNote.recording ? 'rec' : ''}`} disabled={busy || voiceNote.busy} onClick={voiceNote.toggle} title={voiceNote.recording ? 'Recording a voice note — tap to stop and transcribe' : 'Voice note → text (uses your configured speech-to-text model)'} aria-label="Voice note to text" aria-pressed={voiceNote.recording}>
             {voiceNote.busy ? '…' : voiceNote.recording ? '⏺' : '🗒️'}
           </button>
+        )}
+        {hasLocalImg && (
+          <>
+            <input ref={ocrRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void runLocalImage(f); if (ocrRef.current) ocrRef.current.value = ''; }} />
+            <button type="button" className="btn ghost" disabled={busy || ocrBusy} onClick={() => ocrRef.current?.click()} title="Read text from an image with your local OCR / vision model" aria-label="Image to text (local)">
+              {ocrBusy ? '…' : '🔍'}
+            </button>
+          </>
         )}
         {speech.supported && (
           <button type="button" className={`btn ghost ${speech.on ? 'on' : ''}`} onClick={() => speech.setOn((v) => !v)} title={speech.on ? 'Reading replies aloud — tap to mute' : 'Read replies aloud'} aria-label="Read replies aloud" aria-pressed={speech.on}>
