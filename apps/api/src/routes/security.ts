@@ -55,7 +55,7 @@ export const securityRoutes = new Hono<AppEnv>()
         [c.var.tenant.id],
       );
       const sec = (t?.security ?? {}) as SecurityPolicy;
-      return { policy: { requireMfa: sec.requireMfa === true, ipAllowlist: sec.ipAllowlist ?? [], countries: sec.countries ?? [] }, stats };
+      return { policy: { requireMfa: sec.requireMfa === true, ipAllowlist: sec.ipAllowlist ?? [], countries: sec.countries ?? [], idleLogoutMin: typeof sec.idleLogoutMin === 'number' ? sec.idleLogoutMin : null }, stats };
     });
     return c.json({ ...out, mailer: !!c.env.RESEND_API_KEY, you: { ip: requestIp(c.env, (n) => c.req.header(n)), country: c.req.header('cf-ipcountry') ?? null } });
   })
@@ -72,6 +72,7 @@ export const securityRoutes = new Hono<AppEnv>()
           .array(z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, 'Use two-letter country codes such as IN'))
           .max(60)
           .optional(),
+        idleLogoutMin: z.number().int().min(0).max(240).optional(),
       })
       .parse(await c.req.json());
     if (b.requireMfa && !c.var.principal.user.mfaEnabled) throw badRequest('Turn on two-factor sign-in for your own account first, so you are not locked out');

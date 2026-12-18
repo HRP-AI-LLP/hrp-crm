@@ -188,6 +188,7 @@ export async function readMeta(tx: Tx, tenant: TenantInfo): Promise<TenantMeta> 
         requireMfa: version?.security?.requireMfa === true,
         ipAllowlist: Array.isArray(version?.security?.ipAllowlist) ? (version!.security!.ipAllowlist as string[]) : [],
         countries: Array.isArray(version?.security?.countries) ? (version!.security!.countries as string[]) : [],
+        idleLogoutMin: typeof version?.security?.idleLogoutMin === 'number' ? (version!.security!.idleLogoutMin as number) : null,
       },
     },
     objects: objectMetas,

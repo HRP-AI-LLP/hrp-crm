@@ -19,7 +19,7 @@ export function SecurityPolicyTab() {
   const { data } = useQuery({
     queryKey: ['admin-security'],
     queryFn: () =>
-      get<{ policy: { requireMfa: boolean; ipAllowlist: string[]; countries: string[] }; stats: { users: number; mfa: number; invited: number }; mailer: boolean; you: { ip: string | null; country: string | null } }>('/api/admin/security'),
+      get<{ policy: { requireMfa: boolean; ipAllowlist: string[]; countries: string[]; idleLogoutMin: number | null }; stats: { users: number; mfa: number; invited: number }; mailer: boolean; you: { ip: string | null; country: string | null } }>('/api/admin/security'),
   });
   if (!data) return <Spinner />;
   const pct = data.stats.users ? Math.round((data.stats.mfa / data.stats.users) * 100) : 0;
@@ -70,6 +70,32 @@ export function SecurityPolicyTab() {
                 </div>
               )}
             </span>
+          </label>
+          <hr className="sep" />
+          <label className="stack" style={{ gap: 4 }}>
+            <b>Automatically sign out after inactivity</b>
+            <div className="muted small">Idle sessions end on their own to save database and server cost. Sessions never end while a task is running, and a person can still sign back in. 0 turns it off.</div>
+            <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+              <input
+                type="number"
+                min={0}
+                max={240}
+                defaultValue={data.policy.idleLogoutMin ?? 5}
+                style={{ width: 100 }}
+                onBlur={async (e) => {
+                  const v = Math.max(0, Math.min(240, Math.round(Number(e.target.value) || 0)));
+                  try {
+                    await put('/api/admin/security', { idleLogoutMin: v });
+                    toast(v === 0 ? 'Automatic sign-out is off' : `People are signed out after ${v} min idle`);
+                    qc.invalidateQueries({ queryKey: ['admin-security'] });
+                  } catch (err) {
+                    toast((err as Error).message, true);
+                  }
+                }}
+                aria-label="Minutes of inactivity before sign-out"
+              />
+              <span className="muted small">minutes of inactivity (0 = never)</span>
+            </div>
           </label>
           <hr className="sep" />
           <div>

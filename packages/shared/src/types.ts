@@ -91,6 +91,8 @@ export interface SecurityPolicy {
   ipAllowlist?: string[];
   /** ISO-3166 alpha-2 country codes access is allowed from (empty = anywhere) */
   countries?: string[];
+  /** minutes of inactivity before a session is auto signed out (0 or absent = never) */
+  idleLogoutMin?: number;
 }
 
 export interface MeResponse {

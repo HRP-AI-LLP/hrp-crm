@@ -427,7 +427,7 @@ export const authRoutes = new Hono<AppEnv>()
       tenant: { id: c.var.tenant.id, slug: c.var.tenant.slug, name: c.var.tenant.name },
       permissions: p.permissions,
       impersonating: c.var.impersonatedBy ?? null,
-      security: { mfaEnabled: !!p.user.mfaEnabled, mfaRequired: !!c.var.meta.tenant.security?.requireMfa },
+      security: { mfaEnabled: !!p.user.mfaEnabled, mfaRequired: !!c.var.meta.tenant.security?.requireMfa, idleLogoutMin: (c.var.meta.tenant.security as { idleLogoutMin?: number | null } | undefined)?.idleLogoutMin ?? null },
     });
   })
 

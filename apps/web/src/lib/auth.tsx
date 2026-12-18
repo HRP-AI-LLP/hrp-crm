@@ -12,7 +12,7 @@ export interface Me {
   impersonating?: { id: string; name: string } | null;
   tenant: { id: string; slug: string; name: string };
   permissions: EffectivePermissions;
-  security?: { mfaEnabled: boolean; mfaRequired: boolean };
+  security?: { mfaEnabled: boolean; mfaRequired: boolean; idleLogoutMin?: number | null };
 }
 
 export type LoginResult = { ok: true } | { mfaChallenge: string };
@@ -91,7 +91,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // The window is configurable via localStorage 'idle-logout-min' (default 5 minutes; 0 disables).
   useEffect(() => {
     if (!me) return;
-    const minutes = Number(localStorage.getItem('idle-logout-min') ?? '5');
+    const override = localStorage.getItem('idle-logout-min'); // optional per-device override
+    const adminMin = me.security?.idleLogoutMin; // workspace setting (Settings → Security)
+    const minutes = override != null && override !== '' ? Number(override) : typeof adminMin === 'number' ? adminMin : 5;
     if (!Number.isFinite(minutes) || minutes <= 0) return;
     const timeoutMs = Math.max(1, minutes) * 60_000;
     idleAt.current = Date.now(); // start the clock fresh now (e.g. right after login), never from before
