@@ -51,6 +51,16 @@ export const CLOUD_PROVIDERS: Record<string, { label: string; fields: Field[] }>
     { name: 'api_token', label: 'API token', secret: true, required: true },
     { name: 'team_id', label: 'Team ID' },
   ] },
+  github: { label: 'GitHub', fields: [
+    { name: 'token', label: 'Personal access token (repo scope)', secret: true, required: true },
+    { name: 'owner', label: 'Org or user (blank = your account)' },
+    { name: 'base_url', label: 'API base URL (GitHub Enterprise)', placeholder: 'https://api.github.com' },
+  ] },
+  gitlab: { label: 'GitLab', fields: [
+    { name: 'token', label: 'Personal access token (api scope)', secret: true, required: true },
+    { name: 'namespace_id', label: 'Namespace / group ID (blank = your namespace)' },
+    { name: 'base_url', label: 'Base URL (self-managed)', placeholder: 'https://gitlab.com' },
+  ] },
   other: { label: 'Other / custom', fields: [
     { name: 'endpoint', label: 'API endpoint' },
     { name: 'token', label: 'Token / key', secret: true },
@@ -125,4 +135,62 @@ export async function connectionCredentials(ctx: RecordCtx, env: Env, connId: st
     }
   }
   return { provider: r.provider, label: r.label, meta: r.meta ?? {}, secret };
+}
+
+
+export const createRepoSchema = z.object({
+  connectionId: z.string().uuid(),
+  name: z.string().trim().min(1).max(100),
+  visibility: z.enum(['private', 'public', 'internal']).default('private'),
+  description: z.string().trim().max(500).optional(),
+  link: z.boolean().default(true),
+});
+
+/** Create a real GitHub/GitLab repository using a stored connection, then (GitHub) link it to the project. */
+export async function createRepository(ctx: RecordCtx, env: Env, projectId: string, input: z.infer<typeof createRepoSchema>) {
+  await projectAccess(ctx, projectId, 'manage');
+  const conn = await connectionCredentials(ctx, env, input.connectionId);
+  const name = input.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+  if (!name) throw badRequest('Give a valid repository name (letters, numbers, dot, dash, underscore)');
+
+  if (conn.provider === 'github') {
+    const token = conn.secret.token;
+    const owner = (conn.meta.owner || '').trim();
+    const base = (conn.meta.base_url || 'https://api.github.com').replace(/\/+$/, '');
+    const url = owner ? `${base}/orgs/${encodeURIComponent(owner)}/repos` : `${base}/user/repos`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'SanchalanOS', 'X-GitHub-Api-Version': '2022-11-28', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, private: input.visibility !== 'public', description: input.description || undefined, auto_init: true }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok) throw badRequest(`GitHub: ${data?.message || `HTTP ${res.status}`}${data?.errors ? ` (${JSON.stringify(data.errors)})` : ''}`);
+    const repo = { provider: 'github' as const, fullName: String(data.full_name), url: String(data.html_url), cloneUrl: String(data.clone_url), defaultBranch: String(data.default_branch || 'main') };
+    let linked = false;
+    if (input.link) {
+      try {
+        const cp = await import('./it/codepolicy');
+        await cp.addRepo(ctx, projectId, { provider: 'github', repo: repo.fullName, defaultBranch: repo.defaultBranch, policy: 'off' });
+        linked = true;
+      } catch {
+        /* linking is best-effort (e.g. the project already has a repo) */
+      }
+    }
+    return { ...repo, linked };
+  }
+
+  if (conn.provider === 'gitlab') {
+    const token = conn.secret.token;
+    const base = (conn.meta.base_url || 'https://gitlab.com').replace(/\/+$/, '');
+    const visibility = input.visibility === 'public' ? 'public' : input.visibility === 'internal' ? 'internal' : 'private';
+    const body: Record<string, unknown> = { name, path: name, visibility, initialize_with_readme: true };
+    if (conn.meta.namespace_id) body.namespace_id = Number(conn.meta.namespace_id);
+    if (input.description) body.description = input.description;
+    const res = await fetch(`${base}/api/v4/projects`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok) throw badRequest(`GitLab: ${data?.message ? JSON.stringify(data.message) : `HTTP ${res.status}`}`);
+    return { provider: 'gitlab' as const, fullName: String(data.path_with_namespace), url: String(data.web_url), cloneUrl: String(data.http_url_to_repo), defaultBranch: String(data.default_branch || 'main'), linked: false };
+  }
+
+  throw badRequest('That connection is not a GitHub or GitLab connection');
 }

@@ -703,6 +703,35 @@ function CloudManage({ pid, providers, items, onClose, onChange }: { pid: string
   const [busy, setBusy] = useState(false);
   const prov = providers.find((p) => p.key === provider);
   const fields: Json[] = prov?.fields ?? [];
+  const gitConns = items.filter((c) => ['github', 'gitlab'].includes(c.provider));
+  const [rConn, setRConn] = useState('');
+  const [rName, setRName] = useState('');
+  const [rVis, setRVis] = useState<'private' | 'public' | 'internal'>('private');
+  const [rBusy, setRBusy] = useState(false);
+  const createRepo = async () => {
+    const conn = gitConns.find((c) => c.id === (rConn || gitConns[0]?.id));
+    if (!conn) {
+      toast('Add a GitHub or GitLab connection first', true);
+      return;
+    }
+    if (!rName.trim()) {
+      toast('Give the repository a name', true);
+      return;
+    }
+    if (!confirm(`Create a real ${conn.provider} repository "${rName.trim()}" (${rVis}) in the connected account?`)) return;
+    setRBusy(true);
+    try {
+      const res = await post<{ url: string; fullName: string; linked: boolean }>(`/api/v1/sdlc/projects/${pid}/repos/create`, { connectionId: conn.id, name: rName.trim(), visibility: rVis });
+      toast(`Created ${res.fullName}${res.linked ? ' and linked to this project' : ''}`);
+      setRName('');
+      window.open(res.url, '_blank', 'noopener');
+      onChange();
+    } catch (e) {
+      toast((e as Error).message || 'Could not create the repository', true);
+    } finally {
+      setRBusy(false);
+    }
+  };
 
   const add = async () => {
     if (!label.trim()) {
@@ -759,6 +788,29 @@ function CloudManage({ pid, providers, items, onClose, onChange }: { pid: string
             <input key={f.name} type={f.secret ? 'password' : 'text'} value={vals[f.name] ?? ''} onChange={(e) => setVals((v) => ({ ...v, [f.name]: e.target.value }))} placeholder={`${f.label}${f.required ? ' *' : ''}${f.placeholder ? ` (${f.placeholder})` : ''}`} autoComplete="off" style={{ width: '100%', boxSizing: 'border-box' }} />
           ))}
           <div><button type="button" className="btn primary sm" disabled={busy} onClick={add}>Add connection</button></div>
+        </div>
+        <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <div className="small muted">Create a repository — you confirm first, then it is created in the connected GitHub / GitLab account (GitHub repos link to this project automatically).</div>
+          {gitConns.length === 0 ? (
+            <div className="small muted">Add a GitHub or GitLab connection above first.</div>
+          ) : (
+            <>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <select value={rConn || gitConns[0]!.id} onChange={(e) => setRConn(e.target.value)} aria-label="Git connection">
+                  {gitConns.map((c) => (
+                    <option key={c.id} value={c.id}>{c.label} · {c.provider}</option>
+                  ))}
+                </select>
+                <input value={rName} onChange={(e) => setRName(e.target.value)} placeholder="repository-name" style={{ flex: 1, minWidth: 160 }} />
+                <select value={rVis} onChange={(e) => setRVis(e.target.value as 'private' | 'public' | 'internal')} aria-label="Visibility">
+                  <option value="private">Private</option>
+                  <option value="internal">Internal</option>
+                  <option value="public">Public</option>
+                </select>
+              </div>
+              <div><button type="button" className="btn primary sm" disabled={rBusy} onClick={createRepo}>Create repository</button></div>
+            </>
+          )}
         </div>
       </div>
     </Modal>

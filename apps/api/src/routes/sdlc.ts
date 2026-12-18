@@ -54,6 +54,10 @@ export const sdlcRoutes = new Hono<AppEnv>()
     return c.json(await run(c, (ctx) => cc.createConnection(ctx, c.env, id(c), b)), 201);
   })
   .delete('/sdlc/cloud/:id', async (c) => c.json(await run(c, (ctx) => cc.deleteConnection(ctx, id(c)))))
+  .post('/sdlc/projects/:id/repos/create', async (c) => {
+    const b = cc.createRepoSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => cc.createRepository(ctx, c.env, id(c), b)), 201);
+  })
   .get('/sdlc/projects/:id/agents', async (c) => c.json(await run(c, (ctx) => sd.listProjectAgents(ctx, id(c)), true)))
   .post('/sdlc/projects/:id/agents', async (c) => {
     const b = sd.agentSchema.parse(await c.req.json());
