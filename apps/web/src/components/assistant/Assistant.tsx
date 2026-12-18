@@ -102,8 +102,15 @@ function ActionCard({ a, busy, onApprove, onReject }: { a: Json; busy: boolean; 
 const SR: any = typeof window !== 'undefined' ? (window as any).SpeechRecognition ?? (window as any).webkitSpeechRecognition : undefined;
 const SYNTH: SpeechSynthesis | undefined = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
 
-type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string; voiceMode: boolean; listenWindow: number };
-const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN', voiceMode: true, listenWindow: 15 };
+type AsstConfig = { name: string; wakeWord: string; voiceGender: 'male' | 'female'; lang: string; voiceMode: boolean; listenWindow: number; honorific: string };
+const ASST_DEFAULTS: AsstConfig = { name: 'Parth', wakeWord: 'parth', voiceGender: 'female', lang: 'en-IN', voiceMode: true, listenWindow: 15, honorific: '' };
+/** Prefix spoken text with the chosen honorific (Sir / Ma'am), so Parth addresses the person like a real assistant. */
+const honorificPrefix = (text: string, hon: string) => {
+  const t = text.trim();
+  if (!hon || !t) return t;
+  if (t.toLowerCase().startsWith(hon.toLowerCase())) return t;
+  return `${hon}, ${t}`;
+};
 
 /** Name, wake word and voice for the assistant — editable by the person, kept per browser. */
 function useAssistantConfig() {
@@ -364,9 +371,10 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
   const [lang, setLang] = useState(cfg.lang);
   const [voiceMode, setVoiceMode] = useState(cfg.voiceMode);
   const [listenWindow, setListenWindow] = useState(cfg.listenWindow);
+  const [honorific, setHonorific] = useState(cfg.honorific);
   const save = () => {
     const n = name.trim() || 'Parth';
-    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang, voiceMode, listenWindow: Math.max(3, Math.min(120, Number(listenWindow) || 15)) });
+    update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang, voiceMode, listenWindow: Math.max(3, Math.min(120, Number(listenWindow) || 15)), honorific });
     onClose();
   };
   const test = () => {
@@ -384,6 +392,14 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
         <label className="stack" style={{ gap: 4 }}>
           <span className="small muted">Name</span>
           <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Parth" style={{ width: '100%', boxSizing: 'border-box' }} />
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Address you as — Parth uses this in its greeting and every reply</span>
+          <select value={honorific} onChange={(e) => setHonorific(e.target.value)}>
+            <option value="">No title (use my name)</option>
+            <option value="Sir">Sir</option>
+            <option value="Ma'am">Ma'am</option>
+          </select>
         </label>
         <label className="stack" style={{ gap: 4 }}>
           <span className="small muted">Wake word — what you say to summon it (defaults to the name)</span>
@@ -577,7 +593,7 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
         const h = new Date().getHours();
         const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
         const name = me?.user.fullName?.trim().split(/\s+/)[0] || '';
-        speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
+        speech.speak(cfg.honorific ? `${part}, ${cfg.honorific}. How can I help you?` : name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
         return;
       }
       void send(cmd);
@@ -823,7 +839,7 @@ export function AssistantLauncher() {
     const h = new Date().getHours();
     const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
     const name = me?.user.fullName?.trim().split(/\s+/)[0] || '';
-    speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
+    speech.speak(cfg.honorific ? `${part}, ${cfg.honorific}. How can I help you?` : name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
   };
   const runCommand = async (cmd: string) => {
     setHeard('');
@@ -841,7 +857,7 @@ export function AssistantLauncher() {
       const reply = last?.content ? String(last.content) : "I didn't get a response — please try again.";
       const goto = (last?.data as { goto?: string } | undefined)?.goto;
       if (goto && typeof goto === 'string' && goto.startsWith('/') && !goto.startsWith('//')) nav(goto);
-      speech.speak(reply);
+      speech.speak(honorificPrefix(reply, cfg.honorific));
     } catch {
       speech.speak('Sorry, something went wrong.');
     } finally {
