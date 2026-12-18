@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { del, get, post, postAudio, postBlob, upload } from '../../lib/api';
 import { localChat, localFor, localImage, localVideo, localVisionText } from '../../lib/localai';
+import { parthDiagnostics, parthLog } from '../../lib/parthlog';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
@@ -167,14 +168,15 @@ function scriptLang(text: string): string | null {
 async function ensureMicAccess() {
   try {
     const srOk = typeof window !== 'undefined' && ('SpeechRecognition' in window || 'webkitSpeechRecognition' in window);
-    if (!srOk || !navigator.mediaDevices?.getUserMedia) return;
+    if (!srOk || !navigator.mediaDevices?.getUserMedia) { parthLog('mic:unsupported', { srOk, getUserMedia: !!navigator.mediaDevices?.getUserMedia }); return; }
     try {
       const st = await (navigator.permissions as { query?: (d: { name: PermissionName }) => Promise<PermissionStatus> } | undefined)?.query?.({ name: 'microphone' as PermissionName });
-      if (st && (st.state === 'granted' || st.state === 'denied')) return; // already decided — don't nag
+      if (st && (st.state === 'granted' || st.state === 'denied')) { parthLog('mic:already', { state: st.state }); return; } // already decided — don't nag
     } catch { /* Permissions API or the 'microphone' name is unsupported here */ }
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach((t) => t.stop());
-  } catch { /* the person dismissed or blocked it */ }
+    parthLog('mic:granted');
+  } catch (e) { parthLog('mic:denied', { error: (e as Error)?.name || String(e) }); }
 }
 
 /** Small Levenshtein distance, so a wake word misheard by speech recognition (Parth -> part/path) still wakes it. */
@@ -353,7 +355,9 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   useEffect(() => {
+    if (!SR) parthLog('hf:no-recognition');
     if (!SR || !active) return;
+    parthLog('hf:activate', { lang });
     let stopped = false;
     let running = false;
     let rec: any = null;
@@ -362,28 +366,28 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
       rec.lang = lang || navigator.language || 'en-IN';
       rec.continuous = true;
       rec.interimResults = true;
-      rec.onstart = () => { running = true; };
+      rec.onstart = () => { running = true; parthLog('hf:listening'); };
       rec.onresult = (e: any) => {
-        if (pausedRef.current) return;
+        if (pausedRef.current) { parthLog('hf:drop-busy'); return; }
         let interim = '';
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const r = e.results[i];
           if (r.isFinal) {
             const t = String(r[0].transcript).trim();
-            if (t) onUttRef.current(t);
+            if (t) { parthLog('hf:final', { text: t }); onUttRef.current(t); }
           } else interim += r[0].transcript;
         }
         if (interim.trim() && onPartRef.current) onPartRef.current(interim.trim());
       };
-      rec.onend = () => { running = false; };
-      rec.onerror = () => { running = false; };
-      try { rec.start(); } catch { /* retried by the watchdog */ }
+      rec.onend = () => { running = false; parthLog('hf:end'); };
+      rec.onerror = (e: any) => { running = false; parthLog('hf:error', { error: (e && e.error) || String(e) }); };
+      try { rec.start(); } catch (e) { parthLog('hf:start-throw', { error: String(e) }); }
     };
     make();
     // Chrome often stops continuous recognition (after a pause, TTS, or an error); keep it alive
     const wd = setInterval(() => {
       if (stopped || running) return;
-      try { rec.start(); } catch { try { make(); } catch { /* noop */ } }
+      try { rec.start(); parthLog('hf:watchdog-restart'); } catch { parthLog('hf:watchdog-remake'); try { make(); } catch { /* noop */ } }
     }, 1200);
     return () => { stopped = true; clearInterval(wd); try { rec && rec.stop(); } catch { /* noop */ } };
   }, [active, lang]);
@@ -398,6 +402,7 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
   const [voiceMode, setVoiceMode] = useState(cfg.voiceMode);
   const [listenWindow, setListenWindow] = useState(cfg.listenWindow);
   const [honorific, setHonorific] = useState(cfg.honorific);
+  const settingsToast = useToast();
   const save = () => {
     const n = name.trim() || 'Parth';
     update({ name: n, wakeWord: (wake.trim() || n).toLowerCase(), voiceGender: gender, lang, voiceMode, listenWindow: Math.max(3, Math.min(120, Number(listenWindow) || 15)), honorific });
@@ -427,6 +432,12 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
             <option value="Ma'am">Ma'am</option>
           </select>
         </label>
+        <div className="stack" style={{ gap: 4, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <span className="small muted">Trouble with voice? Copy a diagnostics report (mic permission, recognition support, recent events) to share.</span>
+          <div>
+            <button type="button" className="btn ghost sm" onClick={async () => { try { await navigator.clipboard.writeText(await parthDiagnostics()); settingsToast('Voice diagnostics copied — paste it here for support'); } catch { settingsToast('Could not copy diagnostics', true); } }}>Copy voice diagnostics</button>
+          </div>
+        </div>
         <label className="stack" style={{ gap: 4 }}>
           <span className="small muted">Wake word — what you say to summon it (defaults to the name)</span>
           <input type="text" value={wake} onChange={(e) => setWake(e.target.value)} placeholder={name || 'parth'} style={{ width: '100%', boxSizing: 'border-box' }} />
@@ -924,6 +935,7 @@ export function AssistantLauncher() {
   const runCommand = async (cmd: string) => {
     setHeard('');
     setThinking(true);
+    parthLog('cmd:start', { cmd });
     try {
       const t = await post<Thread>('/api/v1/assistant/chat', { threadId: vThread.current, message: cmd, page: `${loc.pathname}${loc.search}` });
       vThread.current = t.thread.id;
@@ -937,8 +949,10 @@ export function AssistantLauncher() {
       const reply = last?.content ? String(last.content) : "I didn't get a response — please try again.";
       const goto = (last?.data as { goto?: string } | undefined)?.goto;
       if (goto && typeof goto === 'string' && goto.startsWith('/') && !goto.startsWith('//')) nav(goto);
+      parthLog('cmd:reply', { len: reply.length });
       speech.speak(honorificPrefix(reply, cfg.honorific));
-    } catch {
+    } catch (e) {
+      parthLog('cmd:error', { error: (e as Error)?.message || String(e) });
       speech.speak('Sorry, something went wrong.');
     } finally {
       setThinking(false);
@@ -947,6 +961,7 @@ export function AssistantLauncher() {
   // one continuous recognizer: wake word when idle, free conversation while the window is active
   const onUtterance = (said: string) => {
     const t = said.toLowerCase().trim();
+    parthLog('utterance', { said, active });
     if (active) {
       if (/\b(stop|bye|goodbye|exit|cancel|that'?s all|thanks|thank you|bas|band karo|ruk jao|chup)\b/.test(t) && t.split(/\s+/).length <= 4) {
         setActive(false);
@@ -968,6 +983,7 @@ export function AssistantLauncher() {
           return;
         }
       }
+      parthLog('route:command', { said });
       void runCommand(said);
       return;
     }
@@ -976,6 +992,7 @@ export function AssistantLauncher() {
     const raw = said.trim().split(/\s+/);
     const norm = raw.map((w) => w.toLowerCase().replace(/[^a-z0-9]/gi, ''));
     const idx = norm.findIndex((w) => w && (w === wake || (wake.length >= 4 && editDistance(w, wake) <= 1)));
+    parthLog('wake', { matched: idx !== -1, heard: said, wake });
     if (idx === -1) return;
     const cmd = raw.slice(idx + 1).join(' ').replace(/^[\s,.:!?-]+/, '').trim();
     setActive(true);
