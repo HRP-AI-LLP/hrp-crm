@@ -217,7 +217,7 @@ function useDictation(onText: (append: string) => void, lang: string) {
     if (!SR) return;
     if (listening) { try { recRef.current?.stop(); } catch { /* noop */ } return; }
     const rec = new SR();
-    rec.lang = lang || navigator.language || 'en-IN';
+    rec.lang = (!lang || lang === 'auto') ? (navigator.language || 'en-IN') : lang;
     rec.interimResults = false;
     rec.continuous = false;
     rec.onresult = (e: any) => {
@@ -381,7 +381,7 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
     let rec: any = null;
     const make = () => {
       rec = new SR();
-      rec.lang = lang || navigator.language || 'en-IN';
+      rec.lang = (!lang || lang === 'auto') ? (navigator.language || 'en-IN') : lang;
       rec.continuous = true;
       rec.interimResults = true;
       rec.onstart = () => { running = true; gotResult = false; setListening(true); parthLog('hf:listening'); };
@@ -492,8 +492,9 @@ function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: 
           <div className="small muted">Uses the voices your browser/device has installed, so the exact voice varies by device.</div>
         </div>
         <label className="stack" style={{ gap: 4 }}>
-          <span className="small muted">Language it listens in (replies match the language you speak)</span>
+          <span className="small muted">Language it listens in — replies match the language you speak. Auto-detect uses your speech-to-text model (Settings → Voice models); the browser\u2019s built-in recognizer needs one fixed language.</span>
           <select value={lang} onChange={(e) => setLang(e.target.value)}>
+            <option value="auto">Auto-detect (any language — needs a speech-to-text model)</option>
             <option value="en-IN">English / Hinglish (India)</option>
             <option value="hi-IN">Hindi (हिंदी)</option>
             <option value="mr-IN">Marathi (मराठी)</option>

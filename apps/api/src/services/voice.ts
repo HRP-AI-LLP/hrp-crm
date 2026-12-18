@@ -203,7 +203,9 @@ export async function transcribe(ctx: RecordCtx, env: Env, input: { audio: Array
 
 async function sttCall(provider: string, sec: Record<string, string>, meta: Record<string, string>, input: { audio: ArrayBuffer; contentType: string; lang?: string }): Promise<string> {
   const key = sec.key ?? '';
-  const lang = meta.language || input.lang || 'en-IN';
+  // '' => let the provider auto-detect the spoken language (Whisper, Sarvam saarika, Deepgram, HF).
+  // A provider configured with a fixed language (meta.language) still wins; a caller 'auto' means detect.
+  const lang = meta.language || (input.lang && input.lang !== 'auto' ? input.lang : '');
   const blob = new Blob([input.audio], { type: input.contentType || 'audio/webm' });
   if (provider === 'openai' || provider === 'openai_compatible') {
     const base = (meta.base_url || (provider === 'openai' ? 'https://api.openai.com' : '')).replace(/\/+$/, '');
@@ -218,14 +220,14 @@ async function sttCall(provider: string, sec: Record<string, string>, meta: Reco
   }
   if (provider === 'deepgram') {
     const qs = new URLSearchParams({ model: meta.model || 'nova-2', smart_format: 'true' });
-    if (lang) qs.set('language', lang);
+    if (lang) qs.set('language', lang); else qs.set('detect_language', 'true');
     const res = await fetch(`https://api.deepgram.com/v1/listen?${qs}`, { method: 'POST', headers: { Authorization: `Token ${key}`, 'Content-Type': input.contentType || 'audio/webm' }, body: input.audio });
     const j = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) throw new Error(j?.err_msg || j?.error || `HTTP ${res.status}`);
     return j?.results?.channels?.[0]?.alternatives?.[0]?.transcript || '';
   }
   if (provider === 'google') {
-    const res = await fetch(`https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config: { languageCode: lang, encoding: 'WEBM_OPUS', sampleRateHertz: 48000, enableAutomaticPunctuation: true }, audio: { content: b64enc(new Uint8Array(input.audio)) } }) });
+    const res = await fetch(`https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config: { languageCode: lang || 'en-IN', encoding: 'WEBM_OPUS', sampleRateHertz: 48000, enableAutomaticPunctuation: true }, audio: { content: b64enc(new Uint8Array(input.audio)) } }) });
     const j = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
     return (j?.results || []).map((r: any) => r?.alternatives?.[0]?.transcript || '').join(' ').trim();
@@ -233,7 +235,7 @@ async function sttCall(provider: string, sec: Record<string, string>, meta: Reco
   if (provider === 'azure') {
     const region = meta.region;
     if (!region) throw new Error('region required');
-    const res = await fetch(`https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${encodeURIComponent(lang)}`, { method: 'POST', headers: { 'Ocp-Apim-Subscription-Key': key, 'Content-Type': input.contentType || 'audio/webm; codecs=opus', Accept: 'application/json' }, body: input.audio });
+    const res = await fetch(`https://${region}.stt.speech.microsoft.com/speech/recognition/conversation/cognitiveservices/v1?language=${encodeURIComponent(lang || 'en-IN')}`, { method: 'POST', headers: { 'Ocp-Apim-Subscription-Key': key, 'Content-Type': input.contentType || 'audio/webm; codecs=opus', Accept: 'application/json' }, body: input.audio });
     const j = (await res.json().catch(() => ({}))) as { DisplayText?: string; RecognitionStatus?: string };
     if (!res.ok) throw new Error(`HTTP ${res.status} ${j.RecognitionStatus || ''}`);
     return j.DisplayText || '';
@@ -242,7 +244,7 @@ async function sttCall(provider: string, sec: Record<string, string>, meta: Reco
     const fd = new FormData();
     fd.append('file', blob, 'audio.webm');
     fd.append('model', meta.model || 'saarika:v2');
-    if (lang) fd.append('language_code', lang);
+    fd.append('language_code', lang || 'unknown'); // 'unknown' => Sarvam auto-detects the language
     const res = await fetch('https://api.sarvam.ai/speech-to-text', { method: 'POST', headers: { 'api-subscription-key': key }, body: fd });
     const j = (await res.json().catch(() => ({}))) as { transcript?: string; error?: string };
     if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
