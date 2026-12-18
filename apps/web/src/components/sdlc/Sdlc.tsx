@@ -598,7 +598,10 @@ function LivePreview({ run, steps, canAct }: { run: Json; steps: Json[]; canAct:
     <div className="panel sd-preview">
       <div className="panel-body stack" style={{ gap: 10 }}>
         <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <h3 style={{ margin: 0 }}>Live preview</h3>
+          <span className="row" style={{ gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0 }}>Live preview</h3>
+            {run.project_id && <a className="link-btn small" href={`/projects/${run.project_id}?s_project=agent`}>Code &amp; implementation →</a>}
+          </span>
           {url && !editing && (
             <span className="row" style={{ gap: 6 }}>
               <button type="button" className={`btn sm ${device === 'desktop' ? '' : 'ghost'}`} onClick={() => setDevice('desktop')}>Desktop</button>

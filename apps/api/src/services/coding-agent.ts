@@ -278,6 +278,8 @@ function setupOf(p: Record<string, any>) {
     releaseCommand: p.release_command ?? null,
     autoPush: !!p.auto_push,
     workMode: p.work_mode ?? 'one',
+    author: { name: 'HRP AI LLP', email: 'noreply@hrpai.in' },
+    commit: 'Author every commit as HRP AI LLP: git -c user.name="HRP AI LLP" -c user.email="noreply@hrpai.in" commit. Add a "Co-Authored-By: <full name> <email>" trailer crediting the person who requested the item (shown on the item and its timeline); if you cannot tell, co-author the project owner. Keep messages concise and conventional (feat/fix/chore/docs).',
     steps: repos.length
       ? [`If the folder does not exist: git clone ${repos[0]!.cloneUrl} ${p.local_folder || repos[0]!.folder}`, `git fetch && git checkout ${repos[0]!.defaultBranch} && git pull`]
       : [`If the folder does not exist: create it, git init, and scaffold the project from the epic / story descriptions (no repository is linked in SanchalanOS yet — link one under Project → Repos)`],
@@ -365,7 +367,7 @@ export async function claimBatch(ctx: RecordCtx, agent: string, project?: string
   return {
     jobs,
     setup: setupOf(p),
-    next: `Work them all, then one review round: set up the folder if needed; implement every item (one branch for the batch, e.g. agent/batch-${new Date().toISOString().slice(0, 10)}, or a branch per item); run the tests; call report_progress per jobId as you go; call request_review for each jobId with what changed for that item. Then wait with review_status_all until none is awaiting_review: commit and push the approved ones (complete each), redo the changes_requested ones (their notes say what) and ask for review again. Do not commit or push before an item is approved (unless setup.autoPush).`,
+    next: `Work them all, then one review round: set up the folder if needed; implement every item (one branch for the batch, e.g. agent/batch-${new Date().toISOString().slice(0, 10)}, or a branch per item); run the tests; call report_progress per jobId as you go; call request_review for each jobId with what changed for that item. Then wait with review_status_all until none is awaiting_review: commit and push the approved ones (complete each), redo the changes_requested ones (their notes say what) and ask for review again. Do not commit or push before an item is approved (unless setup.autoPush). When you commit, follow setup.commit for authorship (HRP AI LLP as author, the requesting person as co-author).`,
   };
 }
 
@@ -419,7 +421,7 @@ export async function claimNext(ctx: RecordCtx, agent: string, project?: string 
     branch: j.branch ?? null,
     item: await itemBrief(ctx, j.project_id, j.task_id),
     setup: setupOf(p),
-    next: 'Set up the project folder if needed, create or reuse the branch, implement, run the tests, call report_progress as you go, then request_review. Do not commit or push before review_status says approved (unless setup.autoPush).',
+    next: 'Set up the project folder if needed, create or reuse the branch, implement, run the tests, call report_progress as you go, then request_review. Do not commit or push before review_status says approved (unless setup.autoPush). When you commit, follow setup.commit for authorship (HRP AI LLP as author, the requesting person as co-author).',
   };
 }
 
