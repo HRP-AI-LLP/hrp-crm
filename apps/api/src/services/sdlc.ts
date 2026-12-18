@@ -434,6 +434,17 @@ export async function listRuns(ctx: RecordCtx, projectId: string | null) {
   return out;
 }
 
+export const previewSchema = z.object({ url: z.string().trim().max(2000).nullish(), kind: z.enum(['web', 'mobile', 'static']).nullish() });
+
+/** Point the run's live preview at where the app is running (dev server or a deployed URL). */
+export async function setPreview(ctx: RecordCtx, runId: string, input: z.infer<typeof previewSchema>) {
+  await runFor(ctx, runId, 'member');
+  const url = input.url?.trim() || null;
+  if (url && !/^https?:\/\//i.test(url)) throw badRequest('Enter a full http(s) preview URL');
+  await ctx.tx.query(`update sdlc_runs set preview_url = $3, preview_kind = $4, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId, url, input.kind ?? null]);
+  return { ok: true, previewUrl: url, previewKind: input.kind ?? null };
+}
+
 export async function getRun(ctx: RecordCtx, runId: string) {
   const run = await runFor(ctx, runId);
   const steps = await ctx.tx.query<Record<string, any>>(

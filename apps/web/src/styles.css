@@ -1884,3 +1884,11 @@ a.rc-ref:hover { border-color: var(--accent); }
 @keyframes sdDash { from { background-position: 0 0; } to { background-position: 200% 0; } }
 @keyframes sdShake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-2px); } 75% { transform: translateX(2px); } }
 @media (prefers-reduced-motion: reduce) { .sd-fnode, .sd-fnode-wrap.curlink::before { animation: none !important; } }
+
+/* ── AI delivery: live app preview ─────────────────────────────── */
+.sd-preview { margin: 14px 0; }
+.sd-pv-frame { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: #fff; }
+.sd-pv-frame iframe { border: 0; width: 100%; display: block; }
+.sd-pv-frame.desktop iframe { height: 600px; }
+.sd-pv-frame.mobile { max-width: 390px; margin: 0 auto; box-shadow: 0 2px 16px rgba(0,0,0,.12); }
+.sd-pv-frame.mobile iframe { height: 720px; }

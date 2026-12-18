@@ -93,6 +93,10 @@ export const sdlcRoutes = new Hono<AppEnv>()
     return c.json(await run(c, (ctx) => sd.bulkSteps(ctx, id(c), b.action, b.stepIds)));
   })
   .post('/sdlc/runs/:id/cancel', async (c) => c.json(await run(c, (ctx) => sd.cancelRun(ctx, id(c)))))
+  .put('/sdlc/runs/:id/preview', async (c) => {
+    const b = sd.previewSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => sd.setPreview(ctx, id(c), b)));
+  })
   .post('/sdlc/runs/:id/resume', async (c) => {
     const b = z.object({ action: z.enum(['stop', 'continue']), redo: z.array(z.string().uuid()).max(50).optional() }).parse(await c.req.json());
     const r = await run(c, (ctx) => sd.resumePausedRun(ctx, id(c), b.action, b.redo ?? []));

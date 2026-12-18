@@ -470,6 +470,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         steps.length > 0 && (
           <>
             {['planning', 'running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <PipelineFlow steps={steps} status={run.status} current={current?.id} />}
+            {(steps.some((s) => s.kind === 'code') || run.preview_url) && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
               {data.canAct && pending.length > 0 && (
@@ -545,6 +546,103 @@ function PipelineFlow({ steps, status, current }: { steps: Json[]; status: strin
             </div>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function LivePreview({ run, steps, canAct }: { run: Json; steps: Json[]; canAct: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const url: string = run.preview_url ?? '';
+  const kind: string = run.preview_kind ?? 'web';
+  const [editing, setEditing] = useState(!url);
+  const [draft, setDraft] = useState(url);
+  const [dk, setDk] = useState<string>(kind || 'web');
+  const [device, setDevice] = useState<'desktop' | 'mobile'>(kind === 'mobile' ? 'mobile' : 'desktop');
+  const [fb, setFb] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const save = async (next?: string) => {
+    const value = next !== undefined ? next : draft;
+    setBusy(true);
+    try {
+      await put(`/api/v1/sdlc/runs/${run.id}/preview`, { url: value.trim() || null, kind: value.trim() ? dk : null });
+      await qc.invalidateQueries({ queryKey: ['sdlc-run', run.id] });
+      if (value.trim()) { setEditing(false); setDevice(dk === 'mobile' ? 'mobile' : 'desktop'); } else setDraft('');
+    } catch {
+      toast('Could not save the preview URL', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const codeStep = [...steps].reverse().find((s) => s.kind === 'code' && ['awaiting_review', 'approved'].includes(s.status));
+  const sendFeedback = async () => {
+    if (!fb.trim() || !codeStep) return;
+    setBusy(true);
+    try {
+      await post(`/api/v1/sdlc/steps/${codeStep.id}/review`, { verdict: 'changes', note: fb.trim() });
+      await qc.invalidateQueries({ queryKey: ['sdlc-run', run.id] });
+      setFb('');
+      toast('Sent to the coding agent');
+    } catch {
+      toast('Could not send that feedback', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="panel sd-preview">
+      <div className="panel-body stack" style={{ gap: 10 }}>
+        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+          <h3 style={{ margin: 0 }}>Live preview</h3>
+          {url && !editing && (
+            <span className="row" style={{ gap: 6 }}>
+              <button type="button" className={`btn sm ${device === 'desktop' ? '' : 'ghost'}`} onClick={() => setDevice('desktop')}>Desktop</button>
+              <button type="button" className={`btn sm ${device === 'mobile' ? '' : 'ghost'}`} onClick={() => setDevice('mobile')}>Mobile</button>
+              <a className="btn sm" href={url} target="_blank" rel="noreferrer">Open in new tab</a>
+              {canAct && <button type="button" className="btn sm ghost" onClick={() => { setDraft(url); setEditing(true); }}>Change URL</button>}
+            </span>
+          )}
+        </div>
+
+        {url && !editing ? (
+          <>
+            <div className={`sd-pv-frame ${device}`}>
+              <iframe title="App preview" src={url} sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals" />
+            </div>
+            <p className="small muted">Interact with it here. If a page refuses to embed (some sites block framing), use "Open in new tab".</p>
+            {codeStep ? (
+              <div className="stack" style={{ gap: 6 }}>
+                <label className="small muted">Tell the coding agent what's good or wrong \u2014 it reworks the code with your note</label>
+                <textarea value={fb} onChange={(e) => setFb(e.target.value)} rows={2} placeholder="e.g. The invoice total doesn't update when I change the quantity; the login button is misaligned on mobile" style={{ width: '100%', boxSizing: 'border-box' }} />
+                <div><button type="button" className="btn primary sm" disabled={busy || !fb.trim()} onClick={sendFeedback}>Send feedback to the coding agent</button></div>
+              </div>
+            ) : (
+              <p className="small muted">Feedback to the coding agent opens up once there's a code step to send it to.</p>
+            )}
+          </>
+        ) : (
+          <div className="stack" style={{ gap: 8 }}>
+            <p className="small muted">See the app running and click through it here. Paste where it's running \u2014 a dev server (e.g. http://localhost:5173) or its deployed / preview URL. Once the provisioning &amp; deploy step is wired, this fills in automatically.</p>
+            {canAct ? (
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="https://preview.example.com" style={{ flex: 1, minWidth: 220 }} />
+                <select value={dk} onChange={(e) => setDk(e.target.value)} aria-label="Preview kind">
+                  <option value="web">Web app</option>
+                  <option value="mobile">Mobile app</option>
+                  <option value="static">Static site</option>
+                </select>
+                <button type="button" className="btn primary sm" disabled={busy || !draft.trim()} onClick={() => save()}>Show preview</button>
+                {url && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => save('')}>Clear</button>}
+              </div>
+            ) : (
+              <p className="small muted">A project member can set the preview URL.</p>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
