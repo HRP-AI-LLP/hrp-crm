@@ -360,13 +360,16 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
     parthLog('hf:activate', { lang });
     let stopped = false;
     let running = false;
+    let remake = false; // set when the recognizer must be rebuilt (aborted / network / stuck)
+    let fails = 0; // consecutive sessions that ended with no final result
+    let gotResult = false;
     let rec: any = null;
     const make = () => {
       rec = new SR();
       rec.lang = lang || navigator.language || 'en-IN';
       rec.continuous = true;
       rec.interimResults = true;
-      rec.onstart = () => { running = true; parthLog('hf:listening'); };
+      rec.onstart = () => { running = true; gotResult = false; parthLog('hf:listening'); };
       rec.onresult = (e: any) => {
         if (pausedRef.current) { parthLog('hf:drop-busy'); return; }
         let interim = '';
@@ -374,20 +377,35 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
           const r = e.results[i];
           if (r.isFinal) {
             const t = String(r[0].transcript).trim();
-            if (t) { parthLog('hf:final', { text: t }); onUttRef.current(t); }
+            if (t) { gotResult = true; fails = 0; parthLog('hf:final', { text: t }); onUttRef.current(t); }
           } else interim += r[0].transcript;
         }
         if (interim.trim() && onPartRef.current) onPartRef.current(interim.trim());
       };
-      rec.onend = () => { running = false; parthLog('hf:end'); };
-      rec.onerror = (e: any) => { running = false; parthLog('hf:error', { error: (e && e.error) || String(e) }); };
-      try { rec.start(); } catch (e) { parthLog('hf:start-throw', { error: String(e) }); }
+      rec.onend = () => { running = false; if (!gotResult) fails++; parthLog('hf:end', { fails }); };
+      rec.onerror = (e: any) => {
+        running = false;
+        const err = (e && e.error) || String(e);
+        parthLog('hf:error', { error: err });
+        // 'aborted'/'network'/'service-not-allowed' leave the instance unusable — rebuild a fresh one
+        if (err === 'aborted' || err === 'network' || err === 'service-not-allowed' || err === 'audio-capture') remake = true;
+      };
+      try { rec.start(); } catch (e) { parthLog('hf:start-throw', { error: String(e) }); remake = true; }
     };
     make();
-    // Chrome often stops continuous recognition (after a pause, TTS, or an error); keep it alive
+    // Chrome stops continuous recognition (after a pause, TTS, or an error); keep it alive without
+    // thrashing: rebuild a fresh recognizer when the old one is unusable or keeps ending without a
+    // result, otherwise just restart. The 1.2s tick debounces so starts never abort each other.
     const wd = setInterval(() => {
       if (stopped || running) return;
-      try { rec.start(); parthLog('hf:watchdog-restart'); } catch { parthLog('hf:watchdog-remake'); try { make(); } catch { /* noop */ } }
+      if (remake || fails >= 3) {
+        remake = false;
+        fails = 0;
+        try { rec && rec.abort(); } catch { /* noop */ }
+        try { make(); parthLog('hf:watchdog-remake'); } catch { /* noop */ }
+        return;
+      }
+      try { rec.start(); parthLog('hf:watchdog-restart'); } catch { try { make(); } catch { /* noop */ } }
     }, 1200);
     return () => { stopped = true; clearInterval(wd); try { rec && rec.stop(); } catch { /* noop */ } };
   }, [active, lang]);
