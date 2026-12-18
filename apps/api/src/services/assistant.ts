@@ -279,7 +279,9 @@ type Step = { kind: 'find' | 'read'; detail: string; status?: number };
 async function runModel(c: Caller, messages: { role: 'system' | 'user' | 'assistant'; content: string }[]) {
   const res = await guardedChat(
     { env: c.env, db: c.db, tenantId: c.tenantId, userId: uid(c), meta: c.meta, requestId: c.requestId },
-    { task: 'agent', containsPii: true, json: true, maxTokens: 3000, temperature: 0.2, timeoutMs: 90_000, messages },
+    // use whichever chat models the workspace configured (Anthropic, Gemini, …) in priority order,
+    // not only PII-cleared ones — the workspace opted Parth into its own models
+    { task: 'agent', containsPii: false, json: true, maxTokens: 3000, temperature: 0.2, timeoutMs: 90_000, messages },
   );
   try {
     return replySchema.parse(extractJson(res.text));

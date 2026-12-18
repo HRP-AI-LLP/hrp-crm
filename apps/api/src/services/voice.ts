@@ -21,6 +21,8 @@ export const TTS_PROVIDERS: Record<string, Prov> = {
   azure: { label: 'Azure Speech (TTS)', meta: [{ name: 'region', label: 'Region', placeholder: 'centralindia' }, { name: 'voice', label: 'Voice', placeholder: 'en-IN-NeerjaNeural' }] },
   amazon: { label: 'Amazon Polly', meta: [{ name: 'region', label: 'Region', placeholder: 'ap-south-1' }, { name: 'voice', label: 'Voice', placeholder: 'Kajal' }, { name: 'secret_key', label: 'Secret access key' }] },
   sarvam: { label: 'Sarvam AI (India)', madeInIndia: true, meta: [{ name: 'language_code', label: 'Language', placeholder: 'en-IN / hi-IN' }, { name: 'voice', label: 'Speaker', placeholder: 'meera' }, { name: 'model', label: 'Model', placeholder: 'bulbul:v1' }] },
+  huggingface: { label: 'Hugging Face (open source)', meta: [{ name: 'model', label: 'TTS model', placeholder: 'facebook/mms-tts-eng' }] },
+  openai_compatible: { label: 'OpenAI-compatible / self-hosted', meta: [{ name: 'base_url', label: 'Base URL', placeholder: 'https://your-host/v1' }, { name: 'model', label: 'Model', placeholder: 'tts-1' }, { name: 'voice', label: 'Voice', placeholder: 'alloy' }] },
 };
 export const STT_PROVIDERS: Record<string, Prov> = {
   openai: { label: 'OpenAI Whisper', meta: [{ name: 'model', label: 'Model', placeholder: 'whisper-1 / gpt-4o-transcribe' }, { name: 'base_url', label: 'Base URL', placeholder: 'https://api.openai.com' }] },
@@ -28,6 +30,8 @@ export const STT_PROVIDERS: Record<string, Prov> = {
   google: { label: 'Google Cloud STT', meta: [{ name: 'language', label: 'Language', placeholder: 'en-IN' }] },
   azure: { label: 'Azure Speech (STT)', meta: [{ name: 'region', label: 'Region', placeholder: 'centralindia' }, { name: 'language', label: 'Language', placeholder: 'en-IN' }] },
   sarvam: { label: 'Sarvam AI (India)', madeInIndia: true, meta: [{ name: 'model', label: 'Model', placeholder: 'saarika:v2' }, { name: 'language', label: 'Language', placeholder: 'en-IN / hi-IN' }] },
+  huggingface: { label: 'Hugging Face (open source)', meta: [{ name: 'model', label: 'ASR model', placeholder: 'openai/whisper-large-v3' }, { name: 'language', label: 'Language', placeholder: 'en-IN' }] },
+  openai_compatible: { label: 'OpenAI-compatible / self-hosted (Whisper)', meta: [{ name: 'base_url', label: 'Base URL', placeholder: 'https://your-host/v1' }, { name: 'model', label: 'Model', placeholder: 'whisper-1' }] },
 };
 
 export function voiceRegistry() {
@@ -138,8 +142,9 @@ async function ttsCall(provider: string, sec: Record<string, string>, meta: Reco
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     return { audio: await res.arrayBuffer(), contentType: 'audio/mpeg' };
   }
-  if (provider === 'openai') {
-    const base = (meta.base_url || 'https://api.openai.com').replace(/\/+$/, '');
+  if (provider === 'openai' || provider === 'openai_compatible') {
+    const base = (meta.base_url || (provider === 'openai' ? 'https://api.openai.com' : '')).replace(/\/+$/, '');
+    if (!base) throw new Error('base_url is required for a self-hosted endpoint');
     const res = await fetch(`${base}/v1/audio/speech`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: meta.model || 'tts-1', voice: meta.voice || 'alloy', input: text, response_format: 'mp3' }) });
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
     return { audio: await res.arrayBuffer(), contentType: 'audio/mpeg' };
@@ -165,6 +170,13 @@ async function ttsCall(provider: string, sec: Record<string, string>, meta: Reco
     const a0 = j.audios?.[0];
     if (!res.ok || !a0) throw new Error(j.error || `HTTP ${res.status}`);
     return { audio: b64dec(a0).buffer as ArrayBuffer, contentType: 'audio/wav' };
+  }
+  if (provider === 'huggingface') {
+    const model = meta.model || 'facebook/mms-tts-eng';
+    const res = await fetch(`https://api-inference.huggingface.co/models/${model}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ inputs: text }) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    const ct = res.headers.get('content-type') || '';
+    return { audio: await res.arrayBuffer(), contentType: ct.startsWith('audio') ? ct : 'audio/flac' };
   }
   if (provider === 'amazon') throw new Error('Amazon Polly uses SigV4 signing — configure via a proxy key; not called directly');
   throw new Error(`Unknown TTS provider ${provider}`);
@@ -193,8 +205,9 @@ async function sttCall(provider: string, sec: Record<string, string>, meta: Reco
   const key = sec.key ?? '';
   const lang = meta.language || input.lang || 'en-IN';
   const blob = new Blob([input.audio], { type: input.contentType || 'audio/webm' });
-  if (provider === 'openai') {
-    const base = (meta.base_url || 'https://api.openai.com').replace(/\/+$/, '');
+  if (provider === 'openai' || provider === 'openai_compatible') {
+    const base = (meta.base_url || (provider === 'openai' ? 'https://api.openai.com' : '')).replace(/\/+$/, '');
+    if (!base) throw new Error('base_url is required for a self-hosted endpoint');
     const fd = new FormData();
     fd.append('file', blob, 'audio.webm');
     fd.append('model', meta.model || 'whisper-1');
@@ -234,6 +247,13 @@ async function sttCall(provider: string, sec: Record<string, string>, meta: Reco
     const j = (await res.json().catch(() => ({}))) as { transcript?: string; error?: string };
     if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
     return j.transcript || '';
+  }
+  if (provider === 'huggingface') {
+    const model = meta.model || 'openai/whisper-large-v3';
+    const res = await fetch(`https://api-inference.huggingface.co/models/${model}`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': input.contentType || 'audio/webm' }, body: input.audio });
+    const j = (await res.json().catch(() => ({}))) as { text?: string; error?: string };
+    if (!res.ok) throw new Error(j.error || `HTTP ${res.status}`);
+    return j.text || '';
   }
   throw new Error(`Unknown STT provider ${provider}`);
 }
