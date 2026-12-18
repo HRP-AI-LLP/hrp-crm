@@ -74,13 +74,13 @@ export const sdlcRoutes = new Hono<AppEnv>()
   .post('/assistant/voice/tts', async (c) => {
     const b = z.object({ text: z.string().trim().min(1).max(5000), lang: z.string().max(20).optional() }).parse(await c.req.json());
     const out = await run(c, (ctx) => voice.synthesize(ctx, c.env, b));
-    return c.body(out.audio, 200, { 'content-type': out.contentType, 'cache-control': 'no-store', 'x-voice-provider': out.provider });
+    return c.body(new Uint8Array(out.audio), 200, { 'content-type': out.contentType, 'cache-control': 'no-store', 'x-voice-provider': out.provider });
   })
   .post('/assistant/voice/stt', async (c) => {
     const ct = c.req.header('content-type') || 'audio/webm';
     const lang = c.req.query('lang') || undefined;
-    const audio = new Uint8Array(await c.req.arrayBuffer());
-    if (!audio.length) return c.json({ error: { message: 'No audio' } }, 400);
+    const audio = await c.req.arrayBuffer();
+    if (!audio.byteLength) return c.json({ error: { message: 'No audio' } }, 400);
     return c.json(await run(c, (ctx) => voice.transcribe(ctx, c.env, { audio, contentType: ct, lang })));
   })
   .get('/sdlc/projects/:id/agents', async (c) => c.json(await run(c, (ctx) => sd.listProjectAgents(ctx, id(c)), true)))

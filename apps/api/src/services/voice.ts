@@ -110,7 +110,7 @@ async function mark(ctx: RecordCtx, id: string, status: 'ok' | 'error', note: st
 }
 
 /* ───────────────── TTS ───────────────── */
-export async function synthesize(ctx: RecordCtx, env: Env, input: { text: string; lang?: string }): Promise<{ provider: string; audio: Uint8Array; contentType: string }> {
+export async function synthesize(ctx: RecordCtx, env: Env, input: { text: string; lang?: string }): Promise<{ provider: string; audio: ArrayBuffer; contentType: string }> {
   const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'tts' and enabled order by priority, created_at`, [ctx.tenantId]);
   if (!rows.length) throw badRequest('NO_PROVIDER');
   const errs: string[] = [];
@@ -128,27 +128,27 @@ export async function synthesize(ctx: RecordCtx, env: Env, input: { text: string
   throw badRequest(`All voice-output models failed — ${errs.join(' | ')}`);
 }
 
-async function ttsCall(provider: string, sec: Record<string, string>, meta: Record<string, string>, input: { text: string; lang?: string }): Promise<{ audio: Uint8Array; contentType: string }> {
-  const key = sec.key;
+async function ttsCall(provider: string, sec: Record<string, string>, meta: Record<string, string>, input: { text: string; lang?: string }): Promise<{ audio: ArrayBuffer; contentType: string }> {
+  const key = sec.key ?? '';
   const text = input.text.slice(0, 5000);
   const lang = meta.language_code || input.lang || 'en-IN';
   if (provider === 'elevenlabs') {
     const voice = meta.voice || '21m00Tcm4TlvDq8ikWAM';
     const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voice)}`, { method: 'POST', headers: { 'xi-api-key': key, 'content-type': 'application/json', accept: 'audio/mpeg' }, body: JSON.stringify({ text, model_id: meta.model || 'eleven_multilingual_v2' }) });
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-    return { audio: new Uint8Array(await res.arrayBuffer()), contentType: 'audio/mpeg' };
+    return { audio: await res.arrayBuffer(), contentType: 'audio/mpeg' };
   }
   if (provider === 'openai') {
     const base = (meta.base_url || 'https://api.openai.com').replace(/\/+$/, '');
     const res = await fetch(`${base}/v1/audio/speech`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ model: meta.model || 'tts-1', voice: meta.voice || 'alloy', input: text, response_format: 'mp3' }) });
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-    return { audio: new Uint8Array(await res.arrayBuffer()), contentType: 'audio/mpeg' };
+    return { audio: await res.arrayBuffer(), contentType: 'audio/mpeg' };
   }
   if (provider === 'google') {
     const res = await fetch(`https://texttospeech.googleapis.com/v1/text:synthesize?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: { text }, voice: { languageCode: lang, ...(meta.voice ? { name: meta.voice } : {}) }, audioConfig: { audioEncoding: 'MP3' } }) });
     const j = (await res.json().catch(() => ({}))) as { audioContent?: string; error?: { message?: string } };
     if (!res.ok || !j.audioContent) throw new Error(j.error?.message || `HTTP ${res.status}`);
-    return { audio: b64dec(j.audioContent), contentType: 'audio/mpeg' };
+    return { audio: b64dec(j.audioContent).buffer as ArrayBuffer, contentType: 'audio/mpeg' };
   }
   if (provider === 'azure') {
     const region = meta.region;
@@ -157,20 +157,21 @@ async function ttsCall(provider: string, sec: Record<string, string>, meta: Reco
     const ssml = `<speak version='1.0' xml:lang='${lang}'><voice name='${voice}'>${xml(text)}</voice></speak>`;
     const res = await fetch(`https://${region}.tts.speech.microsoft.com/cognitiveservices/v1`, { method: 'POST', headers: { 'Ocp-Apim-Subscription-Key': key, 'Content-Type': 'application/ssml+xml', 'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3', 'User-Agent': 'SanchalanOS' }, body: ssml });
     if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
-    return { audio: new Uint8Array(await res.arrayBuffer()), contentType: 'audio/mpeg' };
+    return { audio: await res.arrayBuffer(), contentType: 'audio/mpeg' };
   }
   if (provider === 'sarvam') {
     const res = await fetch('https://api.sarvam.ai/text-to-speech', { method: 'POST', headers: { 'api-subscription-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ inputs: [text], target_language_code: lang, speaker: meta.voice || 'meera', model: meta.model || 'bulbul:v1' }) });
     const j = (await res.json().catch(() => ({}))) as { audios?: string[]; error?: string };
-    if (!res.ok || !j.audios?.[0]) throw new Error(j.error || `HTTP ${res.status}`);
-    return { audio: b64dec(j.audios[0]), contentType: 'audio/wav' };
+    const a0 = j.audios?.[0];
+    if (!res.ok || !a0) throw new Error(j.error || `HTTP ${res.status}`);
+    return { audio: b64dec(a0).buffer as ArrayBuffer, contentType: 'audio/wav' };
   }
   if (provider === 'amazon') throw new Error('Amazon Polly uses SigV4 signing — configure via a proxy key; not called directly');
   throw new Error(`Unknown TTS provider ${provider}`);
 }
 
 /* ───────────────── STT ───────────────── */
-export async function transcribe(ctx: RecordCtx, env: Env, input: { audio: Uint8Array; contentType: string; lang?: string }): Promise<{ provider: string; text: string }> {
+export async function transcribe(ctx: RecordCtx, env: Env, input: { audio: ArrayBuffer; contentType: string; lang?: string }): Promise<{ provider: string; text: string }> {
   const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'stt' and enabled order by priority, created_at`, [ctx.tenantId]);
   if (!rows.length) throw badRequest('NO_PROVIDER');
   const errs: string[] = [];
@@ -188,8 +189,8 @@ export async function transcribe(ctx: RecordCtx, env: Env, input: { audio: Uint8
   throw badRequest(`All voice-input models failed — ${errs.join(' | ')}`);
 }
 
-async function sttCall(provider: string, sec: Record<string, string>, meta: Record<string, string>, input: { audio: Uint8Array; contentType: string; lang?: string }): Promise<string> {
-  const key = sec.key;
+async function sttCall(provider: string, sec: Record<string, string>, meta: Record<string, string>, input: { audio: ArrayBuffer; contentType: string; lang?: string }): Promise<string> {
+  const key = sec.key ?? '';
   const lang = meta.language || input.lang || 'en-IN';
   const blob = new Blob([input.audio], { type: input.contentType || 'audio/webm' });
   if (provider === 'openai') {
@@ -211,7 +212,7 @@ async function sttCall(provider: string, sec: Record<string, string>, meta: Reco
     return j?.results?.channels?.[0]?.alternatives?.[0]?.transcript || '';
   }
   if (provider === 'google') {
-    const res = await fetch(`https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config: { languageCode: lang, encoding: 'WEBM_OPUS', sampleRateHertz: 48000, enableAutomaticPunctuation: true }, audio: { content: b64enc(input.audio) } }) });
+    const res = await fetch(`https://speech.googleapis.com/v1/speech:recognize?key=${encodeURIComponent(key)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ config: { languageCode: lang, encoding: 'WEBM_OPUS', sampleRateHertz: 48000, enableAutomaticPunctuation: true }, audio: { content: b64enc(new Uint8Array(input.audio)) } }) });
     const j = (await res.json().catch(() => ({}))) as any;
     if (!res.ok) throw new Error(j?.error?.message || `HTTP ${res.status}`);
     return (j?.results || []).map((r: any) => r?.alternatives?.[0]?.transcript || '').join(' ').trim();
