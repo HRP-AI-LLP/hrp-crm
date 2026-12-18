@@ -183,18 +183,21 @@ export async function upload<T = unknown>(path: string, file: Blob, retry = true
 }
 
 /** Authenticated POST returning binary (e.g. synthesized speech audio). */
-export async function postBlob(path: string, body?: unknown, retry = true): Promise<Blob> {
+export async function postBlob(path: string, body?: unknown, retry = true, timeoutMs = 12000): Promise<Blob> {
   progress.reqStart();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const h = headers({ 'content-type': 'application/json' });
-    const res = await fetch(path, { method: 'POST', headers: h, body: JSON.stringify(body ?? {}), credentials: 'same-origin' });
-    if (res.status === 401 && retry && (await refreshSession())) return postBlob(path, body, false);
+    const res = await fetch(path, { method: 'POST', headers: h, body: JSON.stringify(body ?? {}), credentials: 'same-origin', signal: ctrl.signal });
+    if (res.status === 401 && retry && (await refreshSession())) return postBlob(path, body, false, timeoutMs);
     if (!res.ok) {
       const j = await res.json().catch(() => ({}));
       throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Request failed (${res.status})`);
     }
     return res.blob();
   } finally {
+    clearTimeout(timer);
     progress.reqEnd();
   }
 }

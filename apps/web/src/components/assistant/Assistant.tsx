@@ -329,7 +329,9 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
       const local = localFor('tts', 'openai');
       if (local) {
         try {
-          const r = await fetch(`${local.url.replace(/\/+$/, '')}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: local.model || 'tts-1', voice: 'alloy', input: clean, response_format: 'mp3' }) });
+          const lc = new AbortController();
+          const lt = setTimeout(() => lc.abort(), 3500); // a local voice that doesn't answer fast must not hold up the reply
+          const r = await fetch(`${local.url.replace(/\/+$/, '')}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: local.model || 'tts-1', voice: 'alloy', input: clean, response_format: 'mp3' }), signal: lc.signal }).finally(() => clearTimeout(lt));
           if (r.ok) { const b = await r.blob(); if (b.size) { parthLog('tts:source', { source: 'local' }); await playBlob(b); return; } }
         } catch { /* fall through to cloud, then browser */ }
       }
