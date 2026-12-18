@@ -764,8 +764,14 @@ export function AssistantLauncher() {
       setThread(t.thread.id);
       remember(t.thread.id);
       pending.current = (t.actions || []).filter((a) => a.status === 'proposed');
-      const reply = [...(t.messages || [])].reverse().find((m) => m.role === 'assistant' && !m.data?.error)?.content;
-      speech.speak(reply ? String(reply) : 'Done.');
+      // speak the real last assistant message (including a server-side error, so problems surface
+      // instead of a misleading "Done"); follow any navigation the assistant asked for
+      const asst = (t.messages || []).filter((m) => m.role === 'assistant');
+      const last = asst[asst.length - 1];
+      const reply = last?.content ? String(last.content) : "I didn't get a response — please try again.";
+      const goto = (last?.data as { goto?: string } | undefined)?.goto;
+      if (goto && typeof goto === 'string' && goto.startsWith('/') && !goto.startsWith('//')) nav(goto);
+      speech.speak(reply);
     } catch {
       speech.speak('Sorry, something went wrong.');
     } finally {
