@@ -471,6 +471,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
           <>
             {['planning', 'running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <PipelineFlow steps={steps} status={run.status} current={current?.id} />}
             {(steps.some((s) => s.kind === 'code') || run.preview_url) && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
+            {run.project_id && ['running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'planning'].includes(run.status) && <CloudTarget run={run} canAct={!!data.canAct} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
               {data.canAct && pending.length > 0 && (
@@ -645,6 +646,119 @@ function LivePreview({ run, steps, canAct }: { run: Json; steps: Json[]; canAct:
         )}
       </div>
     </div>
+  );
+}
+
+function CloudTarget({ run, canAct }: { run: Json; canAct: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const pid: string = run.project_id;
+  const [manage, setManage] = useState(false);
+  const conns = useQuery({ queryKey: ['sdlc-cloud', pid], queryFn: () => get<{ items: Json[]; providers: Json[] }>(`/api/v1/sdlc/projects/${pid}/cloud`), enabled: !!pid });
+  const items: Json[] = conns.data?.items ?? [];
+  const providers: Json[] = conns.data?.providers ?? [];
+  const current = (run.cloud as Json | null) ?? null;
+
+  const pick = async (connectionId: string | null) => {
+    try {
+      await put(`/api/v1/sdlc/runs/${run.id}/cloud`, { connectionId });
+      await qc.invalidateQueries({ queryKey: ['sdlc-run', run.id] });
+    } catch {
+      toast('Could not set the deploy target', true);
+    }
+  };
+
+  return (
+    <div className="panel sd-cloud">
+      <div className="panel-body row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <span className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <b>Deploy target</b>
+          {canAct ? (
+            <select value={current?.id ?? ''} onChange={(e) => pick(e.target.value || null)} aria-label="Cloud deploy target">
+              <option value="">None</option>
+              {items.map((c) => (
+                <option key={c.id} value={c.id}>{c.label} \u00b7 {c.provider}</option>
+              ))}
+            </select>
+          ) : (
+            <span className="muted">{current ? `${current.label} \u00b7 ${current.provider}` : 'None'}</span>
+          )}
+          <span className="small muted">the coding agent provisions &amp; deploys here, after you approve</span>
+        </span>
+        {canAct && <button type="button" className="btn sm ghost" onClick={() => setManage(true)}>Manage connections</button>}
+      </div>
+      {manage && <CloudManage pid={pid} providers={providers} items={items} onClose={() => setManage(false)} onChange={() => qc.invalidateQueries({ queryKey: ['sdlc-cloud', pid] })} />}
+    </div>
+  );
+}
+
+function CloudManage({ pid, providers, items, onClose, onChange }: { pid: string; providers: Json[]; items: Json[]; onClose: () => void; onChange: () => void }) {
+  const toast = useToast();
+  const [provider, setProvider] = useState<string>((providers[0]?.key as string) ?? 'aws');
+  const [label, setLabel] = useState('');
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const prov = providers.find((p) => p.key === provider);
+  const fields: Json[] = prov?.fields ?? [];
+
+  const add = async () => {
+    if (!label.trim()) {
+      toast('Give the connection a name', true);
+      return;
+    }
+    setBusy(true);
+    try {
+      await post(`/api/v1/sdlc/projects/${pid}/cloud`, { provider, label: label.trim(), credentials: vals });
+      setLabel('');
+      setVals({});
+      onChange();
+      toast('Connection added');
+    } catch (e) {
+      toast((e as Error).message || 'Could not add the connection', true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (cid: string) => {
+    if (!confirm('Remove this cloud connection?')) return;
+    try {
+      await del(`/api/v1/sdlc/cloud/${cid}`);
+      onChange();
+    } catch {
+      toast('Could not remove it', true);
+    }
+  };
+
+  return (
+    <Modal title="Cloud connections" onClose={onClose} wide>
+      <div className="stack" style={{ gap: 12 }}>
+        {items.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            {items.map((c) => (
+              <div key={c.id} className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+                <span>{c.label} <span className="muted small">\u00b7 {c.provider} \u00b7 {c.status}</span></span>
+                <button type="button" className="btn sm danger" onClick={() => remove(c.id)}>Remove</button>
+              </div>
+            ))}
+          </div>
+        )}
+        <div className="stack" style={{ gap: 8, borderTop: '1px solid var(--border)', paddingTop: 10 }}>
+          <div className="small muted">Add a connection \u2014 secret fields are encrypted and never shown again.</div>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <select value={provider} onChange={(e) => { setProvider(e.target.value); setVals({}); }} aria-label="Provider">
+              {providers.map((p) => (
+                <option key={p.key} value={p.key}>{p.label}</option>
+              ))}
+            </select>
+            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Name (e.g. Production AWS)" style={{ flex: 1, minWidth: 180 }} />
+          </div>
+          {fields.map((f) => (
+            <input key={f.name} type={f.secret ? 'password' : 'text'} value={vals[f.name] ?? ''} onChange={(e) => setVals((v) => ({ ...v, [f.name]: e.target.value }))} placeholder={`${f.label}${f.required ? ' *' : ''}${f.placeholder ? ` (${f.placeholder})` : ''}`} autoComplete="off" style={{ width: '100%', boxSizing: 'border-box' }} />
+          ))}
+          <div><button type="button" className="btn primary sm" disabled={busy} onClick={add}>Add connection</button></div>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

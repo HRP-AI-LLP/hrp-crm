@@ -85,6 +85,7 @@ export const DOC_TYPES: Record<string, { label: string; agent: AgentKey; outline
   test_strategy: { label: 'Test strategy', agent: 'qa', outline: ['Objectives', 'Scope', 'Test levels and types (unit, integration, system, UAT, performance, security)', 'Environments and data', 'Tools and automation', 'Entry and exit criteria', 'Defect management', 'Risks'] },
   test_plan: { label: 'Test plan', agent: 'qa', outline: ['Features to test and not to test', 'Approach', 'Test scenarios (by requirement)', 'Schedule and people', 'Environments and data', 'Entry / exit criteria', 'Deliverables', 'Risks'] },
   deployment_plan: { label: 'Deployment & release plan', agent: 'devops', outline: ['Environments', 'CI/CD pipeline', 'Release steps', 'Database migrations', 'Configuration and secrets', 'Rollback plan', 'Monitoring after release', 'Communication'], diagrams: ['deployment', 'flowchart'] },
+  iac: { label: 'Infrastructure as code (IaC)', agent: 'devops', outline: ['Target cloud and services', 'Provider setup and remote state/backend', 'Resources (compute, database, storage, networking, DNS, secrets) as real HCL / wrangler / Bicep blocks', 'Variables and environments (dev / stage / prod)', 'The CI/CD apply pipeline', 'Outputs (URLs, connection strings — referenced via secrets, never hardcoded)', 'Estimated monthly cost (INR)', 'Rollback / destroy'], diagrams: ['deployment'] },
   runbook: { label: 'Operations runbook', agent: 'devops', outline: ['Service overview', 'Architecture and dependencies', 'Dashboards and alerts', 'Routine operations', 'Incident playbooks (symptom → checks → fix)', 'Backups and restore', 'Escalation contacts'], diagrams: ['architecture'] },
   user_manual: { label: 'User manual', agent: 'writer', outline: ['Getting started', 'Tasks, step by step, by role', 'Screens explained', 'FAQs', 'Troubleshooting', 'Glossary'] },
   release_notes: { label: 'Release notes', agent: 'writer', outline: ['Highlights', 'New features', 'Improvements', 'Fixes', 'Known issues', 'Upgrade notes'] },
@@ -445,6 +446,19 @@ export async function setPreview(ctx: RecordCtx, runId: string, input: z.infer<t
   return { ok: true, previewUrl: url, previewKind: input.kind ?? null };
 }
 
+export const runCloudSchema = z.object({ connectionId: z.string().uuid().nullable() });
+
+/** Choose which cloud connection this run provisions and deploys to (the coding agent uses it). */
+export async function setRunCloud(ctx: RecordCtx, runId: string, connectionId: string | null) {
+  await runFor(ctx, runId, 'member');
+  if (connectionId) {
+    const c = await ctx.tx.one<{ id: string }>(`select id from cloud_connections where tenant_id = $1 and id = $2`, [ctx.tenantId, connectionId]);
+    if (!c) throw badRequest('Unknown cloud connection');
+  }
+  await ctx.tx.query(`update sdlc_runs set cloud_connection_id = $3, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, runId, connectionId]);
+  return { ok: true };
+}
+
 export async function getRun(ctx: RecordCtx, runId: string) {
   const run = await runFor(ctx, runId);
   const steps = await ctx.tx.query<Record<string, any>>(
@@ -463,7 +477,8 @@ export async function getRun(ctx: RecordCtx, runId: string) {
     /* view only */
   }
   const project = run.project_id ? await ctx.tx.one<{ name: string }>(`select name from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, run.project_id]) : null;
-  return { run: { ...run, project: project?.name ?? null }, steps, artifacts, canAct };
+  const cloud = run.cloud_connection_id ? await ctx.tx.one<{ id: string; label: string; provider: string }>(`select id, label, provider from cloud_connections where tenant_id = $1 and id = $2`, [ctx.tenantId, run.cloud_connection_id]) : null;
+  return { run: { ...run, project: project?.name ?? null, cloud }, steps, artifacts, canAct };
 }
 
 async function mustAct(ctx: RecordCtx, runId: string) {
@@ -1284,6 +1299,7 @@ Match the plan to exactly what the goal asks for — nothing more. First decide 
   - MVP / "first version to ship to real users": the smallest thing real users can actually use. ~8-14 steps — PRD, HLD, API spec and data model, a proportionate security pass, backlog, functional + unit + integration tests, an evaluate and a validate gate, a deployment_plan with a CI/CD pipeline, then code. Keep non-functional work proportionate.
   - ENTERPRISE / PRODUCTION-GRADE / "production ready / for end users / hardened / at scale / compliant": the full pack. BRD/PRD + SRS, UX spec, solution architecture with C4 and data-flow diagrams, DB design, API spec, backend and frontend design, threat model (OWASP + DPDP), coding standards, backlog, the full test pyramid (unit, integration, system, UAT, performance, security), traceability matrix, evaluate + validate + code_review gates, deployment_plan, runbook, and code — with observability, backups, rollback and DR where scale or compliance is implied.
   Deployments and CI/CD are first-class: for MVP and above include a devops deployment_plan and tell the backlog and code steps (in their instructions) to produce the actual pipeline and deploy/rollback config (GitHub Actions / wrangler / Docker / Terraform or whatever fits the stack), not just describe them.
+  When the run targets a cloud (AWS / Azure / GCP / Cloudflare / Neon / Oracle), add an `iac` document that generates the real infrastructure-as-code for that provider, and make the code step provision and deploy by applying it; the apply runs through the coding agent and waits for an explicit human approval before it creates any real resources.
   Fit the plan to the APPLICATION ARCHETYPE and pick the right specialists and docs — web app, mobile app, backend / API service, data pipeline or ETL, ML / AI or RAG app, automation / integration, CLI or desktop, IoT / embedded. A data pipeline leans on the data engineer and db_design; an API service on the API designer and api_spec; a mobile or web app on UX and frontend design; an AI / RAG app on the data and backend agents with an evaluate gate on answer quality. Choose diagrams that reveal the archetype (data_flow for pipelines, sequence for APIs, user_journey for apps).
 When unsure of the tier, plan the MVP shape — the person can trim it to a POC or extend it to production. When unsure whether the goal is a document or a build, prefer the smaller documentation plan rather than adding build steps the goal did not ask for. Pick the specialist for each step (backend, frontend, API designer, data engineer, devops, security, unit / system / performance testers…).`,
     { json: true, maxTokens: 3000, task: 'sdlc_plan' },

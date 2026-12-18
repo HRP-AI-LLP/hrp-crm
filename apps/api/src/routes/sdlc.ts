@@ -97,6 +97,10 @@ export const sdlcRoutes = new Hono<AppEnv>()
     const b = sd.previewSchema.parse(await c.req.json());
     return c.json(await run(c, (ctx) => sd.setPreview(ctx, id(c), b)));
   })
+  .put('/sdlc/runs/:id/cloud', async (c) => {
+    const b = sd.runCloudSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => sd.setRunCloud(ctx, id(c), b.connectionId)));
+  })
   .post('/sdlc/runs/:id/resume', async (c) => {
     const b = z.object({ action: z.enum(['stop', 'continue']), redo: z.array(z.string().uuid()).max(50).optional() }).parse(await c.req.json());
     const r = await run(c, (ctx) => sd.resumePausedRun(ctx, id(c), b.action, b.redo ?? []));

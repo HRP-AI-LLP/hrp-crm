@@ -1892,3 +1892,6 @@ a.rc-ref:hover { border-color: var(--accent); }
 .sd-pv-frame.desktop iframe { height: 600px; }
 .sd-pv-frame.mobile { max-width: 390px; margin: 0 auto; box-shadow: 0 2px 16px rgba(0,0,0,.12); }
 .sd-pv-frame.mobile iframe { height: 720px; }
+
+/* ── AI delivery: cloud deploy target ──────────────────────────── */
+.sd-cloud { margin: 14px 0; }
