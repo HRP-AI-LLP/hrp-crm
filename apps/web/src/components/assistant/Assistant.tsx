@@ -10,7 +10,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { del, get, post, postAudio, postBlob, upload } from '../../lib/api';
-import { localFor, localVisionText } from '../../lib/localai';
+import { localChat, localFor, localImage, localVideo, localVisionText } from '../../lib/localai';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
@@ -557,9 +557,38 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
     }
   }, [data, hands]);
 
+  const openResult = async (url: string) => {
+    let open = url;
+    if (url.startsWith('data:')) { try { open = URL.createObjectURL(await (await fetch(url)).blob()); } catch { /* keep data url */ } }
+    window.open(open, '_blank', 'noopener');
+  };
+  // /ask, /image, /video → run on the device's local AI tools (not the server)
+  const runLocalCommand = async (kind: string, prompt: string) => {
+    setBusy(true);
+    try {
+      if (kind === 'ask') {
+        const ep = localFor('llm');
+        if (!ep) { toast('No local LLM connected — add one in Settings → Voice models', true); return; }
+        const out = await localChat(ep, [{ role: 'user', content: prompt }]);
+        if (out.trim()) setText(out.trim()); else toast('No answer from the local model', true);
+      } else {
+        const ep = localFor(kind === 'video' ? 'video' : 'image');
+        if (!ep) { toast(`No local ${kind} generator connected — add one in Settings → Voice models`, true); return; }
+        const url = kind === 'video' ? await localVideo(ep, prompt) : await localImage(ep, prompt);
+        await openResult(url);
+        toast(`Generated — opened in a new tab`);
+      }
+    } catch (e) {
+      toast((e as Error).message || 'Local tool failed', true);
+    } finally {
+      setBusy(false);
+    }
+  };
   const send = async (msg: string) => {
     const m = msg.trim();
     if (!m || busy) return;
+    const cmd = /^\/(ask|image|video)\s+([\s\S]+)/i.exec(m);
+    if (cmd) { setText(''); await runLocalCommand(cmd[1]!.toLowerCase(), cmd[2]!.trim()); return; }
     setBusy(true);
     setPendingText(m);
     setText('');

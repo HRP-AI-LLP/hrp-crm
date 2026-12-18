@@ -131,3 +131,15 @@ export async function localImage(ep: LocalEndpoint, prompt: string): Promise<str
   if (d?.url) return d.url;
   throw new Error('No image in the response');
 }
+
+/** Video generation against a local endpoint (a {prompt} -> {url|video} service). */
+export async function localVideo(ep: LocalEndpoint, prompt: string): Promise<string> {
+  const base = trimBase(ep.url);
+  const r = await fetch(base, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt }) });
+  const j = (await r.json().catch(() => ({}))) as { url?: string; video?: string; b64_json?: string };
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (j.url) return j.url;
+  if (j.video) return j.video.startsWith('http') || j.video.startsWith('data:') ? j.video : `data:video/mp4;base64,${j.video}`;
+  if (j.b64_json) return `data:video/mp4;base64,${j.b64_json}`;
+  throw new Error('No video URL in the response');
+}
