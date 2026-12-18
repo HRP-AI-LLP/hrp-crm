@@ -293,6 +293,7 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
   const stopAudio = () => { const a = audioRef.current; if (a) { try { a.pause(); } catch { /* */ } a.src = ''; audioRef.current = null; } };
   // browser Web Speech — the free fallback
   const speakBrowser = (text: string) => {
+    parthLog('tts:source', { source: 'browser' });
     if (!SYNTH) { setSpeaking(false); return; }
     SYNTH.cancel();
     const u = new SpeechSynthesisUtterance(plainForSpeech(text).slice(0, 4000));
@@ -313,6 +314,7 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
     stopAudio();
     const clean = plainForSpeech(text).slice(0, 4000);
     const lang = scriptLang(text) || voiceLang || navigator.language || 'en-IN';
+    parthLog('tts:speak', { chars: clean.length, lang });
     setSpeaking(true);
     void (async () => {
       const playBlob = async (blob: Blob) => {
@@ -328,13 +330,14 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
       if (local) {
         try {
           const r = await fetch(`${local.url.replace(/\/+$/, '')}/v1/audio/speech`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: local.model || 'tts-1', voice: 'alloy', input: clean, response_format: 'mp3' }) });
-          if (r.ok) { const b = await r.blob(); if (b.size) { await playBlob(b); return; } }
+          if (r.ok) { const b = await r.blob(); if (b.size) { parthLog('tts:source', { source: 'local' }); await playBlob(b); return; } }
         } catch { /* fall through to cloud, then browser */ }
       }
       // 2) the configured cloud voice model (server proxy, its own key fallback)
       try {
         const blob = await postBlob('/api/v1/assistant/voice/tts', { text: clean, lang });
         if (!blob || !blob.size) throw new Error('empty');
+        parthLog('tts:source', { source: 'cloud' });
         await playBlob(blob);
       } catch {
         speakBrowser(text); // 3) free browser voice
@@ -354,6 +357,7 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
   onPartRef.current = onPartial;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  const [listening, setListening] = useState(false);
   useEffect(() => {
     if (!SR) parthLog('hf:no-recognition');
     if (!SR || !active) return;
@@ -369,7 +373,7 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
       rec.lang = lang || navigator.language || 'en-IN';
       rec.continuous = true;
       rec.interimResults = true;
-      rec.onstart = () => { running = true; gotResult = false; parthLog('hf:listening'); };
+      rec.onstart = () => { running = true; gotResult = false; setListening(true); parthLog('hf:listening'); };
       rec.onresult = (e: any) => {
         if (pausedRef.current) { parthLog('hf:drop-busy'); return; }
         let interim = '';
@@ -382,9 +386,10 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
         }
         if (interim.trim() && onPartRef.current) onPartRef.current(interim.trim());
       };
-      rec.onend = () => { running = false; if (!gotResult) fails++; parthLog('hf:end', { fails }); };
+      rec.onend = () => { running = false; setListening(false); if (!gotResult) fails++; parthLog('hf:end', { fails }); };
       rec.onerror = (e: any) => {
         running = false;
+        setListening(false);
         const err = (e && e.error) || String(e);
         parthLog('hf:error', { error: err });
         // 'aborted'/'network'/'service-not-allowed' leave the instance unusable — rebuild a fresh one
@@ -407,9 +412,9 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
       }
       try { rec.start(); parthLog('hf:watchdog-restart'); } catch { try { make(); } catch { /* noop */ } }
     }, 1200);
-    return () => { stopped = true; clearInterval(wd); try { rec && rec.stop(); } catch { /* noop */ } };
+    return () => { stopped = true; clearInterval(wd); setListening(false); try { rec && rec.stop(); } catch { /* noop */ } };
   }, [active, lang]);
-  return { supported: !!SR };
+  return { supported: !!SR, listening };
 }
 
 function AssistantSettings({ cfg, update, onClose }: { cfg: AsstConfig; update: (p: Partial<AsstConfig>) => void; onClose: () => void }) {
@@ -558,6 +563,8 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
   const voiceNote = useVoiceNote((said) => setText((t) => (t ? `${t} ${said}` : said)), cfg.lang);
   const speech = useSpeech(cfg.voiceGender, cfg.lang);
   const [hands, setHands] = useState(false);
+  const [heard, setHeard] = useState('');
+  const handsAckRef = useRef(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const spokenRef = useRef<string | null>(null);
   const navedRef = useRef<string | null>(null);
@@ -697,13 +704,33 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
         speech.speak(cfg.honorific ? `${part}, ${cfg.honorific}. How can I help you?` : name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
         return;
       }
-      void send(cmd);
+      setHeard(''); void send(cmd);
       return;
     }
-    void send(said);
+    setHeard(''); void send(said);
   };
-  useHandsFree(hands, busy || speech.speaking, onVoice, cfg.lang);
+  const hf = useHandsFree(hands, busy || speech.speaking, onVoice, cfg.lang, (t) => setHeard(t));
   useEffect(() => { if (autoVoice) setHands(true); }, [autoVoice]);
+  // speak a short acknowledgement the first time hands-free is switched on, so it feels like a person picking up
+  useEffect(() => {
+    if (!hands) { handsAckRef.current = false; setHeard(''); return; }
+    if (handsAckRef.current || autoVoice) return; // autoVoice path already greets on open
+    handsAckRef.current = true;
+    parthLog('ui:hands-on');
+    speech.speak(cfg.honorific ? `I'm listening, ${cfg.honorific}.` : "I'm listening.");
+  }, [hands]);
+  // single source of truth for what Parth is doing right now — drives the on-screen presence bar and the tracer
+  const phase: 'speaking' | 'working' | 'listening' | 'ready' | 'idle' =
+    speech.speaking ? 'speaking' : busy ? 'working' : (hands && hf.listening) ? 'listening' : hands ? 'ready' : 'idle';
+  const lastPhaseRef = useRef('');
+  useEffect(() => { if (phase !== lastPhaseRef.current) { lastPhaseRef.current = phase; parthLog('ui:phase', { phase }); } }, [phase]);
+  const hon = cfg.honorific ? `, ${cfg.honorific}` : '';
+  const presence =
+    phase === 'speaking' ? { cls: 'speaking', icon: '💬', text: `Speaking${hon}…` }
+    : phase === 'working' ? { cls: 'working', icon: '💭', text: `Working on it${hon}…` }
+    : phase === 'listening' ? { cls: 'listening', icon: '🎙️', text: heard ? `"${heard}"` : `I'm listening${hon}…` }
+    : phase === 'ready' ? { cls: 'ready', icon: '🎧', text: `Ready when you are${hon} — just say "${cfg.name}"` }
+    : null;
   const cmdSentRef = useRef<string | null>(null);
   useEffect(() => {
     if (initialCommand && initialCommand.trim() && cmdSentRef.current !== initialCommand) {
@@ -807,6 +834,13 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
           ))}
         </div>
       )}
+      {presence && (
+        <div className={`asst-presence ${presence.cls}`} role="status" aria-live="polite">
+          <span className="asst-presence-dot" aria-hidden="true" />
+          <span className="asst-presence-icon" aria-hidden="true">{presence.icon}</span>
+          <span className="asst-presence-text">{presence.text}</span>
+        </div>
+      )}
       <form
         className="asst-input"
         onSubmit={(e) => {
@@ -866,11 +900,6 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
           </button>
         )}
         {settingsOpen && <AssistantSettings cfg={cfg} update={updateCfg} onClose={() => setSettingsOpen(false)} />}
-        {hands && (
-          <span className="small muted" aria-live="polite" style={{ alignSelf: 'center' }}>
-            {busy ? 'Thinking…' : speech.speaking ? 'Speaking…' : `Listening for "${cfg.name}"…`}
-          </span>
-        )}
         <button className="btn primary" disabled={busy || uploading || !text.trim()} style={{ marginLeft: 'auto' }}>
           Send
         </button>
