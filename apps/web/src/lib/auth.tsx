@@ -93,15 +93,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const minutes = Number(localStorage.getItem('idle-logout-min') ?? '5');
     if (!Number.isFinite(minutes) || minutes <= 0) return;
     const timeoutMs = Math.max(1, minutes) * 60_000;
+    idleAt.current = Date.now(); // start the clock fresh now (e.g. right after login), never from before
     const bump = () => {
       idleAt.current = Date.now();
     };
-    const events: (keyof WindowEventMap)[] = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'wheel'];
-    for (const e of events) window.addEventListener(e, bump, { passive: true });
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') bump();
-    };
+    // capture-phase on document so activity inside panels, dialogs and scroll containers all counts
+    const events = ['mousemove', 'mousedown', 'pointerdown', 'pointermove', 'click', 'keydown', 'keypress', 'input', 'wheel', 'scroll', 'touchstart', 'touchmove'];
+    for (const e of events) document.addEventListener(e, bump, { capture: true, passive: true });
+    const onVisible = () => { if (document.visibilityState === 'visible') bump(); };
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', bump);
     const timer = window.setInterval(() => {
       if (busyRef.current) {
         idleAt.current = Date.now(); // a task is running — not idle
@@ -114,8 +115,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, 15_000);
     return () => {
       window.clearInterval(timer);
-      for (const e of events) window.removeEventListener(e, bump);
+      for (const e of events) document.removeEventListener(e, bump, { capture: true });
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', bump);
     };
   }, [me]);
 
