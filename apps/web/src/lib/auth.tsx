@@ -5,6 +5,7 @@ import { createContext, type ReactNode, useCallback, useContext, useEffect, useR
 import { forgetDevice } from './pwa';
 import { forgetNativeToken } from './native';
 import { api, onExpired, onMfaRequired, post, refreshSession, setAccessToken, setWorkspace } from './api';
+import { idleShouldLogout } from './idle';
 
 export interface Me {
   user: { id: string; email: string; fullName: string; isOwner: boolean; roles: string[]; attributes: Record<string, unknown>; avatarUrl?: string | null; professional?: { kind: string } | null };
@@ -103,12 +104,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onVisible = () => { if (document.visibilityState === 'visible') bump(); };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', bump);
+    const startedAt = Date.now();
     const timer = window.setInterval(() => {
       if (busyRef.current) {
         idleAt.current = Date.now(); // a task is running — not idle
         return;
       }
-      if (Date.now() - idleAt.current >= timeoutMs) {
+      if (idleShouldLogout(Date.now(), idleAt.current, startedAt, timeoutMs, false)) {
         window.clearInterval(timer);
         void logout();
       }
