@@ -357,6 +357,11 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
   onPartRef.current = onPartial;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  // Barge-in / echo guard: when Parth is speaking or thinking, mute the mic indefinitely; once it
+  // stops, keep muted for a short cooldown so the tail of its own voice coming back through the
+  // speaker is discarded instead of being treated as a new command (prevents the self-talk loop).
+  const muteUntilRef = useRef(0);
+  useEffect(() => { muteUntilRef.current = paused ? Number.MAX_SAFE_INTEGER : Date.now() + 1500; }, [paused]);
   const [listening, setListening] = useState(false);
   useEffect(() => {
     if (!SR) parthLog('hf:no-recognition');
@@ -375,7 +380,7 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
       rec.interimResults = true;
       rec.onstart = () => { running = true; gotResult = false; setListening(true); parthLog('hf:listening'); };
       rec.onresult = (e: any) => {
-        if (pausedRef.current) { parthLog('hf:drop-busy'); return; }
+        if (pausedRef.current || Date.now() < muteUntilRef.current) { parthLog(pausedRef.current ? 'hf:drop-busy' : 'hf:drop-echo'); return; }
         let interim = '';
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const r = e.results[i];
