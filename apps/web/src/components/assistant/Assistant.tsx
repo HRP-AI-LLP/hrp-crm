@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { del, get, post, upload } from '../../lib/api';
+import { del, get, post, postAudio, postBlob, upload } from '../../lib/api';
 import { relative } from '../../lib/format';
 import { Markdown } from '../Markdown';
 import { Modal, Spinner, useToast } from '../ui';
@@ -218,6 +218,43 @@ function useDictation(onText: (append: string) => void, lang: string) {
   return { supported: !!SR, listening, toggle };
 }
 
+/** Voice note: record a clip and turn it into text with the configured speech-to-text model
+ *  (server proxy with multi-key fallback). The transcript drops into the message box as a note. */
+function useVoiceNote(onText: (t: string) => void, lang: string) {
+  const [recording, setRecording] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<BlobPart[]>([]);
+  const streamRef = useRef<MediaStream | null>(null);
+  useEffect(() => () => { try { recRef.current?.stop(); } catch { /* */ } streamRef.current?.getTracks().forEach((t) => t.stop()); }, []);
+  const start = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const mime = typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm') ? 'audio/webm' : '';
+      const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      chunksRef.current = [];
+      rec.ondataavailable = (e) => { if (e.data.size) chunksRef.current.push(e.data); };
+      rec.onstop = async () => {
+        streamRef.current?.getTracks().forEach((t) => t.stop());
+        setRecording(false);
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
+        if (!blob.size) return;
+        setBusy(true);
+        try {
+          const r = await postAudio<{ text?: string }>(`/api/v1/assistant/voice/stt?lang=${encodeURIComponent(lang || 'en-IN')}`, blob);
+          if (r.text && r.text.trim()) onText(r.text.trim());
+        } catch { /* no STT provider configured or it failed */ } finally { setBusy(false); }
+      };
+      recRef.current = rec;
+      rec.start();
+      setRecording(true);
+    } catch { setRecording(false); }
+  };
+  const toggle = () => { if (recording) { try { recRef.current?.stop(); } catch { /* */ } } else void start(); };
+  return { supported: typeof MediaRecorder !== 'undefined', recording, busy, toggle };
+}
+
 /** Read assistant replies aloud when the viewer turns it on. The choice sticks per browser. */
 function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
   const [on, setOn] = useState(() => {
@@ -229,8 +266,11 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
   }, [on]);
   useEffect(() => () => SYNTH?.cancel(), []);
   const [speaking, setSpeaking] = useState(false);
-  const speak = (text: string) => {
-    if (!on || !SYNTH || !text.trim()) return;
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const stopAudio = () => { const a = audioRef.current; if (a) { try { a.pause(); } catch { /* */ } a.src = ''; audioRef.current = null; } };
+  // browser Web Speech — the free fallback
+  const speakBrowser = (text: string) => {
+    if (!SYNTH) { setSpeaking(false); return; }
     SYNTH.cancel();
     const u = new SpeechSynthesisUtterance(plainForSpeech(text).slice(0, 4000));
     const lang = scriptLang(text) || voiceLang || navigator.language || 'en-IN';
@@ -242,7 +282,31 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
     u.onerror = () => setSpeaking(false);
     SYNTH.speak(u);
   };
-  return { supported: !!SYNTH, on, setOn, speak, speaking, cancel: () => { SYNTH?.cancel(); setSpeaking(false); } };
+  // try the configured SOTA voice model first (server proxy, with its own fallback across keys),
+  // then fall back to the browser voice if none is set up or it fails
+  const speak = (text: string) => {
+    if (!on || !text.trim()) return;
+    SYNTH?.cancel();
+    stopAudio();
+    const clean = plainForSpeech(text).slice(0, 4000);
+    const lang = scriptLang(text) || voiceLang || navigator.language || 'en-IN';
+    setSpeaking(true);
+    void (async () => {
+      try {
+        const blob = await postBlob('/api/v1/assistant/voice/tts', { text: clean, lang });
+        if (!blob || !blob.size) throw new Error('empty');
+        const url = URL.createObjectURL(blob);
+        const a = new Audio(url);
+        audioRef.current = a;
+        a.onended = () => { setSpeaking(false); URL.revokeObjectURL(url); if (audioRef.current === a) audioRef.current = null; };
+        a.onerror = () => { URL.revokeObjectURL(url); if (audioRef.current === a) audioRef.current = null; speakBrowser(text); };
+        await a.play();
+      } catch {
+        speakBrowser(text); // no provider configured, limit hit, autoplay blocked, etc.
+      }
+    })();
+  };
+  return { supported: !!SYNTH, on, setOn, speak, speaking, cancel: () => { stopAudio(); SYNTH?.cancel(); setSpeaking(false); } };
 }
 
 /** Hands-free voice loop: listen continuously, send each spoken command, pause while the
@@ -403,6 +467,7 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
   };
   const { cfg, update: updateCfg } = useAssistantConfig();
   const dictation = useDictation((said) => setText((t) => (t ? `${t} ${said}` : said)), cfg.lang);
+  const voiceNote = useVoiceNote((said) => setText((t) => (t ? `${t} ${said}` : said)), cfg.lang);
   const speech = useSpeech(cfg.voiceGender, cfg.lang);
   const [hands, setHands] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -653,6 +718,11 @@ export function AssistantChat({ threadId, onThread, compact, autoVoice, initialC
         {dictation.supported && (
           <button type="button" className={`btn ghost ${dictation.listening ? 'rec' : ''}`} disabled={busy} onClick={dictation.toggle} title={dictation.listening ? 'Listening… tap to stop' : 'Speak your message'} aria-label="Dictate message" aria-pressed={dictation.listening}>
             {dictation.listening ? '🔴' : '🎤'}
+          </button>
+        )}
+        {voiceNote.supported && (
+          <button type="button" className={`btn ghost ${voiceNote.recording ? 'rec' : ''}`} disabled={busy || voiceNote.busy} onClick={voiceNote.toggle} title={voiceNote.recording ? 'Recording a voice note — tap to stop and transcribe' : 'Voice note → text (uses your configured speech-to-text model)'} aria-label="Voice note to text" aria-pressed={voiceNote.recording}>
+            {voiceNote.busy ? '…' : voiceNote.recording ? '⏺' : '🗒️'}
           </button>
         )}
         {speech.supported && (

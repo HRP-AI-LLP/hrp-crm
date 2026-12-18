@@ -181,3 +181,39 @@ export async function upload<T = unknown>(path: string, file: Blob, retry = true
     progress.reqEnd();
   }
 }
+
+/** Authenticated POST returning binary (e.g. synthesized speech audio). */
+export async function postBlob(path: string, body?: unknown, retry = true): Promise<Blob> {
+  progress.reqStart();
+  try {
+    const h = headers({ 'content-type': 'application/json' });
+    const res = await fetch(path, { method: 'POST', headers: h, body: JSON.stringify(body ?? {}), credentials: 'same-origin' });
+    if (res.status === 401 && retry && (await refreshSession())) return postBlob(path, body, false);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      throw new ApiError(res.status, j?.error?.code ?? 'error', j?.error?.message ?? `Request failed (${res.status})`);
+    }
+    return res.blob();
+  } finally {
+    progress.reqEnd();
+  }
+}
+
+/** Authenticated POST of raw audio (its own content-type), returning JSON (e.g. transcription). */
+export async function postAudio<T = unknown>(path: string, file: Blob, retry = true): Promise<T> {
+  progress.reqStart();
+  try {
+    const h = headers({ 'content-type': file.type || 'audio/webm' });
+    const res = await fetch(path, { method: 'POST', headers: h, body: file, credentials: 'same-origin' });
+    if (res.status === 401 && retry && (await refreshSession())) return postAudio<T>(path, file, false);
+    const text = await res.text();
+    const json = text ? JSON.parse(text) : null;
+    if (!res.ok) {
+      const e = json?.error ?? {};
+      throw new ApiError(res.status, e.code ?? 'error', e.message ?? `Transcription failed (${res.status})`, e.details);
+    }
+    return json as T;
+  } finally {
+    progress.reqEnd();
+  }
+}
