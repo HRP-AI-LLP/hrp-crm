@@ -1897,12 +1897,13 @@ a.rc-ref:hover { border-color: var(--accent); }
 .sd-cloud { margin: 14px 0; }
 
 /* ── Backlog "add item" composer — Jira / Azure Boards style ────── */
-.wi-add { display: flex; align-items: center; gap: 8px; margin: 10px 0 14px; padding: 6px 6px 6px 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel, #fff); transition: border-color .15s ease, box-shadow .15s ease; }
-.wi-add:focus-within { border-color: var(--info, #2a66cc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--info, #2a66cc) 16%, transparent); }
-.wi-add-type { flex: 0 0 auto; min-width: 132px; height: 34px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg, #f6f7f9); padding: 0 8px; font-weight: 500; cursor: pointer; }
-.wi-add-title { flex: 1 1 auto; min-width: 180px; height: 34px; border: 0; background: transparent; padding: 0 6px; font-size: 14px; outline: none; color: inherit; }
+.wi-add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0 14px; padding: 6px 6px 6px 8px; border: 1px solid var(--border, var(--line)); border-radius: 10px; background: var(--panel, var(--surface)); box-sizing: border-box; max-width: 100%; transition: border-color .15s ease, box-shadow .15s ease; }
+.wi-add > * { box-sizing: border-box; }
+.wi-add:focus-within { border-color: var(--info, var(--brand-500)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--info, var(--brand-500)) 16%, transparent); }
+.wi-add-type { flex: 0 0 150px; width: 150px; min-width: 0; height: 34px; border: 1px solid var(--border, var(--line)); border-radius: 8px; background: var(--bg, var(--paper)); padding: 0 8px; font-weight: 500; cursor: pointer; }
+.wi-add-title { flex: 1 1 180px; width: auto; min-width: 0; height: 34px; border: 0; background: transparent; padding: 0 6px; font-size: 14px; outline: none; color: inherit; }
 .wi-add-title::placeholder { color: var(--muted, #94a3b8); }
-.wi-add-pts { flex: 0 0 auto; width: 60px; height: 34px; border: 1px solid var(--border); border-radius: 8px; text-align: center; padding: 0 4px; }
-.wi-add-pts::-webkit-outer-spin-button, .wi-add-pts::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.wi-add-epic { flex: 0 0 170px; width: 170px; min-width: 0; height: 34px; border: 1px solid var(--border, var(--line)); border-radius: 8px; background: var(--bg, var(--paper)); padding: 0 8px; cursor: pointer; }
+.wi-add-pts { flex: 0 0 76px; width: 76px; min-width: 0; height: 34px; border: 1px solid var(--border, var(--line)); border-radius: 8px; background: var(--bg, var(--paper)); padding: 0 6px; cursor: pointer; }
 .wi-add-btn { flex: 0 0 auto; height: 34px; }
-@media (max-width: 560px) { .wi-add { flex-wrap: wrap; } .wi-add-title { order: 3; min-width: 100%; border-top: 1px solid var(--border); padding-top: 6px; } }
+@media (max-width: 640px) { .wi-add-title { flex: 1 1 100%; } }

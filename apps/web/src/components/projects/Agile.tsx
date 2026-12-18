@@ -66,6 +66,7 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
   const [newItem, setNewItem] = useState('');
   const [newType, setNewType] = useState('story');
   const [newPoints, setNewPoints] = useState('');
+  const [newEpic, setNewEpic] = useState('');
   const [show, setShow] = useState<'board' | 'backlog'>('backlog');
   if (!b) return <Spinner />;
   const sprints = b.sprints as Json[];
@@ -94,11 +95,13 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
           put(`/api/v1/projects/${id}/agile/tasks/${r.id}`, {
             workType: newType,
             ...(newPoints.trim() ? { storyPoints: Number(newPoints) } : {}),
+            ...(newEpic && newType !== 'epic' ? { epicId: newEpic } : {}),
           }),
         'Added to the backlog',
       );
       setNewItem('');
       setNewPoints('');
+      setNewEpic('');
     }
   };
 
@@ -257,7 +260,7 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
             </div>
             {member && (
               <div className="wi-add">
-                <select className="wi-add-type" value={newType} onChange={(e) => setNewType(e.target.value)} aria-label="Work item type">
+                <select className="wi-add-type" value={newType} onChange={(e) => setNewType(e.target.value)} aria-label="Work item type" title="Type">
                   {WORK_TYPES.map(([k, l, ic]) => (
                     <option key={k} value={k}>
                       {ic} {l}
@@ -271,17 +274,24 @@ export function AgileTab({ id, manage, member }: { id: string; manage: boolean; 
                   onChange={(e) => setNewItem(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && newItem.trim() && add()}
                 />
-                <input
-                  className="wi-add-pts"
-                  type="number"
-                  min={0}
-                  placeholder="Pts"
-                  value={newPoints}
-                  onChange={(e) => setNewPoints(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && newItem.trim() && add()}
-                  aria-label="Story points (optional)"
-                  title="Story points (optional)"
-                />
+                {newType !== 'epic' && (b.epics as Json[]).length > 0 && (
+                  <select className="wi-add-epic" value={newEpic} onChange={(e) => setNewEpic(e.target.value)} aria-label="Parent epic" title="Parent epic (optional)">
+                    <option value="">No epic</option>
+                    {(b.epics as Json[]).map((ep) => (
+                      <option key={ep.id} value={ep.id}>
+                        {ep.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <select className="wi-add-pts" value={newPoints} onChange={(e) => setNewPoints(e.target.value)} aria-label="Story points (optional)" title="Story points (optional)">
+                  <option value="">Pts</option>
+                  {POINTS.map((pt) => (
+                    <option key={pt} value={String(pt)}>
+                      {pt}
+                    </option>
+                  ))}
+                </select>
                 <button className="btn sm primary wi-add-btn" disabled={!newItem.trim()} onClick={add}>
                   Add
                 </button>
