@@ -9,6 +9,7 @@ import { enqueue } from '../services/jobs';
 import type { RecordCtx } from '../services/records';
 import * as ps from '../services/product-studio';
 import * as sd from '../services/sdlc';
+import * as cc from '../services/cloud-connections';
 import { safeCtx } from './public';
 
 const uuid = z.string().uuid();
@@ -46,6 +47,13 @@ export const sdlcRoutes = new Hono<AppEnv>()
     return c.json(await run(c, (ctx) => ps.saveRules(ctx, id(c), b.rules)));
   })
   .get('/sdlc/catalogue', (c) => c.json(sd.catalogue()))
+  .get('/sdlc/cloud/providers', (c) => c.json({ providers: cc.cloudProviders() }))
+  .get('/sdlc/projects/:id/cloud', async (c) => c.json(await run(c, (ctx) => cc.listConnections(ctx, id(c)), true)))
+  .post('/sdlc/projects/:id/cloud', async (c) => {
+    const b = cc.connectionSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => cc.createConnection(ctx, c.env, id(c), b)), 201);
+  })
+  .delete('/sdlc/cloud/:id', async (c) => c.json(await run(c, (ctx) => cc.deleteConnection(ctx, id(c)))))
   .get('/sdlc/projects/:id/agents', async (c) => c.json(await run(c, (ctx) => sd.listProjectAgents(ctx, id(c)), true)))
   .post('/sdlc/projects/:id/agents', async (c) => {
     const b = sd.agentSchema.parse(await c.req.json());
