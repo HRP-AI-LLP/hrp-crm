@@ -170,6 +170,73 @@ export const TEMPLATES: Record<string, { label: string; description: string; ste
       { agent: 'developer', kind: 'code', title: 'Implement with the coding agent' },
     ],
   },
+  poc: {
+    label: 'POC / spike: prove the risky idea fast',
+    description: 'Smallest path to prove a concept works — light docs, the diagrams that matter, a lean backlog and code.',
+    steps: [
+      d('po', 'prd', { instructions: 'Keep it to the one risky hypothesis this POC must prove, the success criteria, and what is explicitly out of scope.' }),
+      d('architect', 'hld', { instructions: 'Just enough design to build the spike: the approach, the stack, and the one or two components that carry the risk.' }),
+      g('architect', 'sequence', 'Core flow — sequence'),
+      r('evaluate', 'Evaluator: is the approach sound?'),
+      { agent: 'po', kind: 'backlog', title: 'Spike tasks' },
+      { agent: 'developer', kind: 'code', title: 'Build the spike with the coding agent' },
+    ],
+  },
+  mvp: {
+    label: 'MVP: first version real users can use, deployed',
+    description: 'The smallest usable product — core design, a security pass, tests, CI/CD and a deployment.',
+    steps: [
+      d('po', 'prd'),
+      d('ux', 'ux_spec'),
+      d('architect', 'hld'),
+      d('api_designer', 'api_spec'),
+      d('data_engineer', 'db_design'),
+      d('security', 'threat_model', { instructions: 'A proportionate first-pass security review — authentication, access control, input validation, secrets and personal-data (DPDP) basics.' }),
+      r('evaluate', 'Evaluator: requirements and design'),
+      { agent: 'po', kind: 'backlog', title: 'Epics, user stories and tasks' },
+      tc('functional', 'Functional test cases'),
+      tc('unit', 'Unit test cases'),
+      tc('integration', 'Integration & API test cases'),
+      r('validate', 'Validation: requirement → design → story → test'),
+      d('devops', 'deployment_plan', { instructions: 'Environments, the CI/CD pipeline that builds and deploys, database migrations, config and secrets, and a rollback plan.' }),
+      { agent: 'developer', kind: 'code', title: 'Implement, add the CI/CD pipeline and deploy' },
+    ],
+  },
+  production: {
+    label: 'Production-grade: hardened, observable, deployable at scale',
+    description: 'The full pack for a system going live for end users — architecture, security, the full test pyramid, CI/CD, DR and runbook.',
+    steps: [
+      d('po', 'prd'),
+      d('ba', 'srs'),
+      d('ux', 'ux_spec'),
+      d('architect', 'architecture'),
+      g('architect', 'c4_container'),
+      g('architect', 'data_flow'),
+      d('data_engineer', 'db_design'),
+      d('api_designer', 'api_spec'),
+      d('backend', 'backend_design'),
+      d('frontend', 'frontend_design'),
+      d('security', 'threat_model'),
+      d('code_quality', 'coding_standards'),
+      r('evaluate', 'Evaluator: requirements, architecture and security'),
+      { agent: 'po', kind: 'backlog', title: 'Epics, user stories and tasks' },
+      d('qa', 'test_strategy'),
+      tc('unit', 'Unit test cases'),
+      tc('integration', 'Integration & API test cases'),
+      tc('system', 'System / end-to-end test cases'),
+      tc('security', 'Security test cases'),
+      tc('performance', 'Performance test cases'),
+      tc('uat', 'UAT scenarios'),
+      d('validator', 'traceability_matrix'),
+      r('validate', 'Validation: consistency and traceability'),
+      d('code_reviewer', 'code_review_checklist'),
+      d('devops', 'deployment_plan', { instructions: 'Environments, CI/CD pipeline, blue-green or canary release, database migrations, config and secrets, monitoring and alerts, backups and disaster recovery, and a rollback plan.' }),
+      { agent: 'developer', kind: 'code', title: 'Implement, wire up CI/CD and deploy' },
+      r('code_review', 'Code & design review'),
+      d('devops', 'runbook'),
+      d('writer', 'user_manual'),
+    ],
+  },
   product: {
     label: 'New product: full SDLC pack',
     description: 'Discovery to operations for a new product or a client project.',
@@ -1201,8 +1268,13 @@ Reply with JSON only:
 {"title":"short name for this piece of work","steps":[{"agent":"ba","kind":"document","title":"…","docType":"brd","instructions":"what this step must focus on"},{"agent":"architect","kind":"diagram","title":"…","diagramType":"sequence","instructions":"…"}]}
 Match the plan to exactly what the goal asks for — nothing more. First decide the goal's intent:
 - DOCUMENT / ANALYSIS (frame, write, prepare a document; give your understanding; assess, propose, summarise, compare; a set of diagrams): produce ONLY the document and diagram steps the goal names, in a sensible order, plus at most one evaluate review. Do NOT add backlog, test_cases or code steps, and do NOT add documents the goal did not ask for — no BRD, API specification, data model, project plan or test plan unless the goal names them. Honour limits like "short", "concise", "just a document", and produce exactly the diagrams requested (e.g. architecture, flow, user journey) and no others. If the goal asks you to start with your understanding of the calls, make that the first document step.
-- BUILD / CHANGE SOFTWARE (build, implement, develop, code, fix, ship, create the system or app): plan the fuller lifecycle — usually 5 to 15 steps in a sensible order: requirements before design, design before backlog, backlog before tests and code; put an evaluate review after the requirements and design, and a validate review after the tests.
-When unsure, prefer the smaller documentation plan rather than adding build steps the goal did not ask for. Pick the specialist for each step (backend, frontend, API designer, data engineer, unit / system / performance testers…).`,
+- BUILD / CHANGE SOFTWARE (build, implement, develop, code, fix, ship, deploy, create a system, app, service, API, pipeline or integration): plan the full delivery lifecycle — design → architect → implement → test → evaluate/review → deploy. Order it sensibly: requirements before design, design before backlog, backlog before tests and code, code before deployment; put an evaluate review after requirements and design, a validate review after the tests, and a code_review gate over the engineering and the coding agent's work. Scale the depth to the TARGET MATURITY the goal states or implies — do not under- or over-build:
+  - POC / spike / "quick prototype / proof of concept": prove the one risky idea only. 3-7 steps — a short PRD or HLD, the one or two diagrams that matter, a lean backlog and the code step. Skip heavy requirements, the full test pyramid, performance work and formal sign-off.
+  - MVP / "first version to ship to real users": the smallest thing real users can actually use. ~8-14 steps — PRD, HLD, API spec and data model, a proportionate security pass, backlog, functional + unit + integration tests, an evaluate and a validate gate, a deployment_plan with a CI/CD pipeline, then code. Keep non-functional work proportionate.
+  - ENTERPRISE / PRODUCTION-GRADE / "production ready / for end users / hardened / at scale / compliant": the full pack. BRD/PRD + SRS, UX spec, solution architecture with C4 and data-flow diagrams, DB design, API spec, backend and frontend design, threat model (OWASP + DPDP), coding standards, backlog, the full test pyramid (unit, integration, system, UAT, performance, security), traceability matrix, evaluate + validate + code_review gates, deployment_plan, runbook, and code — with observability, backups, rollback and DR where scale or compliance is implied.
+  Deployments and CI/CD are first-class: for MVP and above include a devops deployment_plan and tell the backlog and code steps (in their instructions) to produce the actual pipeline and deploy/rollback config (GitHub Actions / wrangler / Docker / Terraform or whatever fits the stack), not just describe them.
+  Fit the plan to the APPLICATION ARCHETYPE and pick the right specialists and docs — web app, mobile app, backend / API service, data pipeline or ETL, ML / AI or RAG app, automation / integration, CLI or desktop, IoT / embedded. A data pipeline leans on the data engineer and db_design; an API service on the API designer and api_spec; a mobile or web app on UX and frontend design; an AI / RAG app on the data and backend agents with an evaluate gate on answer quality. Choose diagrams that reveal the archetype (data_flow for pipelines, sequence for APIs, user_journey for apps).
+When unsure of the tier, plan the MVP shape — the person can trim it to a POC or extend it to production. When unsure whether the goal is a document or a build, prefer the smaller documentation plan rather than adding build steps the goal did not ask for. Pick the specialist for each step (backend, frontend, API designer, data engineer, devops, security, unit / system / performance testers…).`,
     { json: true, maxTokens: 3000, task: 'sdlc_plan' },
   );
   const raw = extractJson(text) as { title?: string; steps?: unknown[] };
