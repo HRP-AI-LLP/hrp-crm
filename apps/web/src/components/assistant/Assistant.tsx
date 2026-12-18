@@ -248,31 +248,47 @@ function useSpeech(voiceGender: 'male' | 'female', voiceLang: string) {
 /** Hands-free voice loop: listen continuously, send each spoken command, pause while the
  *  assistant is thinking or speaking, then resume. Front-end only — it still routes through the
  *  normal assistant, so any change it proposes still waits for your approval. */
-function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: string) => void, lang: string) {
+function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: string) => void, lang: string, onPartial?: (text: string) => void) {
   const onUttRef = useRef(onUtterance);
   onUttRef.current = onUtterance;
+  const onPartRef = useRef(onPartial);
+  onPartRef.current = onPartial;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
   useEffect(() => {
     if (!SR || !active) return;
     let stopped = false;
-    const rec = new SR();
-    rec.lang = lang || navigator.language || 'en-IN';
-    rec.continuous = true;
-    rec.interimResults = false;
-    rec.onresult = (e: any) => {
-      if (pausedRef.current) return; // keep the mic up but ignore our own TTS / while thinking
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        if (e.results[i].isFinal) {
-          const t = String(e.results[i][0].transcript).trim();
-          if (t) onUttRef.current(t);
+    let running = false;
+    let rec: any = null;
+    const make = () => {
+      rec = new SR();
+      rec.lang = lang || navigator.language || 'en-IN';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onstart = () => { running = true; };
+      rec.onresult = (e: any) => {
+        if (pausedRef.current) return;
+        let interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) {
+            const t = String(r[0].transcript).trim();
+            if (t) onUttRef.current(t);
+          } else interim += r[0].transcript;
         }
-      }
+        if (interim.trim() && onPartRef.current) onPartRef.current(interim.trim());
+      };
+      rec.onend = () => { running = false; };
+      rec.onerror = () => { running = false; };
+      try { rec.start(); } catch { /* retried by the watchdog */ }
     };
-    rec.onend = () => { if (!stopped) { try { rec.start(); } catch { /* already running */ } } };
-    rec.onerror = () => { /* onend fires and retries */ };
-    try { rec.start(); } catch { /* noop */ }
-    return () => { stopped = true; try { rec.stop(); } catch { /* noop */ } };
+    make();
+    // Chrome often stops continuous recognition (after a pause, TTS, or an error); keep it alive
+    const wd = setInterval(() => {
+      if (stopped || running) return;
+      try { rec.start(); } catch { try { make(); } catch { /* noop */ } }
+    }, 1200);
+    return () => { stopped = true; clearInterval(wd); try { rec && rec.stop(); } catch { /* noop */ } };
   }, [active, lang]);
   return { supported: !!SR };
 }
@@ -729,6 +745,7 @@ export function AssistantLauncher() {
   const speech = useSpeech(cfg.voiceGender, cfg.lang);
   const [active, setActive] = useState(false);
   const [thinking, setThinking] = useState(false);
+  const [heard, setHeard] = useState('');
   const vThread = useRef<string | null>(thread);
   const pending = useRef<Json[]>([]);
   useEffect(() => { if (cfg.voiceMode) speech.setOn(true); }, [cfg.voiceMode]);
@@ -739,6 +756,7 @@ export function AssistantLauncher() {
     speech.speak(name ? `${part}, ${name}. How can I help?` : `${part}. How can I help you?`);
   };
   const runCommand = async (cmd: string) => {
+    setHeard('');
     setThinking(true);
     try {
       const t = await post<Thread>('/api/v1/assistant/chat', { threadId: vThread.current, message: cmd, page: `${loc.pathname}${loc.search}` });
@@ -792,12 +810,12 @@ export function AssistantLauncher() {
     if (cmd) void runCommand(cmd);
     else greet();
   };
-  useHandsFree(cfg.voiceMode && !open && !loc.pathname.startsWith('/assistant'), speech.speaking || thinking, onUtterance, cfg.lang);
+  useHandsFree(cfg.voiceMode && !open && !loc.pathname.startsWith('/assistant'), speech.speaking || thinking, onUtterance, cfg.lang, (txt) => setHeard(txt));
   // conversation window: after a reply, keep listening for the configured seconds, then close
   useEffect(() => {
     if (!active || speech.speaking || thinking) return;
     const secs = Math.max(3, cfg.listenWindow || 15);
-    const id = setTimeout(() => { setActive(false); pending.current = []; }, secs * 1000);
+    const id = setTimeout(() => { setActive(false); setHeard(''); pending.current = []; }, secs * 1000);
     return () => clearTimeout(id);
   }, [active, speech.speaking, thinking, cfg.listenWindow]);
   useEffect(() => {
@@ -835,11 +853,11 @@ export function AssistantLauncher() {
   return (
     <>
       {active && (
-        <div className="voice-overlay" role="dialog" aria-label="Voice assistant" onClick={() => { setActive(false); pending.current = []; speech.cancel(); }}>
+        <div className="voice-overlay" role="dialog" aria-label="Voice assistant" onClick={() => { setActive(false); setHeard(''); pending.current = []; speech.cancel(); }}>
           <div className={`voice-orb ${thinking ? 'thinking' : speech.speaking ? 'speaking' : 'listening'}`}>
             <img src="/logo-mark.png" alt="" draggable={false} />
           </div>
-          <div className="voice-status">{thinking ? 'Thinking…' : speech.speaking ? 'Speaking…' : `Listening… ask ${cfg.name} anything`}</div>
+          <div className="voice-status">{thinking ? 'Thinking…' : speech.speaking ? 'Speaking…' : heard ? `“${heard}”` : `Listening… ask ${cfg.name} anything`}</div>
           <div className="voice-hint">Tap anywhere to close</div>
         </div>
       )}
