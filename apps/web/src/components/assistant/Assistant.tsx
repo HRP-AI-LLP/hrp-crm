@@ -413,7 +413,16 @@ function useHandsFree(active: boolean, paused: boolean, onUtterance: (text: stri
     // thrashing: rebuild a fresh recognizer when the old one is unusable or keeps ending without a
     // result, otherwise just restart. The 1.2s tick debounces so starts never abort each other.
     const wd = setInterval(() => {
-      if (stopped || running) return;
+      if (stopped) return;
+      // While Parth is speaking or thinking (or in the echo cooldown right after), keep the mic OFF
+      // so it can never capture its own voice: abort a running session — which discards whatever it
+      // has buffered — and do not restart until the mute window has fully passed. This is what stops
+      // the self-talk loop: muting results alone left Parth's voice buffered to finalise later.
+      if (pausedRef.current || Date.now() < muteUntilRef.current) {
+        if (running) { try { rec && rec.abort(); } catch { /* noop */ } remake = true; parthLog('hf:mute-abort'); }
+        return;
+      }
+      if (running) return;
       if (remake || fails >= 3) {
         remake = false;
         fails = 0;
