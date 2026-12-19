@@ -471,6 +471,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
           <>
             {['planning', 'running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <PipelineFlow steps={steps} status={run.status} current={current?.id} />}
             {run.project_id && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
+            {run.project_id && <AiCoderPanel projectId={run.project_id} canAct={!!data.canAct} />}
             {run.project_id && ['running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'planning'].includes(run.status) && <CloudTarget run={run} canAct={!!data.canAct} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
@@ -598,6 +599,109 @@ function PipelineFlow({ steps, status, current }: { steps: Json[]; status: strin
             {shown.instructions ? <div className="sd-inspect-focus">{String(shown.instructions).slice(0, 260)}</div> : null}
           </div>
           <span className="small muted sd-inspect-hint">Hover a step to inspect it</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A compact line diff (LCS) for the code review. */
+function lineDiff(oldS: string, newS: string): { t: 'ctx' | 'add' | 'del'; s: string }[] {
+  const a = (oldS ?? '').split('\n');
+  const b = (newS ?? '').split('\n');
+  const n = a.length, m = b.length;
+  if (n * m > 400000) return b.map((s) => ({ t: 'add' as const, s })); // too big to diff — show new
+  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i]![j] = a[i] === b[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+  const out: { t: 'ctx' | 'add' | 'del'; s: string }[] = [];
+  let i = 0, j = 0;
+  while (i < n && j < m) {
+    if (a[i] === b[j]) { out.push({ t: 'ctx', s: a[i]! }); i++; j++; }
+    else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) { out.push({ t: 'del', s: a[i]! }); i++; }
+    else { out.push({ t: 'add', s: b[j]! }); j++; }
+  }
+  while (i < n) out.push({ t: 'del', s: a[i++]! });
+  while (j < m) out.push({ t: 'add', s: b[j++]! });
+  return out.slice(0, 600);
+}
+
+const CODER_STATUS: Record<string, string> = { proposed: 'Proposed', committing: 'Committing…', committed: 'Committed', failed: 'Failed', discarded: 'Discarded', proposing: 'Working…' };
+
+/** The in-server AI coder: describe a change, review the diffs, approve to commit & open a PR. */
+function AiCoderPanel({ projectId, canAct }: { projectId: string; canAct: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [prompt, setPrompt] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const list = useQuery({ queryKey: ['ai-coder', projectId], queryFn: () => get<Json[]>(`/api/v1/projects/${projectId}/ai-coder/sessions`) });
+  const detail = useQuery({ queryKey: ['ai-coder-session', openId], queryFn: () => get<{ session: Json; changes: Json[] }>(`/api/v1/ai-coder/sessions/${openId}`), enabled: !!openId });
+  const propose = async () => {
+    if (!prompt.trim()) return;
+    setBusy(true);
+    try {
+      const r = await post<{ session: Json; changes: Json[] }>(`/api/v1/projects/${projectId}/ai-coder/sessions`, { prompt: prompt.trim() });
+      setPrompt('');
+      setOpenId(r.session.id);
+      qc.invalidateQueries({ queryKey: ['ai-coder', projectId] });
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const act = async (id: string, what: 'commit' | 'discard') => {
+    setBusy(true);
+    try {
+      await post(`/api/v1/ai-coder/sessions/${id}/${what}`, {});
+      toast(what === 'commit' ? 'Committed — pull request opened' : 'Discarded');
+      qc.invalidateQueries({ queryKey: ['ai-coder', projectId] });
+      qc.invalidateQueries({ queryKey: ['ai-coder-session', id] });
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const sess = detail.data?.session;
+  const changes = detail.data?.changes ?? [];
+  return (
+    <div className="panel sd-coder">
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <h3 style={{ margin: 0 }}>AI coder</h3>
+        <span className="small muted">Edits the linked repo, you review the diff, then it commits & opens a PR</span>
+      </div>
+      {canAct ? (
+        <div className="sd-coder-ask">
+          <textarea rows={2} value={prompt} placeholder="Describe the change — e.g. “add a dark theme toggle on the home screen”" onChange={(e) => setPrompt(e.target.value)} disabled={busy} />
+          <button type="button" className="btn primary sm" disabled={busy || !prompt.trim()} onClick={propose}>{busy ? 'Working…' : 'Propose changes'}</button>
+        </div>
+      ) : <p className="small muted">A project manager can run the AI coder.</p>}
+      {(list.data ?? []).length > 0 && (
+        <div className="sd-coder-list">
+          {(list.data ?? []).map((x) => (
+            <button type="button" key={x.id} className={`sd-coder-item ${openId === x.id ? 'on' : ''}`} onClick={() => setOpenId(openId === x.id ? null : x.id)}>
+              <span className={`sd-chip ${x.status === 'committed' ? 'approved' : x.status === 'failed' ? 'failed' : x.status === 'proposed' ? 'running' : ''}`}>{CODER_STATUS[x.status] ?? x.status}</span>
+              <span className="sd-coder-prompt">{String(x.prompt)}</span>
+              <span className="small muted">{x.files} file{x.files === 1 ? '' : 's'}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {openId && detail.isLoading && <Spinner />}
+      {openId && sess && (
+        <div className="sd-coder-detail">
+          {sess.summary && <p className="small">{String(sess.summary)}</p>}
+          {sess.note && <p className="notice small">{String(sess.note)}</p>}
+          {changes.map((c) => (
+            <div key={c.id} className="sd-diff">
+              <div className="sd-diff-head"><span className={`sd-chip ${c.action === 'add' ? 'approved' : c.action === 'delete' ? 'failed' : ''}`}>{c.action}</span><code>{c.path}</code></div>
+              <pre className="sd-diff-body">{lineDiff(String(c.old_content ?? ''), String(c.new_content ?? '')).map((l, i) => (
+                <div key={i} className={`sd-dl ${l.t}`}>{l.t === 'add' ? '+' : l.t === 'del' ? '-' : ' '} {l.s}</div>
+              ))}</pre>
+            </div>
+          ))}
+          {sess.status === 'proposed' && canAct && (
+            <div className="row" style={{ gap: 8 }}>
+              <button type="button" className="btn primary sm" disabled={busy} onClick={() => act(sess.id, 'commit')}>Approve → commit & open PR</button>
+              <button type="button" className="btn ghost sm" disabled={busy} onClick={() => act(sess.id, 'discard')}>Discard</button>
+            </div>
+          )}
+          {sess.status === 'committed' && (
+            <p className="small">Committed to <code>{String(sess.work_branch)}</code>{sess.pr_url ? <> — <a href={String(sess.pr_url)} target="_blank" rel="noreferrer">view pull request →</a></> : null}</p>
+          )}
         </div>
       )}
     </div>
