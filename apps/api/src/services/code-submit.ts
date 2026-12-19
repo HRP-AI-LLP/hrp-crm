@@ -14,6 +14,7 @@ import type { Tx } from '../lib/db';
 import { type AiCtx, guardedChat } from './ai/features';
 import { installationToken, repoGit } from './github-app';
 import { assertCap, memberCaps, notify } from './projects';
+import { evaluateGate, getGate } from './code-quality';
 
 export type CodeCtx = AiCtx & { principal: Principal; meta: TenantMeta };
 const sc = (ctx: CodeCtx, readOnly = false) => ({ tenantId: ctx.tenantId, userId: ctx.userId, requestId: ctx.requestId ?? null, readOnly });
@@ -69,7 +70,8 @@ export async function submitChanges(ctx: CodeCtx, projectId: string, input: Subm
     await assertCap(rc(ctx, tx), projectId, 'code.submit');
     const repo = await repoRow(tx, ctx.tenantId, projectId, input.repoId);
     const item = await resolveItem(tx, ctx.tenantId, projectId, input.itemKey);
-    return { repo, item };
+    const gate = await getGate(tx, ctx.tenantId, projectId);
+    return { repo, item, standards: gate.standards ?? null };
   });
 
   // AI review against the item's acceptance criteria
@@ -77,9 +79,11 @@ export async function submitChanges(ctx: CodeCtx, projectId: string, input: Subm
   const sys =
     'You are a senior code reviewer for SanchalanOS. Review a developer submission against the board work item it implements. Judge correctness, whether it actually satisfies the acceptance criteria, obvious bugs, security issues, and missing pieces (tests, error handling). ' +
     'Return STRICT JSON only: {"verdict":"pass|changes|fail","score":0-100,"summary":string,"gaps":[{"severity":"low|medium|high|critical","note":string,"path":string|null}]}. ' +
-    'Use "pass" only when it meets the item and has no significant gaps; "changes" when it needs fixes before merge; "fail" when it is off-track or unsafe. Be concrete so the developer can act.';
+    'Use "pass" only when it meets the item and has no significant gaps; "changes" when it needs fixes before merge; "fail" when it is off-track or unsafe. Be concrete so the developer can act. ' +
+    'If codingStandards are given, enforce them and raise a gap for any violation.';
   const payload = {
     item: prep.item ? { key: input.itemKey, type: prep.item.work_type, title: prep.item.name, description: prep.item.description } : { note: 'No board item was linked to this submission.' },
+    codingStandards: prep.standards,
     submission: { title: input.title, message: input.message, changedFiles: changed },
   };
   let review: { verdict: 'pass' | 'changes' | 'fail'; score?: number; summary?: string; gaps?: { severity: string; note: string; path?: string | null }[] };
@@ -156,13 +160,13 @@ export async function submissionStatus(ctx: CodeCtx, projectId: string, id: stri
 
 // ───────────────────────── review + apply ─────────────────────────
 
-export const reviewSchema = z.object({ decision: z.enum(['approve', 'changes', 'reject']), note: z.string().trim().max(8000).nullish(), autoMerge: z.boolean().nullish() });
+export const reviewSchema = z.object({ decision: z.enum(['approve', 'changes', 'reject']), note: z.string().trim().max(8000).nullish(), autoMerge: z.boolean().nullish(), force: z.boolean().nullish() });
 
 export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: string, input: z.infer<typeof reviewSchema>) {
   const sub = await ctx.db.tx(sc(ctx, true), async (tx) => {
     await assertCap(rc(ctx, tx), projectId, 'review.approve');
-    const s = await tx.one<{ id: string; status: string; title: string; message: string | null; base_ref: string; branch: string | null; files: { path: string; content?: string; deleted?: boolean }[]; repo_id: string | null; item_id: string | null; user_id: string }>(
-      `select id, status, title, message, base_ref, branch, files, repo_id::text, item_id::text, user_id::text from code_submissions where tenant_id = $1 and project_id = $2 and id = $3 for update`,
+    const s = await tx.one<{ id: string; status: string; title: string; message: string | null; base_ref: string; branch: string | null; files: { path: string; content?: string; deleted?: boolean }[]; repo_id: string | null; item_id: string | null; user_id: string; ai_verdict: string | null; ai_review: { score?: number; gaps?: { severity?: string }[] } | null }>(
+      `select id, status, title, message, base_ref, branch, files, repo_id::text, item_id::text, user_id::text, ai_verdict, ai_review from code_submissions where tenant_id = $1 and project_id = $2 and id = $3 for update`,
       [ctx.tenantId, projectId, id],
     );
     if (!s) throw notFound('Submission not found');
@@ -180,6 +184,9 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
     return { id, status };
   }
 
+  // approve → the quality gate must pass (unless a reviewer explicitly overrides)
+  const gate = await ctx.db.tx(sc(ctx, true), (tx) => evaluateGate(tx, ctx.tenantId, projectId, { ai_verdict: sub.ai_verdict, ai_review: sub.ai_review }));
+  if (!gate.pass && !input.force) throw badRequest(`Quality gate not met: ${gate.reasons.join(' ')} Fix these, or re-approve with override.`);
   // approve → apply to GitHub
   const repo = await ctx.db.tx(sc(ctx, true), (tx) => repoRow(tx, ctx.tenantId, projectId, sub.repo_id));
   if (!repo.installation_id) throw badRequest('Link the repository through the GitHub App before approving.');
@@ -215,6 +222,7 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
   await ctx.db.tx(sc(ctx), async (tx) => {
     await tx.query(`update code_submissions set status = 'applied', reviewer_id = $4, review_note = $5, pr_url = $6, commit_sha = $7, merged = $8, reviewed_at = now(), applied_at = now() where tenant_id = $1 and project_id = $2 and id = $3`, [ctx.tenantId, projectId, id, ctx.userId, input.note ?? null, prUrl, commitSha, merged]);
     await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, changes) values ($1,$2,'code_pushed','code_submission',$3,$4)`, [ctx.tenantId, ctx.userId, id, JSON.stringify({ prUrl, commitSha, merged })]);
+    if (!gate.pass) await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, changes) values ($1,$2,'code_gate_overridden','code_submission',$3,$4)`, [ctx.tenantId, ctx.userId, id, JSON.stringify({ reasons: gate.reasons })]);
     await notify(rc(ctx, tx), [sub.user_id], `Your change was ${merged ? 'merged' : 'approved (PR opened)'}: ${sub.title}`, prUrl ?? `/projects/${projectId}?tab=agent`, null, 'assigned');
   });
   return { id, status: 'applied', prUrl, commitSha, merged };

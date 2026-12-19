@@ -7,6 +7,9 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import type { AppEnv } from '../env';
 import { notFound } from '../lib/errors';
+import { scope } from '../middleware';
+import type { RecordCtx } from '../services/records';
+import * as cq from '../services/code-quality';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
 import * as cs from '../services/code-submit';
 
@@ -28,6 +31,7 @@ const cctx = (c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): cs.Code
   sessionId: c.var.principal.sessionId,
   principal: c.var.principal,
 });
+const rc = (c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id });
 
 export const codeRoutes = new Hono<AppEnv>()
   .get('/projects/:id/code/settings', async (c) => c.json(await cs.codeSettings(cctx(c), idp(c))))
@@ -38,4 +42,12 @@ export const codeRoutes = new Hono<AppEnv>()
   .get('/projects/:id/code/submissions', async (c) => c.json({ items: await cs.listSubmissions(cctx(c), idp(c), { status: c.req.query('status') || undefined }) }))
   .get('/projects/:id/code/submissions/:sid', async (c) => c.json(await cs.getSubmission(cctx(c), idp(c), idp(c, 'sid'))))
   .post('/projects/:id/code/submissions', async (c) => c.json(await cs.submitChanges(cctx(c), idp(c), cs.submitSchema.parse(await c.req.json())), 201))
-  .post('/projects/:id/code/submissions/:sid/review', async (c) => c.json(await cs.reviewSubmission(cctx(c), idp(c), idp(c, 'sid'), cs.reviewSchema.parse(await c.req.json()))));
+  .post('/projects/:id/code/submissions/:sid/review', async (c) => c.json(await cs.reviewSubmission(cctx(c), idp(c), idp(c, 'sid'), cs.reviewSchema.parse(await c.req.json()))))
+  // quality gates & security scanners
+  .get('/projects/:id/code/policy', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => cq.policy(rc(c, tx), idp(c)))))
+  .put('/projects/:id/code/gate', async (c) => { const b = cq.gateSchema.parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => cq.setGate(rc(c, tx), idp(c), b))); })
+  .post('/projects/:id/code/scanners', async (c) => { const b = cq.scannerSchema.parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => cq.addScanner(rc(c, tx), c.env, idp(c), b)), 201); })
+  .patch('/projects/:id/code/scanners/:sid', async (c) => { const b = cq.scannerSchema.partial().parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => cq.updateScanner(rc(c, tx), c.env, idp(c), idp(c, 'sid'), b))); })
+  .delete('/projects/:id/code/scanners/:sid', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => cq.deleteScanner(rc(c, tx), idp(c), idp(c, 'sid')))))
+  .post('/projects/:id/code/scanners/:sid/refresh', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => cq.refreshScanner(rc(c, tx), c.env, idp(c), idp(c, 'sid')))))
+  .post('/projects/:id/code/scanners/:sid/report', async (c) => { const b = z.object({ status: z.enum(['passed', 'failed', 'error']), report: z.any().optional() }).parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => cq.reportScanner(rc(c, tx), idp(c), idp(c, 'sid'), b))); });
