@@ -15,14 +15,14 @@ export interface Me {
   security?: { mfaEnabled: boolean; mfaRequired: boolean; idleLogoutMin?: number | null };
 }
 
-export type LoginResult = { ok: true } | { mfaChallenge: string };
+export type LoginResult = { ok: true } | { mfaChallenge: string; emailOtp?: boolean };
 
 interface AuthState {
   me: Me | null;
   ready: boolean;
   /** resolves with a challenge when two-factor sign-in is needed */
   login(workspace: string | null, email: string, password: string): Promise<LoginResult>;
-  verifyMfa(challenge: string, code: { code?: string; recoveryCode?: string }): Promise<void>;
+  verifyMfa(challenge: string, code: { code?: string; recoveryCode?: string; emailCode?: string; remember?: boolean }): Promise<void>;
   /** sign in with a token issued by invite acceptance */
   adopt(accessToken: string): Promise<void>;
   reload(): Promise<void>;
@@ -58,14 +58,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (workspace: string | null, email: string, password: string): Promise<LoginResult> => {
     if (workspace) setWorkspace(workspace);
-    const r = await post<{ accessToken?: string; mfaRequired?: boolean; challenge?: string }>('/api/auth/login', { email, password });
-    if (r.mfaRequired && r.challenge) return { mfaChallenge: r.challenge };
+    const r = await post<{ accessToken?: string; mfaRequired?: boolean; challenge?: string; emailOtp?: boolean }>('/api/auth/login', { email, password });
+    if (r.mfaRequired && r.challenge) return { mfaChallenge: r.challenge, emailOtp: r.emailOtp };
     setAccessToken(r.accessToken!);
     await loadMe();
     return { ok: true };
   };
 
-  const verifyMfa = async (challenge: string, c: { code?: string; recoveryCode?: string }) => {
+  const verifyMfa = async (challenge: string, c: { code?: string; recoveryCode?: string; emailCode?: string; remember?: boolean }) => {
     const r = await post<{ accessToken: string }>('/api/auth/mfa/verify', { challenge, ...c });
     setAccessToken(r.accessToken);
     await loadMe();

@@ -15,6 +15,8 @@ import { publicSsoConnections, samlAcs, samlSpMetadata, ssoCallback, ssoStart } 
 
 /** One refresh cookie per workspace, so several workspaces can be signed in on the shared app host. */
 const refreshCookie = (slug: string) => `__Host-synapse_rt_${slug}`;
+const mfaTrustCookie = (slug: string) => `__Host-synapse_mfa_${slug}`;
+const MFA_TRUST_SECONDS = 12 * 60 * 60; // skip the second factor on this device for 12 hours
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 
@@ -26,6 +28,26 @@ function clientIp(c: { req: { header(n: string): string | undefined } }) {
 
 function setRefreshCookie(c: Context<AppEnv>, token: string) {
   setCookie(c, refreshCookie(c.var.tenant.slug), token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: REFRESH_TTL_SECONDS });
+}
+
+/** Remember this device so the second factor is skipped for 12 hours (the window runs from the moment the code was entered). */
+async function rememberDevice(c: Context<AppEnv>, tx: import('../lib/db').Tx, tenantId: string, userId: string) {
+  const token = randomToken(32);
+  await tx.query(
+    `insert into mfa_trusted_devices (tenant_id, user_id, token_hash, expires_at, user_agent, ip) values ($1,$2,$3, now() + make_interval(secs => $4), $5, $6)`,
+    [tenantId, userId, await sha256Hex(token), MFA_TRUST_SECONDS, c.req.header('user-agent')?.slice(0, 300) ?? null, clientIp(c)],
+  );
+  setCookie(c, mfaTrustCookie(c.var.tenant.slug), token, { path: '/', secure: true, httpOnly: true, sameSite: 'Strict', maxAge: MFA_TRUST_SECONDS });
+}
+
+/** True when this device presented a valid, unexpired (<=12h) trust token for this user. */
+async function deviceTrusted(c: Context<AppEnv>, tx: import('../lib/db').Tx, tenantId: string, userId: string): Promise<boolean> {
+  const token = getCookie(c, mfaTrustCookie(c.var.tenant.slug));
+  if (!token || !/^[A-Za-z0-9_-]{20,100}$/.test(token)) return false;
+  const row = await tx.one<{ id: string }>(`select id from mfa_trusted_devices where tenant_id = $1 and user_id = $2 and token_hash = $3 and expires_at > now()`, [tenantId, userId, await sha256Hex(token)]);
+  if (!row) return false;
+  await tx.query(`update mfa_trusted_devices set last_used_at = now() where id = $1`, [row.id]);
+  return true;
 }
 
 /** CSRF guard for cookie-authenticated endpoints: browsers cannot add custom headers cross-site without CORS preflight. */
@@ -64,7 +86,7 @@ async function findToken(tx: import('../lib/db').Tx, tenantId: string, token: st
   );
 }
 
-async function checkSecondFactor(c: Context<AppEnv>, tx: import('../lib/db').Tx, userId: string, code?: string | null, recovery?: string | null): Promise<boolean> {
+async function checkSecondFactor(c: Context<AppEnv>, tx: import('../lib/db').Tx, userId: string, code?: string | null, recovery?: string | null, emailCode?: string | null): Promise<boolean> {
   const u = await tx.one<{ mfa_secret_ciphertext: string | null; mfa_recovery_hashes: string[]; mfa_last_step: string | null }>(
     `select mfa_secret_ciphertext, mfa_recovery_hashes, mfa_last_step from users where tenant_id = $1 and id = $2 for update`,
     [c.var.tenant.id, userId],
@@ -83,6 +105,16 @@ async function checkSecondFactor(c: Context<AppEnv>, tx: import('../lib/db').Tx,
     if (!u.mfa_recovery_hashes.includes(h)) return false;
     await tx.query(`update users set mfa_recovery_hashes = array_remove(mfa_recovery_hashes, $3) where tenant_id = $1 and id = $2`, [c.var.tenant.id, userId, h]);
     await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id) values ($1,$2,'mfa_recovery_code_used','user',$2)`, [c.var.tenant.id, userId]);
+    return true;
+  }
+  if (emailCode) {
+    const t = await tx.one<{ id: string; token_hash: string }>(`select id, token_hash from user_tokens where tenant_id = $1 and user_id = $2 and kind = 'mfa_email' and used_at is null and expires_at > now() for update`, [c.var.tenant.id, userId]);
+    if (!t) return false;
+    // count this guess; a code allows at most 5 tries
+    const claim = await tx.one<{ attempts: number }>(`update user_tokens set attempts = attempts + 1 where id = $1 and attempts < 5 returning attempts`, [t.id]);
+    if (!claim) { await tx.query(`update user_tokens set used_at = now() where id = $1`, [t.id]); return false; }
+    if (t.token_hash !== (await sha256Hex(emailCode.trim()))) return false;
+    await tx.query(`update user_tokens set used_at = now() where id = $1`, [t.id]);
     return true;
   }
   return false;
@@ -175,6 +207,13 @@ export const authRoutes = new Hono<AppEnv>()
       if (user.mfa) {
         // password is right; the session is issued only after the second factor
         await tx.query(`update users set failed_logins = 0, locked_until = null where tenant_id = $1 and id = $2`, [tenant.id, user.id]);
+        // …unless this device entered a code in the last 12 hours
+        if (await deviceTrusted(c, tx, tenant.id, user.id)) {
+          await tx.query(`update users set last_login_at = now() where tenant_id = $1 and id = $2`, [tenant.id, user.id]);
+          const s = await issueSession(c, tx, tenant.id, user.id, null);
+          await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, ip, user_agent, changes) values ($1,$2,'login','user',$2,$3,$4,'{"mfa":"trusted_device"}')`, [tenant.id, user.id, clientIp(c), c.req.header('user-agent')?.slice(0, 300) ?? null]);
+          return { user, ...s };
+        }
         return { mfaChallenge: await createUserToken(tx, tenant.id, user.id, 'mfa', 300) };
       }
       await tx.query(`update users set failed_logins = 0, locked_until = null, last_login_at = now() where tenant_id = $1 and id = $2`, [tenant.id, user.id]);
@@ -184,7 +223,7 @@ export const authRoutes = new Hono<AppEnv>()
     });
     // failed-login bookkeeping must commit, so the error is thrown after the transaction
     if ('error' in result) throw result.error;
-    if ('mfaChallenge' in result) return c.json({ mfaRequired: true, challenge: result.mfaChallenge });
+    if ('mfaChallenge' in result) return c.json({ mfaRequired: true, challenge: result.mfaChallenge, emailOtp: mailerConfigured(c.env) });
     return c.json({
       accessToken: result.accessToken,
       expiresIn: ACCESS_TTL_SECONDS,
@@ -195,7 +234,7 @@ export const authRoutes = new Hono<AppEnv>()
 
   // ------------------------------------------------------------------ two-factor sign-in
   .post('/mfa/verify', async (c) => {
-    const b = z.object({ challenge: z.string().max(100), code: z.string().max(10).nullish(), recoveryCode: z.string().max(20).nullish() }).parse(await c.req.json());
+    const b = z.object({ challenge: z.string().max(100), code: z.string().max(10).nullish(), recoveryCode: z.string().max(20).nullish(), emailCode: z.string().max(10).nullish(), remember: z.boolean().optional() }).parse(await c.req.json());
     const tenant = c.var.tenant;
     const result = await c.var.db.tx(scope(c), async (tx) => {
       const t = await findToken(tx, tenant.id, b.challenge, 'mfa', true);
@@ -211,7 +250,7 @@ export const authRoutes = new Hono<AppEnv>()
         await tx.query(`update user_tokens set used_at = now() where id = $1`, [t.id]);
         return { error: unauthorized('Too many wrong codes. Enter your password again.') };
       }
-      const ok = await checkSecondFactor(c, tx, t.user_id, b.code, b.recoveryCode);
+      const ok = await checkSecondFactor(c, tx, t.user_id, b.code, b.recoveryCode, b.emailCode);
       if (!ok) {
         // wrong second factors count toward the same lockout as wrong passwords
         await tx.query(
@@ -221,18 +260,41 @@ export const authRoutes = new Hono<AppEnv>()
           [tenant.id, t.user_id, MAX_FAILED, LOCK_MINUTES],
         );
         await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, ip) values ($1,$2,'mfa_failed','user',$2,$3)`, [tenant.id, t.user_id, clientIp(c)]);
-        return { error: new ApiError(401, 'mfa_invalid', 'That code is not right. Check your authenticator app and try again.') };
+        return { error: new ApiError(401, 'mfa_invalid', 'That code is not right. Check your authenticator app (or the emailed code) and try again.') };
       }
       await tx.query(`update user_tokens set used_at = now() where id = $1`, [t.id]);
       const user = await tx.one<{ id: string; email: string; full_name: string; status: string }>(`select id, email, full_name, status from users where tenant_id = $1 and id = $2`, [tenant.id, t.user_id]);
       if (user?.status !== 'active') return { error: unauthorized('Account is not active') };
       await tx.query(`update users set last_login_at = now() where tenant_id = $1 and id = $2`, [tenant.id, user.id]);
       const s = await issueSession(c, tx, tenant.id, user.id, null);
+      if (b.remember !== false) await rememberDevice(c, tx, tenant.id, user.id);
       await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, ip, user_agent, changes) values ($1,$2,'login','user',$2,$3,$4,'{"mfa":true}')`, [tenant.id, user.id, clientIp(c), c.req.header('user-agent')?.slice(0, 300) ?? null]);
       return { ...s, user };
     });
     if ('error' in result) throw result.error;
     return sessionResponse(c, result);
+  })
+  // send a one-time code to the user's email as an alternative second factor (for when the phone isn't to hand)
+  .post('/mfa/email', async (c) => {
+    if (!mailerConfigured(c.env)) throw badRequest('Email codes are not set up for this workspace. Use your authenticator app or a recovery code.');
+    const b = z.object({ challenge: z.string().max(100) }).parse(await c.req.json());
+    const tenant = c.var.tenant;
+    const out = await c.var.db.tx(scope(c), async (tx) => {
+      const t = await findToken(tx, tenant.id, b.challenge, 'mfa');
+      if (!t) return { error: unauthorized('The sign-in expired. Enter your password again.') };
+      const recent = await tx.one(`select 1 from user_tokens where tenant_id = $1 and user_id = $2 and kind = 'mfa_email' and created_at > now() - interval '60 seconds'`, [tenant.id, t.user_id]);
+      if (recent) return { error: new ApiError(429, 'too_soon', 'A code was just sent. Please wait a minute before requesting another.') };
+      const code = String(crypto.getRandomValues(new Uint32Array(1))[0]! % 1_000_000).padStart(6, '0');
+      await tx.query(`update user_tokens set used_at = now() where tenant_id = $1 and user_id = $2 and kind = 'mfa_email' and used_at is null`, [tenant.id, t.user_id]);
+      await tx.query(`insert into user_tokens (tenant_id, user_id, kind, token_hash, expires_at) values ($1,$2,'mfa_email',$3, now() + interval '10 minutes')`, [tenant.id, t.user_id, await sha256Hex(code)]);
+      const u = await tx.one<{ email: string }>(`select email from users where tenant_id = $1 and id = $2`, [tenant.id, t.user_id]);
+      return { email: u!.email, code };
+    });
+    if ('error' in out) throw out.error;
+    const text = `Your ${tenant.name} sign-in code is ${out.code}\n\nIt expires in 10 minutes. If you did not try to sign in, you can ignore this email and should change your password.`;
+    const html = `<!doctype html><html><body style="font-family:Inter,Segoe UI,Arial,sans-serif;color:#0f172a;background:#f1f5f9;margin:0;padding:24px"><div style="max-width:460px;margin:auto;background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:24px"><div style="font-weight:700;color:#075492;margin-bottom:8px">SanchalanOS</div><p style="margin:0 0 8px">Your sign-in code for <b>${tenant.name}</b> is:</p><div style="font-size:30px;font-weight:700;letter-spacing:6px;margin:12px 0;color:#062f59">${out.code}</div><p style="color:#64748b;font-size:13px;margin:0">It expires in 10 minutes. If you did not try to sign in, ignore this email and change your password.</p></div></body></html>`;
+    await sendPlatformMail(c.env, { to: out.email, subject: `Your ${tenant.name} sign-in code`, html, text });
+    return c.json({ sent: true });
   })
   .post('/mfa/setup', authenticate, async (c) => {
     if (c.var.principal.apiKey) throw forbidden();
@@ -274,6 +336,8 @@ export const authRoutes = new Hono<AppEnv>()
       if (!(await verifyPassword(b.password, u?.password_hash))) throw badRequest('Password is incorrect');
       if (!(await checkSecondFactor(c, tx, p.user.id, b.code, b.recoveryCode))) throw badRequest('That code is not right');
       await tx.query(`update users set mfa_enabled_at = null, mfa_secret_ciphertext = null, mfa_recovery_hashes = '{}', mfa_last_step = null where tenant_id = $1 and id = $2`, [c.var.tenant.id, p.user.id]);
+      await tx.query(`delete from mfa_trusted_devices where tenant_id = $1 and user_id = $2`, [c.var.tenant.id, p.user.id]);
+      await tx.query(`update user_tokens set used_at = now() where tenant_id = $1 and user_id = $2 and kind = 'mfa_email' and used_at is null`, [c.var.tenant.id, p.user.id]);
       await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id) values ($1,$2,'mfa_disabled','user',$2)`, [c.var.tenant.id, p.user.id]);
     });
     await invalidatePrincipal(c.env, c.var.tenant, p.user.id);
@@ -336,8 +400,9 @@ export const authRoutes = new Hono<AppEnv>()
       if (!t) throw new ApiError(404, 'reset_invalid', 'This reset link has expired or was already used. Ask for a new one.');
       await tx.query(`update user_tokens set used_at = now() where id = $1`, [t.id]);
       await tx.query(`update users set password_hash = $3, password_changed_at = now(), failed_logins = 0, locked_until = null where tenant_id = $1 and id = $2`, [c.var.tenant.id, t.user_id, hash]);
-      // every existing session ends
+      // every existing session ends, and remembered devices must re-enter the second factor
       await tx.query(`update sessions set revoked_at = now() where tenant_id = $1 and user_id = $2 and revoked_at is null`, [c.var.tenant.id, t.user_id]);
+      await tx.query(`delete from mfa_trusted_devices where tenant_id = $1 and user_id = $2`, [c.var.tenant.id, t.user_id]);
       await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, ip) values ($1,$2,'password_reset','user',$2,$3)`, [c.var.tenant.id, t.user_id, clientIp(c)]);
       return t.user_id;
     });

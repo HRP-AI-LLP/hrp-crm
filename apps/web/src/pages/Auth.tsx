@@ -45,7 +45,9 @@ export function LoginPage() {
   const { login, verifyMfa } = useAuth();
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
-  const [useRecovery, setUseRecovery] = useState(false);
+  const [method, setMethod] = useState<'app' | 'recovery' | 'email'>('app');
+  const [emailOtp, setEmailOtp] = useState(false);
+  const [remember, setRemember] = useState(true);
   const nav = useNavigate();
   const probe = useTenantProbe();
   const [ws, setWs] = useState(() => new URLSearchParams(window.location.search).get('workspace') ?? getWorkspace() ?? '');
@@ -64,13 +66,16 @@ export function LoginPage() {
     setBusy(true);
     try {
       if (challenge) {
-        await verifyMfa(challenge, useRecovery ? { recoveryCode: code.trim() } : { code: code.replace(/\s/g, '') });
+        const factor = method === 'recovery' ? { recoveryCode: code.trim() } : method === 'email' ? { emailCode: code.replace(/\s/g, '') } : { code: code.replace(/\s/g, '') };
+        await verifyMfa(challenge, { ...factor, remember });
         nav('/');
         return;
       }
       const r = await login(needsWorkspace ? ws.trim().toLowerCase() : null, email, password);
       if ('mfaChallenge' in r) {
         setChallenge(r.mfaChallenge);
+        setEmailOtp(!!r.emailOtp);
+        setMethod('app');
         setCode('');
         return;
       }
@@ -83,6 +88,18 @@ export function LoginPage() {
     }
   };
 
+  const sendEmailCode = async () => {
+    if (!challenge) return;
+    setErr(null);
+    try {
+      await post('/api/auth/mfa/email', { challenge });
+      setMethod('email');
+      setCode('');
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
   return (
     <div className="auth">
       <Art />
@@ -91,35 +108,40 @@ export function LoginPage() {
           <form onSubmit={submit}>
             <div>
               <h1>Two-factor sign-in</h1>
-              <p className="muted">{useRecovery ? 'Enter one of the recovery codes you saved when you set up two-factor sign-in.' : 'Enter the 6-digit code from your authenticator app.'}</p>
+              <p className="muted">{method === 'recovery' ? 'Enter one of the recovery codes you saved when you set up two-factor sign-in.' : method === 'email' ? 'Enter the 6-digit code we emailed you. It expires in 10 minutes.' : 'Enter the 6-digit code from your authenticator app.'}</p>
             </div>
             <label className="field">
-              {useRecovery ? 'Recovery code' : 'Authentication code'}
+              {method === 'recovery' ? 'Recovery code' : method === 'email' ? 'Email code' : 'Authentication code'}
               <input
                 value={code}
                 onChange={(e) => setCode(e.target.value)}
                 autoFocus
                 required
-                inputMode={useRecovery ? 'text' : 'numeric'}
+                inputMode={method === 'recovery' ? 'text' : 'numeric'}
                 autoComplete="one-time-code"
-                pattern={useRecovery ? undefined : '[0-9 ]{6,7}'}
-                maxLength={useRecovery ? 12 : 7}
+                pattern={method === 'recovery' ? undefined : '[0-9 ]{6,7}'}
+                maxLength={method === 'recovery' ? 12 : 7}
                 className="mono otp-input"
-                placeholder={useRecovery ? 'xxxx-xxxx' : '123 456'}
+                placeholder={method === 'recovery' ? 'xxxx-xxxx' : '123 456'}
               />
             </label>
             {err && <div className="field-error" role="alert">{err}</div>}
+            <label className="row small" style={{ gap: 6, alignItems: 'center', margin: '4px 0' }}>
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Trust this device for 12 hours (don't ask again)
+            </label>
             <button className="btn primary" disabled={busy}>
               {busy ? 'Checking…' : 'Verify and sign in'}
             </button>
             <p className="muted small">
-              <button type="button" className="link" style={{ padding: 0 }} onClick={() => { setUseRecovery((r) => !r); setCode(''); setErr(null); }}>
-                {useRecovery ? 'Use my authenticator app instead' : 'Lost your phone? Use a recovery code'}
-              </button>
+              {method === 'recovery' ? (
+                <button type="button" className="link" style={{ padding: 0 }} onClick={() => { setMethod('app'); setCode(''); setErr(null); }}>Use my authenticator app instead</button>
+              ) : (
+                <button type="button" className="link" style={{ padding: 0 }} onClick={() => { setMethod('recovery'); setCode(''); setErr(null); }}>Lost your phone? Use a recovery code</button>
+              )}
+              {emailOtp && method !== 'email' && (<>{' · '}<button type="button" className="link" style={{ padding: 0 }} onClick={sendEmailCode}>Email me a code instead</button></>)}
+              {method === 'email' && (<>{' · '}<button type="button" className="link" style={{ padding: 0 }} onClick={sendEmailCode}>Resend email code</button></>)}
               {' · '}
-              <button type="button" className="link" style={{ padding: 0 }} onClick={() => { setChallenge(null); setErr(null); }}>
-                Start again
-              </button>
+              <button type="button" className="link" style={{ padding: 0 }} onClick={() => { setChallenge(null); setErr(null); setMethod('app'); }}>Start again</button>
             </p>
           </form>
         ) : (
