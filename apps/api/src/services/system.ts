@@ -41,9 +41,9 @@ export function aiAllowed(principal: Principal): boolean {
 
 /** May the caller use the knowledge-base chatbot? Admins and AI-granted users, external client-portal
  *  users and chartered accountants (exempt by default), or anyone an admin granted (attributes.chatbotAccess). */
-export function chatbotAllowed(principal: Principal): boolean {
+export function chatbotAllowed(principal: Principal, isPortal = false): boolean {
+  if (isPortal) return true; // external client-portal users
   if (aiAllowed(principal)) return true;
-  if (principal.portal) return true;
   if (principal.user.roles?.includes('chartered_accountant')) return true;
   return (principal.user.attributes as { chatbotAccess?: boolean } | undefined)?.chatbotAccess === true;
 }

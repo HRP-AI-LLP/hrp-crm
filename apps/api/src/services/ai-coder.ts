@@ -7,7 +7,7 @@
  */
 import { z } from 'zod';
 import type { Env } from '../env';
-import type { Db } from '../lib/db';
+import type { Db, Tx } from '../lib/db';
 import { hasAdmin } from '@synapse/shared';
 import { badRequest, forbidden, notFound } from '../lib/errors';
 import { extractJson } from './ai/router';
@@ -123,7 +123,7 @@ Rules: for "edit" and "add", content is the COMPLETE new file, not a patch. Only
   });
 }
 
-async function getSessionTx(tx: any, tenantId: string, id: string) {
+async function getSessionTx(tx: Tx, tenantId: string, id: string) {
   const s = await tx.one<Record<string, any>>(`select * from ai_code_sessions where tenant_id = $1 and id = $2`, [tenantId, id]);
   if (!s) throw notFound('Coding session not found');
   const changes = await tx.query<Record<string, any>>(

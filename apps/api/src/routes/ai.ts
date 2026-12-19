@@ -161,9 +161,9 @@ export const aiRoutes = new Hono<AppEnv>()
     }
   })
   .post('/kb/ask', async (c) => {
-    if (!chatbotAllowed(c.var.principal)) throw forbidden('The AI assistant is not enabled for your account. Ask an admin to turn it on.');
+    if (!chatbotAllowed(c.var.principal, !!c.var.portal)) throw forbidden('The AI assistant is not enabled for your account. Ask an admin to turn it on.');
     const b = z.object({ question: z.string().min(3).max(1000) }).parse(await c.req.json());
     // clients, CAs and granted users may use built-in AI for the chatbot even without general AI access
-    const ctx = { ...aiCtx(c), builtinAi: chatbotAllowed(c.var.principal) };
+    const ctx = { ...aiCtx(c), builtinAi: chatbotAllowed(c.var.principal, !!c.var.portal) };
     return c.json(await askKnowledgeBase(ctx, b.question).catch((e) => Promise.reject(mapAiError(e))));
   });
