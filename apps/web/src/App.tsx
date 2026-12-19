@@ -53,6 +53,9 @@ const SalesOpsPage = page(() => import('./pages/SalesOps'), 'SalesOpsPage');
 const AfterSalesPage = page(() => import('./pages/AfterSales'), 'AfterSalesPage');
 const DealerPortalPage = page(() => import('./pages/PublicIndustry'), 'DealerPortalPage');
 const HelpCentrePage = page(() => import('./pages/PublicIndustry'), 'HelpCentrePage');
+const ShowcasePage = page(() => import('./pages/Showcase'), 'default');
+const PublicShowcaseGalleryPage = page(() => import('./pages/PublicShowcase'), 'PublicShowcaseGallery');
+const PublicShowcaseItemPage = page(() => import('./pages/PublicShowcase'), 'PublicShowcaseItem');
 const ItSuitePage = page(() => import('./pages/ItSuite'), 'ItSuitePage');
 const IntakePage = page(() => import('./pages/Intake'), 'IntakePage');
 const PaidPage = page(() => import('./pages/CustomerPages'), 'PaidPage');
@@ -146,6 +149,8 @@ export function App() {
       <Route path="/roadmap/:token" element={<PublicRoadmapPage />} />
       <Route path="/dealer/:token" element={<DealerPortalPage />} />
       <Route path="/help/:token" element={<HelpCentrePage />} />
+      <Route path="/s" element={<PublicShowcaseGalleryPage />} />
+      <Route path="/s/:slug" element={<PublicShowcaseItemPage />} />
       <Route path="/paid" element={<PaidPage />} />
       <Route path="/privacy/verify/:token" element={<PrivacyVerifyPage />} />
       <Route path="/privacy/status/:token" element={<PrivacyStatusPage />} />
@@ -190,6 +195,7 @@ export function App() {
         <Route path="o/:object/:id" element={<RecordDetailPage />} />
         <Route path="pipeline/:object" element={<PipelinePage />} />
         <Route path="knowledge" element={<KnowledgePage />} />
+        <Route path="showcase" element={<ShowcasePage />} />
         <Route path="calendar" element={<CalendarPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="forecast" element={<ForecastPage />} />

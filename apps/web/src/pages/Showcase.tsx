@@ -1,0 +1,199 @@
+/**
+ * Showcase (internal): in-house product catalogue and client-project portfolio. Managers add items,
+ * attach docs (uploads or links) and screenshots, set demo/production URLs, publish, and mint public
+ * shareable links. Any signed-in user can browse published items.
+ */
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { del, get, patch, post, upload } from '../lib/api';
+import { Empty, Modal, Spinner, useToast } from '../components/ui';
+
+type Json = Record<string, any>;
+type Kind = 'product' | 'client_project';
+const fileUrl = (id: string) => `/api/v1/files/${id}/content?inline=1`;
+const heroOf = (it: Json) => (it.hero_file_id ? fileUrl(it.hero_file_id) : it.hero_url || '');
+const publicLink = (slug: string) => `${location.origin}/s/${slug}`;
+
+export default function ShowcasePage() {
+  const [kind, setKind] = useState<Kind>('product');
+  const [edit, setEdit] = useState<Json | null>(null);
+  const q = useQuery({ queryKey: ['showcase', kind], queryFn: () => get<{ items: Json[]; canManage: boolean }>(`/api/v1/showcase?kind=${kind}`) });
+  const qc = useQueryClient();
+  const toast = useToast();
+  const canManage = q.data?.canManage;
+  const create = async () => {
+    try {
+      const it = await post<Json>('/api/v1/showcase', { kind, name: kind === 'product' ? 'New product' : 'New client project' });
+      qc.invalidateQueries({ queryKey: ['showcase', kind] });
+      setEdit(it);
+    } catch (e) { toast((e as Error).message, true); }
+  };
+  return (
+    <div className="page">
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div>
+          <h1 style={{ margin: 0 }}>Showcase</h1>
+          <p className="muted small" style={{ margin: '2px 0 0' }}>Your in-house products and client-project portfolio — share any item publicly with one link.</p>
+        </div>
+        {canManage && <button className="btn primary" onClick={create}>New {kind === 'product' ? 'product' : 'project'}</button>}
+      </div>
+      <div className="row" role="tablist" style={{ gap: 6, marginBottom: 12 }}>
+        <button className={`btn ${kind === 'product' ? 'primary' : ''}`} onClick={() => setKind('product')}>Products</button>
+        <button className={`btn ${kind === 'client_project' ? 'primary' : ''}`} onClick={() => setKind('client_project')}>Client portfolio</button>
+      </div>
+      {q.isLoading ? <Spinner /> : !q.data?.items.length ? (
+        <Empty title={`No ${kind === 'product' ? 'products' : 'client projects'} yet`}>{canManage ? 'Add one to start your showcase.' : 'Nothing published yet.'}</Empty>
+      ) : (
+        <div className="sc-grid">
+          {q.data.items.map((it) => (
+            <button key={it.id} className="sc-card" onClick={() => setEdit(it)}>
+              <div className="sc-card-hero">{heroOf(it) ? <img src={heroOf(it)} alt="" /> : <span className="sc-card-ph">{it.name?.[0] ?? '★'}</span>}</div>
+              <div className="sc-card-body">
+                <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                  <b>{it.name}</b>
+                  <span className="row" style={{ gap: 4 }}>
+                    {it.featured && <span className="chip">★</span>}
+                    <span className={`chip ${it.status === 'published' ? 'good' : ''}`}>{it.status}</span>
+                    {it.is_public && <span className="chip good">public</span>}
+                  </span>
+                </div>
+                {it.tagline && <div className="small muted">{it.tagline}</div>}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+      {edit && <ShowcaseEditor item={edit} canManage={!!canManage} onClose={() => setEdit(null)} onChange={() => qc.invalidateQueries({ queryKey: ['showcase', kind] })} />}
+    </div>
+  );
+}
+
+function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; canManage: boolean; onClose: () => void; onChange: () => void }) {
+  const toast = useToast();
+  const [it, setIt] = useState<Json>(item);
+  const [busy, setBusy] = useState(false);
+  const isProduct = it.kind === 'product';
+  const save = async (p: Json) => {
+    setBusy(true);
+    try { const next = await patch<Json>(`/api/v1/showcase/${it.id}`, p); setIt(next); onChange(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const field = (k: string, label: string, area = false) => (
+    <label className="stack" style={{ gap: 2 }}>
+      <span className="small muted">{label}</span>
+      {area
+        ? <textarea rows={3} defaultValue={it[k] ?? ''} disabled={!canManage} onBlur={(e) => e.target.value !== (it[k] ?? '') && save({ [camel(k)]: e.target.value })} />
+        : <input defaultValue={it[k] ?? ''} disabled={!canManage} onBlur={(e) => e.target.value !== (it[k] ?? '') && save({ [camel(k)]: e.target.value })} />}
+    </label>
+  );
+  const uploadAsset = async (file: File, target: 'hero' | 'screenshot' | 'doc', docLabel?: string) => {
+    setBusy(true);
+    try {
+      const r = await upload<{ fileId: string; name: string }>(`/api/v1/showcase/${it.id}/files?name=${encodeURIComponent(file.name)}`, file);
+      if (target === 'hero') await save({ heroFileId: r.fileId, heroUrl: null });
+      else if (target === 'screenshot') await save({ screenshots: [...(it.screenshots ?? []), { fileId: r.fileId }] });
+      else await save({ docs: [...(it.docs ?? []), { label: docLabel || r.name, kind: 'file', fileId: r.fileId }] });
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const addDocLink = () => {
+    const label = prompt('Document name (e.g. Playbook, Handbook, User guide)'); if (!label) return;
+    const url = prompt('Link (https://…)'); if (!url) return;
+    save({ docs: [...(it.docs ?? []), { label, kind: 'link', url }] });
+  };
+  const rmDoc = (i: number) => save({ docs: (it.docs ?? []).filter((_: unknown, j: number) => j !== i) });
+  const rmShot = (i: number) => save({ screenshots: (it.screenshots ?? []).filter((_: unknown, j: number) => j !== i) });
+  const togglePublic = async () => {
+    setBusy(true);
+    try { const next = await post<Json>(`/api/v1/showcase/${it.id}/public`, { on: !it.is_public }); setIt(next); onChange(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const remove = async () => { if (!confirm(`Delete "${it.name}"?`)) return; try { await del(`/api/v1/showcase/${it.id}`); onChange(); onClose(); } catch (e) { toast((e as Error).message, true); } };
+
+  return (
+    <Modal title={isProduct ? 'Product' : 'Client project'} onClose={onClose} wide>
+      <div className="stack" style={{ gap: 12, minWidth: 'min(640px, 92vw)' }}>
+        {field('name', 'Name')}
+        {field('tagline', 'Tagline')}
+        {field('summary', 'Summary / description', true)}
+        <div className="row" style={{ gap: 8 }}>
+          <div style={{ flex: 1 }}>{field('category', 'Category')}</div>
+          <div style={{ flex: 1 }}>{field('industry', 'Industry')}</div>
+        </div>
+        {!isProduct && (
+          <div className="row" style={{ gap: 8 }}>
+            <div style={{ flex: 1 }}>{field('client_name', 'Client name')}</div>
+            <div style={{ flex: 1 }}>{field('outcome', 'Outcome / impact')}</div>
+          </div>
+        )}
+        <div className="row" style={{ gap: 8 }}>
+          <div style={{ flex: 1 }}>{field('demo_url', 'Demo URL')}</div>
+          <div style={{ flex: 1 }}>{field('prod_url', 'Production URL')}</div>
+        </div>
+        {field('repo_url', 'Repository URL (optional)')}
+
+        {/* Hero image */}
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Hero image</span>
+          <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+            {heroOf(it) && <img src={heroOf(it)} alt="" style={{ height: 48, borderRadius: 6 }} />}
+            {canManage && <label className="btn sm">Upload<input type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && uploadAsset(e.target.files[0], 'hero')} /></label>}
+          </div>
+        </div>
+
+        {/* Documents */}
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Documents (playbook, handbook, user guides…)</span>
+          {(it.docs ?? []).map((d: Json, i: number) => (
+            <div key={i} className="row" style={{ gap: 6, alignItems: 'center' }}>
+              <span>📄 {d.label}</span>
+              {d.url && <a className="small" href={d.url} target="_blank" rel="noreferrer">open ↗</a>}
+              {d.fileId && <a className="small" href={fileUrl(d.fileId)} target="_blank" rel="noreferrer">open ↗</a>}
+              {canManage && <button className="btn ghost sm" onClick={() => rmDoc(i)}>✕</button>}
+            </div>
+          ))}
+          {canManage && (
+            <div className="row" style={{ gap: 6 }}>
+              <label className="btn sm">Upload a doc<input type="file" hidden onChange={(e) => e.target.files?.[0] && uploadAsset(e.target.files[0], 'doc')} /></label>
+              <button className="btn sm" onClick={addDocLink}>Add a link</button>
+            </div>
+          )}
+        </div>
+
+        {/* Screenshots */}
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Screenshots</span>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            {(it.screenshots ?? []).map((sh: Json, i: number) => (
+              <div key={i} style={{ position: 'relative' }}>
+                <img src={sh.fileId ? fileUrl(sh.fileId) : sh.url} alt="" style={{ height: 64, borderRadius: 6 }} />
+                {canManage && <button className="btn ghost sm" style={{ position: 'absolute', top: 0, right: 0 }} onClick={() => rmShot(i)}>✕</button>}
+              </div>
+            ))}
+            {canManage && <label className="btn sm">Add<input type="file" accept="image/*" hidden onChange={(e) => e.target.files?.[0] && uploadAsset(e.target.files[0], 'screenshot')} /></label>}
+          </div>
+        </div>
+
+        {/* Live demo */}
+        {(it.demo_url || it.prod_url) && (
+          <div className="stack" style={{ gap: 4 }}>
+            <span className="small muted">Live preview</span>
+            <iframe title="demo" src={it.demo_url || it.prod_url} style={{ width: '100%', height: 320, border: '1px solid var(--line)', borderRadius: 8 }} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" />
+          </div>
+        )}
+
+        {canManage && (
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+            <button className="btn sm" disabled={busy} onClick={() => save({ status: it.status === 'published' ? 'draft' : 'published' })}>{it.status === 'published' ? 'Unpublish' : 'Publish'}</button>
+            <button className="btn sm" disabled={busy} onClick={() => save({ featured: !it.featured })}>{it.featured ? 'Unfeature' : 'Feature'}</button>
+            <button className={`btn sm ${it.is_public ? '' : 'primary'}`} disabled={busy} onClick={togglePublic}>{it.is_public ? 'Make private' : 'Make public (shareable link)'}</button>
+            {it.is_public && it.public_slug && (
+              <button className="btn sm" onClick={() => { navigator.clipboard.writeText(publicLink(it.public_slug)); toast('Public link copied'); }}>Copy link</button>
+            )}
+            <button className="btn ghost sm" style={{ marginLeft: 'auto' }} onClick={remove}>Delete</button>
+          </div>
+        )}
+        {it.is_public && it.public_slug && <p className="small muted">Public link: <a href={publicLink(it.public_slug)} target="_blank" rel="noreferrer">{publicLink(it.public_slug)}</a></p>}
+      </div>
+    </Modal>
+  );
+}
+
+const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, c) => c.toUpperCase());

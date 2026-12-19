@@ -336,6 +336,7 @@ export function Shell() {
         ...std.map((k) => objects.find((o) => o.key === k)).filter(Boolean).map((o) => ({ to: `/o/${o!.key}`, label: o!.plural, icon: OBJECT_ICON[o!.key] ?? 'file' })),
         ...(objects.some((o) => o.key === 'deal') ? [{ to: '/pipeline/deal', label: 'Deal board', icon: 'board' }] : []),
         { to: '/sales-ops', label: 'Sales operations', icon: 'trend' },
+        { to: '/showcase', label: 'Showcase', icon: 'grid' },
       ],
     },
     {
