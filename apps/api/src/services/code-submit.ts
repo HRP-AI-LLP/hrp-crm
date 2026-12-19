@@ -260,6 +260,46 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
   return { id, status: 'applied', prUrl, commitSha, merged };
 }
 
+/** Ask the AI to revise a changes-requested submission to address its review gaps, then re-submit it. */
+export async function autoFix(ctx: CodeCtx, projectId: string, submissionId: string) {
+  const sub = await ctx.db.tx(sc(ctx, true), async (tx) => {
+    await assertCap(rc(ctx, tx), projectId, 'code.submit');
+    const row = await tx.one<{ id: string; status: string; title: string; base_ref: string; files: { path: string; content?: string; deleted?: boolean }[]; item_id: string | null; ai_review: { summary?: string; gaps?: { severity?: string; note?: string; path?: string }[] } | null }>(
+      `select id, status, title, base_ref, files, item_id::text, ai_review from code_submissions where tenant_id = $1 and project_id = $2 and id = $3`,
+      [ctx.tenantId, projectId, submissionId],
+    );
+    if (!row) throw notFound('Submission not found');
+    if (row.status !== 'changes_requested') throw badRequest('Auto-fix is only for submissions with changes requested.');
+    const item = row.item_id ? await tx.one<{ task_number: number; name: string; description: string | null }>(`select task_number, name, description from project_tasks where tenant_id = $1 and id = $2`, [ctx.tenantId, row.item_id]) : null;
+    return { row, item };
+  });
+
+  const gaps = [sub.row.ai_review?.summary, ...(sub.row.ai_review?.gaps ?? []).map((g) => `[${g.severity}] ${g.note}${g.path ? ` (${g.path})` : ''}`)].filter(Boolean).join('\n');
+  const current = sub.row.files.filter((f) => !f.deleted).map((f) => ({ path: f.path, content: (f.content ?? '').slice(0, 8000) }));
+  const sys =
+    'You are fixing a code submission to resolve the reviewer\'s gaps. You are given the item it implements, the review gaps, and the current full contents of the submitted files. ' +
+    'Return STRICT JSON only: {"files":[{"path":string,"content":string}|{"path":string,"deleted":true}]} — include ONLY files you change, with their COMPLETE new contents. Do not add explanations.';
+  let revised: { files: { path: string; content?: string; deleted?: boolean }[] };
+  try {
+    const res = await guardedChat(ctx, { task: 'agent', json: true, containsPii: false, maxTokens: 4000, messages: [{ role: 'system', content: sys }, { role: 'user', content: JSON.stringify({ item: sub.item ? { key: `#${sub.item.task_number}`, title: sub.item.name, description: sub.item.description } : null, gaps, files: current }) }] });
+    revised = JSON.parse(res.text.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim());
+  } catch (e) {
+    throw badRequest(`Auto-fix could not produce a revision (${(e as Error).message.slice(0, 160)}).`);
+  }
+  if (!Array.isArray(revised.files) || !revised.files.length) throw badRequest('Auto-fix returned no changes.');
+
+  // merge the revisions over the original submission's files
+  const byPath = new Map(sub.row.files.map((f) => [f.path, { ...f }] as const));
+  for (const r of revised.files) {
+    if (!r.path) continue;
+    if (r.deleted) byPath.set(r.path, { path: r.path, deleted: true });
+    else byPath.set(r.path, { path: r.path, content: r.content ?? '' });
+  }
+  const files = [...byPath.values()];
+  const itemKey = sub.item ? `#${sub.item.task_number}` : null;
+  return submitChanges(ctx, projectId, { itemKey, title: `Auto-fix: ${sub.row.title}`.slice(0, 300), message: `Automated fix addressing the review gaps of submission ${submissionId}.`, baseRef: sub.row.base_ref, files } as SubmitInput);
+}
+
 export async function setAutoMerge(ctx: CodeCtx, projectId: string, enabled: boolean) {
   await ctx.db.tx(sc(ctx), async (tx) => {
     await assertCap(rc(ctx, tx), projectId, 'review.approve');

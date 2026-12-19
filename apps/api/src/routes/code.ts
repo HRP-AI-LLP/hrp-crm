@@ -51,6 +51,7 @@ export const codeRoutes = new Hono<AppEnv>()
   .get('/projects/:id/code/submissions/:sid', async (c) => c.json(await cs.getSubmission(cctx(c), idp(c), idp(c, 'sid'))))
   .post('/projects/:id/code/submissions', async (c) => c.json(await cs.submitChanges(cctx(c), idp(c), cs.submitSchema.parse(await c.req.json())), 201))
   .post('/projects/:id/code/submissions/:sid/review', async (c) => c.json(await cs.reviewSubmission(cctx(c), idp(c), idp(c, 'sid'), cs.reviewSchema.parse(await c.req.json()))))
+  .post('/projects/:id/code/submissions/:sid/autofix', async (c) => c.json(await cs.autoFix(cctx(c), idp(c), idp(c, 'sid'))))
   // quality gates & security scanners
   .get('/projects/:id/code/policy', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => cq.policy(rc(c, tx), idp(c)))))
   .put('/projects/:id/code/gate', async (c) => { const b = cq.gateSchema.parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => cq.setGate(rc(c, tx), idp(c), b))); })

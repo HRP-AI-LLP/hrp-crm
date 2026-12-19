@@ -32,6 +32,12 @@ export function CodeReviews({ id }: { id: string }) {
   const refresh = () => { qc.invalidateQueries({ queryKey: ['code-subs', id] }); if (open) qc.invalidateQueries({ queryKey: ['code-sub', id, open] }); };
 
   const canApprove = !!settings.data?.canApprove;
+  const canSubmit = !!settings.data?.canSubmit;
+  const autofix = async (sid: string) => {
+    setBusy(true);
+    try { const r = await post<Json>(`/api/v1/projects/${id}/code/submissions/${sid}/autofix`, {}); toast(`Auto-fix submitted (${r.verdict})`); refresh(); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
   const review = async (sid: string, decision: 'approve' | 'changes' | 'reject') => {
     if (decision !== 'approve' && !note.trim()) { toast('Add a note telling the developer what to change', true); return; }
     setBusy(true);
@@ -67,6 +73,7 @@ export function CodeReviews({ id }: { id: string }) {
             {s.ai_verdict && <span className="small">{VERDICT[s.ai_verdict] ?? s.ai_verdict}</span>}
             {s.pr_url && <a className="small" href={s.pr_url} target="_blank" rel="noreferrer">PR ↗</a>}
             <button type="button" className="link-btn small" onClick={() => { setOpen(open === s.id ? null : s.id); setNote(''); }}>{open === s.id ? 'Hide' : 'Details'}</button>
+            {s.status === 'changes_requested' && (canApprove || canSubmit) && <button type="button" className="link-btn small" disabled={busy} onClick={() => autofix(s.id)}>Auto-fix with AI</button>}
           </div>
           {open === s.id && detail.data && (
             <div className="stack small" style={{ gap: 6, paddingLeft: 8 }}>
