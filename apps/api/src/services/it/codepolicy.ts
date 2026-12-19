@@ -1,3 +1,4 @@
+import { hasAdmin } from '@synapse/shared';
 /**
  * Code policy: projects are linked to their repositories and every commit / pull request names a
  * work item (FLEET-12) or a change request (FLEET-CR-3). Unlinked code is recorded (warn), fails
@@ -12,7 +13,7 @@
 import type { Env } from '../../env';
 import { randomToken, sha256Hex, timingSafeEqual } from '../../lib/crypto';
 import type { Db, Tx } from '../../lib/db';
-import { badRequest, notFound } from '../../lib/errors';
+import { badRequest, notFound, forbidden } from '../../lib/errors';
 import { projectAccess } from '../projects';
 import type { RecordCtx } from '../records';
 import { systemCtxFor } from '../system';
@@ -66,6 +67,7 @@ export async function listRepos(ctx: RecordCtx, projectId: string) {
 }
 
 export async function addRepo(ctx: RecordCtx, projectId: string, input: { provider: 'github' | 'azure_repos'; repo: string; defaultBranch?: string; policy?: Policy; autoSprint?: boolean; installationId?: string | null }) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can link a code repository.');
   if (input.installationId && !(await ctx.tx.one(`select 1 from github_installations where tenant_id = $1 and installation_id = $2::bigint`, [ctx.tenantId, input.installationId]))) throw badRequest('That GitHub installation is not connected to this workspace');
   await projectAccess(ctx, projectId, 'manage');
   const repo = normRepo(input.repo);

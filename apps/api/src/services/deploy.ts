@@ -10,7 +10,8 @@ import { z } from 'zod';
 import type { Env } from '../env';
 import type { Db } from '../lib/db';
 import { decryptSecret } from '../lib/crypto';
-import { badRequest, notFound } from '../lib/errors';
+import { hasAdmin } from '@synapse/shared';
+import { badRequest, forbidden, notFound } from '../lib/errors';
 import { repoGit } from './github-app';
 import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
@@ -27,6 +28,7 @@ export async function getSettings(ctx: RecordCtx, projectId: string) {
 }
 
 export async function setSettings(ctx: RecordCtx, projectId: string, input: z.infer<typeof settingsSchema>) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can change deploy settings.');
   await projectAccess(ctx, projectId, 'manage');
   await ctx.tx.query(
     `insert into deploy_settings (tenant_id, project_id, pipeline, pages_project) values ($1,$2,$3,$4)
@@ -37,6 +39,7 @@ export async function setSettings(ctx: RecordCtx, projectId: string, input: z.in
 }
 
 export async function assertDeployManage(ctx: RecordCtx, projectId: string) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can build or deploy.');
   await projectAccess(ctx, projectId, 'manage');
   return { ok: true };
 }

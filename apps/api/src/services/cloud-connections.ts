@@ -7,7 +7,8 @@
 import { z } from 'zod';
 import type { Env } from '../env';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
-import { badRequest, notFound } from '../lib/errors';
+import { hasAdmin } from '@synapse/shared';
+import { badRequest, forbidden, notFound } from '../lib/errors';
 import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
 
@@ -168,6 +169,7 @@ export const createRepoSchema = z.object({
 
 /** Create a real GitHub/GitLab repository using a stored connection, then (GitHub) link it to the project. */
 export async function createRepository(ctx: RecordCtx, env: Env, projectId: string, input: z.infer<typeof createRepoSchema>) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can create a repository.');
   await projectAccess(ctx, projectId, 'manage');
   const conn = await connectionCredentials(ctx, env, input.connectionId);
   const name = input.name.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');

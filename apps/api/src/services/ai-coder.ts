@@ -8,12 +8,15 @@
 import { z } from 'zod';
 import type { Env } from '../env';
 import type { Db } from '../lib/db';
-import { badRequest, notFound } from '../lib/errors';
+import { hasAdmin } from '@synapse/shared';
+import { badRequest, forbidden, notFound } from '../lib/errors';
 import { extractJson } from './ai/router';
 import { guardedChat, type AiCtx } from './ai/features';
 import { repoGit } from './github-app';
 import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
+
+const requireCodeAdmin = (ctx: RecordCtx) => { if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can view, change or download project code.'); };
 
 type Scope = { tenantId: string; userId: string | null; requestId: string | null; readOnly?: boolean };
 type Repo = { repo: string; default_branch: string; installation_id: string | null; provider: string };
@@ -36,6 +39,7 @@ async function askJson(ai: AiCtx, system: string, user: string, maxTokens = 4000
 
 /** The project's GitHub repo, after a manage-level access check. Throws if none is linked. */
 export async function repoForCoder(ctx: RecordCtx, projectId: string): Promise<Repo> {
+  requireCodeAdmin(ctx);
   await projectAccess(ctx, projectId, 'manage');
   const r = await ctx.tx.one<Repo>(
     `select repo, default_branch, installation_id::text as installation_id, provider from project_repos where tenant_id = $1 and project_id = $2 order by created_at limit 1`,
@@ -130,6 +134,7 @@ async function getSessionTx(tx: any, tenantId: string, id: string) {
 }
 
 export async function getSession(ctx: RecordCtx, id: string) {
+  requireCodeAdmin(ctx);
   const row = await ctx.tx.one<{ project_id: string }>(`select project_id from ai_code_sessions where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!row) throw notFound('Coding session not found');
   await projectAccess(ctx, row.project_id, 'view');
@@ -138,6 +143,7 @@ export async function getSession(ctx: RecordCtx, id: string) {
 
 /** Manage-level access check for a session (its project), for commit / discard. */
 export async function assertSessionManage(ctx: RecordCtx, id: string) {
+  requireCodeAdmin(ctx);
   const row = await ctx.tx.one<{ project_id: string }>(`select project_id from ai_code_sessions where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!row) throw notFound('Coding session not found');
   await projectAccess(ctx, row.project_id, 'manage');
@@ -145,6 +151,7 @@ export async function assertSessionManage(ctx: RecordCtx, id: string) {
 }
 
 export async function listSessions(ctx: RecordCtx, projectId: string) {
+  requireCodeAdmin(ctx);
   await projectAccess(ctx, projectId, 'view');
   return ctx.tx.query(
     `select id, prompt, status, summary, pr_url, commit_sha, work_branch, created_at, committed_at,
@@ -155,6 +162,7 @@ export async function listSessions(ctx: RecordCtx, projectId: string) {
 }
 
 export async function discard(ctx: RecordCtx, id: string) {
+  requireCodeAdmin(ctx);
   await assertSessionManage(ctx, id);
   const r = await ctx.tx.query(`update ai_code_sessions set status = 'discarded', updated_at = now() where tenant_id = $1 and id = $2 and status = 'proposed' returning id`, [ctx.tenantId, id]);
   if (!r.length) throw badRequest('This session cannot be discarded.');

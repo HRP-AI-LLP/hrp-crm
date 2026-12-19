@@ -13,7 +13,7 @@
  * few steps (find → read → answer or propose) and stops at the first proposal.
  */
 import type { TenantMeta } from '@synapse/shared';
-import { fieldAccess, objectPerm } from '@synapse/shared';
+import { fieldAccess, hasAdmin, objectPerm } from '@synapse/shared';
 import { z } from 'zod';
 import type { Env, Principal } from '../env';
 import type { Db, Tx } from '../lib/db';
@@ -150,9 +150,13 @@ async function dispatch(caller: Caller, method: string, path: string, body?: unk
 
 type Thread = { id: string; title: string; created_at: string; updated_at: string };
 const uid = (c: Caller) => c.principal.user.id;
-/** The assistant is on for everyone by default; an admin can turn it off per person. */
+/** Parth is available to admins only. Anyone else — including clients and CAs — needs an explicit
+ *  grant (attributes.parthAccess) from an admin. */
 function assertAssistantOn(c: Caller) {
-  if ((c.principal.user.attributes as { assistantOff?: boolean })?.assistantOff === true) throw forbidden('The AI assistant has been turned off for your account. Ask an admin to turn it back on.');
+  const u = c.principal.user as { isOwner?: boolean; attributes?: Record<string, unknown> };
+  const isAdmin = !!u.isOwner || hasAdmin(c.principal.permissions, 'users');
+  const granted = (c.principal.user.attributes as { parthAccess?: boolean } | undefined)?.parthAccess === true;
+  if (!isAdmin && !granted) throw forbidden('Parth is available to admins only. An admin can grant you access in Settings → Users.');
 }
 const tx = <T>(c: Caller, fn: (t: Tx) => Promise<T>, readOnly = false) => c.db.tx({ tenantId: c.tenantId, userId: uid(c), readOnly }, fn);
 
@@ -441,6 +445,7 @@ type Action = { id: string; thread_id: string; method: string; path: string; bod
 
 /** Runs an approved card as the person and keeps the result in the chat. */
 export async function approveAction(c: Caller, id: string, edit?: { body?: unknown }) {
+  assertAssistantOn(c);
   const a = await tx(c, async (t) => {
     const row = await t.one<Action>(
       `update assistant_actions set status = 'running', decided_at = now(), body = coalesce($4::jsonb, body) where tenant_id = $1 and id = $2 and user_id = $3 and status = 'proposed' returning id, thread_id, method, path, body, summary, status`,
@@ -465,6 +470,7 @@ export async function approveAction(c: Caller, id: string, edit?: { body?: unkno
 }
 
 export async function rejectAction(c: Caller, id: string) {
+  assertAssistantOn(c);
   return tx(c, async (t) => {
     const a = await t.one<Action>(
       `update assistant_actions set status = 'rejected', decided_at = now() where tenant_id = $1 and id = $2 and user_id = $3 and status = 'proposed' returning id, thread_id, method, path, body, summary, status`,
