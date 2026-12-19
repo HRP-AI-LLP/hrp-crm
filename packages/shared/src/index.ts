@@ -19,3 +19,4 @@ export * from './connection-keys';
 export * from './brand';
 export * from './access';
 export * from './project-roles';
+export * from './project-caps';

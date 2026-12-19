@@ -11,7 +11,7 @@ import { hasAdmin, objectPerm } from '@synapse/shared';
 import type { Tx } from '../../lib/db';
 import { badRequest, forbidden, notFound } from '../../lib/errors';
 import { d10 } from '../books/ledger';
-import { addComment, createTask, deleteTask, projectAccess, refreshProgress, updateTask, type TaskInput } from '../projects';
+import { addComment, assertCap, createTask, deleteTask, projectAccess, refreshProgress, updateTask, type TaskInput } from '../projects';
 import type { RecordCtx } from '../records';
 import {
   CATEGORIES,
@@ -290,6 +290,7 @@ export interface TransitionInput {
  */
 export async function transition(ctx: RecordCtx, projectId: string, taskId: string, input: TransitionInput, opts: { system?: boolean } = {}) {
   const { project, level } = opts.system ? { project: (await ctx.tx.one<Record<string, any>>(`select * from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId]))!, level: 'manage' } : await projectAccess(ctx, projectId, 'member');
+  if (!opts.system) await assertCap(ctx, projectId, 'item.transition');
   const t = await itemRow(ctx.tx, ctx.tenantId, projectId, taskId, true);
   const wf = pickWorkflow(await projectWorkflows(ctx.tx, ctx.tenantId, projectId), t.work_type);
   const cur = currentState(wf, t.state, t.status);
@@ -379,6 +380,7 @@ async function checkPlan(tx: Tx, tenantId: string, projectId: string, i: ItemInp
 
 export async function createItem(ctx: RecordCtx, projectId: string, i: ItemInput & { name: string; workType: WorkType }, opts: { skipRequired?: boolean } = {}) {
   const { project } = await projectAccess(ctx, projectId, 'member');
+  await assertCap(ctx, projectId, `${i.workType}.create` as never);
   await assertRepoRule(ctx, project);
   await checkPlan(ctx.tx, ctx.tenantId, projectId, i);
   if (i.workType === 'epic' && (i.parentId || i.sprintId)) throw badRequest('An epic is not planned into a sprint or put under another item');
@@ -415,6 +417,7 @@ export async function createItem(ctx: RecordCtx, projectId: string, i: ItemInput
 export async function updateItem(ctx: RecordCtx, projectId: string, taskId: string, i: ItemInput) {
   const { level } = await projectAccess(ctx, projectId, 'member');
   const cur = await itemRow(ctx.tx, ctx.tenantId, projectId, taskId, true);
+  await assertCap(ctx, projectId, `${cur.work_type}.edit` as never);
   await checkPlan(ctx.tx, ctx.tenantId, projectId, i);
   const type: WorkType = i.workType ?? cur.work_type;
   if (i.workType && i.workType !== cur.work_type) {

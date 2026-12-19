@@ -321,6 +321,10 @@ export const projectRoutes = new Hono<AppEnv>()
     const b = z.object({ key: z.string().trim().max(60).optional(), label: z.string().trim().min(1).max(80), level: z.enum(['manager', 'member', 'viewer']), position: z.number().int().optional() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => pj.upsertRole(rctx(c, tx), b)), 201);
   })
+  .put('/projects/roles/:key/caps', async (c) => {
+    const b = z.object({ caps: z.array(z.string().max(60)).max(200).nullable() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => pj.setRoleCaps(rctx(c, tx), c.req.param('key'), b.caps)));
+  })
   .delete('/projects/roles/:key', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => pj.deleteRole(rctx(c, tx), c.req.param('key')))))
   .post('/projects/:id/duplicate', async (c) => {
     const b = z.object({ name: z.string().trim().min(1).max(200), startDate: dateStr.nullish(), accountId: uuid.nullish() }).parse(await c.req.json());

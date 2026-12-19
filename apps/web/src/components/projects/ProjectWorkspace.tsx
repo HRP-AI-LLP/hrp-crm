@@ -25,6 +25,7 @@ import { CodingAgent } from './CodingAgent';
 import { BoardsTab, DashboardsTab, HierarchyTab, QueriesView, TestsTab, WorkSetupTab } from './Work';
 import { AutomationTab, useLiveWork } from './WorkPlus';
 import { WebsiteTab } from './WebsiteTab';
+import { RolePermissionsButton } from './RolePermissions';
 import { WorkItemModal } from './WorkItem';
 import { MilestoneMoney } from './MilestoneMoney';
 
@@ -2211,6 +2212,7 @@ function Team({ id, data, manage }: { id: string; data: Json; manage: boolean })
             <option value="viewer">Viewer (read only)</option>
           </select>
           <button type="button" className="btn sm" disabled={!newRole.label.trim()} onClick={async () => { await act(() => post('/api/v1/projects/roles', { label: newRole.label.trim(), level: newRole.level })); setNewRole({ label: '', level: 'member' }); roleCat.refetch(); }}>Add role</button>
+          <RolePermissionsButton />
         </div>
       )}
       <table className="data">

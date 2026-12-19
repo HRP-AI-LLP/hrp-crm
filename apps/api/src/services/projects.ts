@@ -7,7 +7,7 @@
  *   view    — anyone who can read the project record, and viewer members
  * Time is approved by someone who manages the project, never by the person who logged it.
  */
-import { hasAdmin, objectPerm, PROJECT_ROLE_CATALOG, projectRoleLevel, type ProjectRoleLevel } from '@synapse/shared';
+import { hasAdmin, objectPerm, PROJECT_CAPS, PROJECT_ROLE_CATALOG, type ProjectCap, projectRoleLevel, resolveRoleCaps, type ProjectRoleLevel } from '@synapse/shared';
 import { ApiError, badRequest, forbidden, notFound } from '../lib/errors';
 import type { Tx } from '../lib/db';
 import { saveInvoiceLines } from './billing';
@@ -47,6 +47,28 @@ export async function projectAccess(ctx: RecordCtx, projectId: string, need: Lev
   if (!level) throw notFound('Project not found');
   if (RANK[level] < RANK[need]) throw forbidden(need === 'manage' ? 'Only the project manager can do that' : 'Only project members can do that');
   return { project: p, level };
+}
+
+/** Effective fine-grained capabilities for the current user in a project. Managers / owner / projects-admin get all. */
+export async function memberCaps(ctx: RecordCtx, projectId: string): Promise<Set<string>> {
+  if (hasAdmin(ctx.principal.permissions, 'projects')) return new Set(PROJECT_CAPS as readonly string[]);
+  const p = await ctx.tx.one<{ owner_id: string | null }>(`select owner_id from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId]);
+  if (p?.owner_id === ctx.principal.user.id) return new Set(PROJECT_CAPS as readonly string[]);
+  const m = await ctx.tx.one<{ role: string; title: string | null }>(`select role, title from project_members where tenant_id = $1 and project_id = $2 and user_id = $3`, [ctx.tenantId, projectId, ctx.principal.user.id]);
+  if (!m) return new Set();
+  if (m.role === 'manager') return new Set(PROJECT_CAPS as readonly string[]);
+  let override: string[] | null = null;
+  if (m.title) {
+    const r = await ctx.tx.one<{ caps: string[] | null }>(`select caps from project_role_catalog where tenant_id = $1 and key = $2`, [ctx.tenantId, m.title]);
+    override = r?.caps ?? null;
+  }
+  return new Set(resolveRoleCaps(m.title, m.role === 'viewer' ? 'viewer' : 'member', override));
+}
+
+/** Throw unless the current user has the capability in the project. */
+export async function assertCap(ctx: RecordCtx, projectId: string, cap: ProjectCap) {
+  const caps = await memberCaps(ctx, projectId);
+  if (!caps.has(cap)) throw forbidden('Your project role does not allow this. Ask a project manager or admin to adjust your role or its permissions.');
 }
 
 /** Projects the person can see: by record visibility or by membership. */
@@ -145,6 +167,7 @@ export async function getProject(ctx: RecordCtx, id: string) {
   return {
     project: dto,
     level,
+    caps: [...(await memberCaps(ctx, id))],
     // what a commission comes to now, and the base it is on
     economics: eco ? { bases: eco.bases, directCosts: eco.directCosts, teamCost: eco.teamCost } : null,
     members: members.map((m: any) => (showRates ? { ...m, commission_now: eco?.byMember[m.user_id] ?? null } : { ...m, bill_rate: undefined, cost_rate: undefined, pay_basis: undefined, pay_amount: undefined, commission_pct: undefined, commission_on: undefined })),
@@ -1559,13 +1582,46 @@ export async function projectCosts(ctx: RecordCtx, projectId: string) {
 
 /* ───────────────────────── project role catalogue (IT roles) ───────────────────────── */
 export async function roleCatalogue(ctx: RecordCtx) {
-  const custom = await ctx.tx.query<{ key: string; label: string; level: string; position: number }>(
-    `select key, label, level, position from project_role_catalog where tenant_id = $1 order by position, label`, [ctx.tenantId],
+  const custom = await ctx.tx.query<{ key: string; label: string; level: string; position: number; caps: string[] | null }>(
+    `select key, label, level, position, caps from project_role_catalog where tenant_id = $1 order by position, label`, [ctx.tenantId],
   );
+  const overrideMap = new Map(custom.map((c) => [c.key, c.caps ?? null] as const));
+  const roles = [
+    ...PROJECT_ROLE_CATALOG.map((r) => ({ key: r.key, label: r.label, level: r.level, group: r.group, builtin: true })),
+    ...custom.filter((c) => !PROJECT_ROLE_CATALOG.some((b) => b.key === c.key)).map((c) => ({ key: c.key, label: c.label, level: c.level as ProjectRoleLevel, group: 'Custom', builtin: false })),
+  ];
+  const caps: Record<string, string[]> = {};
+  const overridden: string[] = [];
+  for (const r of roles) {
+    const ov = overrideMap.get(r.key) ?? null;
+    if (ov && ov.length) overridden.push(r.key);
+    caps[r.key] = resolveRoleCaps(r.key, r.level, ov);
+  }
   return {
     builtin: PROJECT_ROLE_CATALOG,
     custom: custom.map((c) => ({ key: c.key, label: c.label, level: c.level, group: 'Custom' })),
+    roles,
+    caps,
+    overridden,
+    allCaps: PROJECT_CAPS,
   };
+}
+
+/** Set (or clear, with null) a role's capability override. Admin-only, since the role catalogue is workspace-wide. */
+export async function setRoleCaps(ctx: RecordCtx, key: string, caps: string[] | null) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can change role permissions.');
+  const builtin = PROJECT_ROLE_CATALOG.find((r) => r.key === key);
+  const existing = await ctx.tx.one<{ label: string; level: string }>(`select label, level from project_role_catalog where tenant_id = $1 and key = $2`, [ctx.tenantId, key]);
+  const label = existing?.label ?? builtin?.label;
+  const level = existing?.level ?? builtin?.level;
+  if (!label || !level) throw badRequest('Unknown role');
+  const valid = caps === null ? null : caps.filter((c) => (PROJECT_CAPS as readonly string[]).includes(c));
+  await ctx.tx.query(
+    `insert into project_role_catalog (tenant_id, key, label, level, caps) values ($1,$2,$3,$4,$5)
+     on conflict (tenant_id, key) do update set caps = $5`,
+    [ctx.tenantId, key, label, level, valid === null ? null : JSON.stringify(valid)],
+  );
+  return { key, caps: valid };
 }
 
 export async function upsertRole(ctx: RecordCtx, input: { key?: string; label: string; level: ProjectRoleLevel; position?: number }) {
