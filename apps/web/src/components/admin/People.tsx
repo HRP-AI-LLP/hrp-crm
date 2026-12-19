@@ -295,7 +295,7 @@ export function PeopleTab() {
                   </button>
                   {menu?.id === u.id && (
                     <div className="menu" role="menu" style={{ position: 'fixed', top: menu!.top, right: menu!.right }} onClick={(e) => e.stopPropagation()}>
-                      {u.status !== 'disabled' && u.id !== me?.user.id && (me?.user.isOwner || !u.is_owner) && (
+                      {me?.user.isOwner && u.status !== 'disabled' && u.id !== me?.user.id && (
                         <button
                           role="menuitem"
                           onClick={async () => {
@@ -440,7 +440,7 @@ export function PeopleTab() {
           </tbody>
         </table>
       </div>
-      <ClientUsers />
+      {me?.user.isOwner && <ClientUsers />}
       {inv && (
         <Modal
           title="Add someone to the team"

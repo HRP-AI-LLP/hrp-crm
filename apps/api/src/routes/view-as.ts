@@ -17,11 +17,11 @@ import { adminMintPortalSession } from '../services/portal';
 import { loadPrincipal } from '../services/tenancy';
 
 const uuid = z.string().uuid();
-const canViewAs = (c: { var: AppEnv['Variables'] }) => c.var.principal.user.isOwner || hasAdmin(c.var.principal.permissions, 'users');
+const canViewAs = (c: { var: AppEnv['Variables'] }) => c.var.principal.user.isOwner;
 
 export const viewAsRoutes = new Hono<AppEnv>()
   .get('/view-as/targets', async (c) => {
-    if (!canViewAs(c)) throw forbidden('Only an owner or user admin can use View as');
+    if (!canViewAs(c)) throw forbidden('Only the workspace owner can use View as');
     return c.json(
       await c.var.db.tx(scope(c, true), async (tx) => {
         const users = await tx.query(
@@ -38,7 +38,7 @@ export const viewAsRoutes = new Hono<AppEnv>()
   })
   // external customer-portal clients, for the "Client users" section of Settings → Users
   .get('/view-as/clients', async (c) => {
-    if (!canViewAs(c)) throw forbidden('Only an owner or user admin can use View as');
+    if (!canViewAs(c)) throw forbidden('Only the workspace owner can use View as');
     return c.json(
       await c.var.db.tx(scope(c, true), async (tx) => {
         const clients = await tx.query(
@@ -57,7 +57,7 @@ export const viewAsRoutes = new Hono<AppEnv>()
     );
   })
   .post('/view-as/start', async (c) => {
-    if (!canViewAs(c)) throw forbidden('Only an owner or user admin can use View as');
+    if (!canViewAs(c)) throw forbidden('Only the workspace owner can use View as');
     const b = z.object({ targetUserId: uuid, reason: z.string().trim().max(300).optional() }).parse(await c.req.json());
     const admin = c.var.principal;
     if (b.targetUserId === admin.user.id) throw badRequest("That's already you");
@@ -91,7 +91,7 @@ export const viewAsRoutes = new Hono<AppEnv>()
   // view as an external customer-portal client: record the audit, mint a portal session, set the portal
   // cookie, and tell the UI to open /customer-portal (which bootstraps as the client from that cookie).
   .post('/view-as/portal', async (c) => {
-    if (!canViewAs(c)) throw forbidden('Only an owner or user admin can use View as');
+    if (!canViewAs(c)) throw forbidden('Only the workspace owner can use View as');
     const b = z.object({ portalUserId: uuid, reason: z.string().trim().max(300).optional() }).parse(await c.req.json());
     const admin = c.var.principal;
     await c.var.db.tx(scope(c), async (tx) => {
