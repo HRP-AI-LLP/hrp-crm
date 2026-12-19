@@ -20,7 +20,7 @@ import { enqueue } from '../services/jobs';
 import { safeCtx } from './public';
 import * as ca from '../services/channel-admin';
 import { chatWith, tenantProvider } from '../services/ai/router';
-import { createProviderSchema, encryptKey, hint, loadTenantProviders, normaliseCreate, assertSafeBaseUrl, tenantAiSettings, updateProviderSchema } from '../services/ai/tenant-providers';
+import { createProviderSchema, encryptKey, hint, loadTenantProviders, normaliseCreate, providerNeedsKey, assertSafeBaseUrl, tenantAiSettings, updateProviderSchema } from '../services/ai/tenant-providers';
 
 const uuid = z.string().uuid();
 
@@ -572,8 +572,8 @@ export const adminRoutes = new Hono<AppEnv>()
   .get('/ai/providers', requireAdmin('ai'), async (c) => {
     const data = await c.var.db.tx(scope(c, true), async (tx) => ({
       items: await tx.query(
-        `select id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, last_used_at, last_error, created_at
-           from tenant_ai_providers where tenant_id = $1 order by priority, created_at`,
+        `select id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, local, last_used_at, last_error, created_at
+           from tenant_ai_providers where tenant_id = $1 order by local desc, priority, created_at`,
         [c.var.tenant.id],
       ),
       settings: await tenantAiSettings(tx, c.var.tenant.id),
@@ -583,13 +583,14 @@ export const adminRoutes = new Hono<AppEnv>()
   .post('/ai/providers', requireAdmin('ai'), async (c) => {
     const b = createProviderSchema.parse(await c.req.json());
     const n = normaliseCreate(b);
-    const cipher = await encryptKey(c.env, c.var.tenant.id, b.apiKey);
+    const key = b.apiKey?.trim() || 'local';
+    const cipher = await encryptKey(c.env, c.var.tenant.id, key);
     const row = await c.var.db.tx(scope(c), (tx) =>
       tx.one(
-        `insert into tenant_ai_providers (tenant_id, provider, label, model, base_url, secret_ciphertext, key_hint, allow_pii, priority)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
-         returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled`,
-        [c.var.tenant.id, b.provider, n.label, n.model, n.baseUrl, cipher, hint(b.apiKey), b.allowPii, b.priority],
+        `insert into tenant_ai_providers (tenant_id, provider, label, model, base_url, secret_ciphertext, key_hint, allow_pii, priority, local)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, local`,
+        [c.var.tenant.id, b.provider, n.label, n.model, n.baseUrl, cipher, hint(providerNeedsKey(b.provider, n.local) ? key : 'local'), b.allowPii, b.priority, n.local],
       ),
     );
     return c.json(row, 201);
@@ -598,7 +599,7 @@ export const adminRoutes = new Hono<AppEnv>()
     const id = uuid.parse(c.req.param('id'));
     const b = updateProviderSchema.parse(await c.req.json());
     const cipher = b.apiKey ? await encryptKey(c.env, c.var.tenant.id, b.apiKey) : null;
-    const baseUrl = b.baseUrl ? assertSafeBaseUrl(b.baseUrl) : null;
+    const baseUrl = b.baseUrl ? assertSafeBaseUrl(b.baseUrl, { allowLocal: b.local === true }) : null;
     const row = await c.var.db.tx(scope(c), (tx) =>
       tx.one(
         `update tenant_ai_providers set
@@ -606,10 +607,11 @@ export const adminRoutes = new Hono<AppEnv>()
             base_url = case when $5::boolean then $6 else base_url end,
             secret_ciphertext = coalesce($7, secret_ciphertext), key_hint = coalesce($8, key_hint),
             allow_pii = coalesce($9, allow_pii), priority = coalesce($10, priority), is_enabled = coalesce($11, is_enabled),
+            local = coalesce($12, local),
             last_error = case when $7 is not null then null else last_error end
           where tenant_id = $1 and id = $2
-          returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled`,
-        [c.var.tenant.id, id, b.label ?? null, b.model ?? null, b.baseUrl !== undefined, baseUrl, cipher, b.apiKey ? hint(b.apiKey) : null, b.allowPii ?? null, b.priority ?? null, b.isEnabled ?? null],
+          returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, local`,
+        [c.var.tenant.id, id, b.label ?? null, b.model ?? null, b.baseUrl !== undefined, baseUrl, cipher, b.apiKey ? hint(b.apiKey) : null, b.allowPii ?? null, b.priority ?? null, b.isEnabled ?? null, b.local ?? null],
       ),
     );
     if (!row) throw notFound();

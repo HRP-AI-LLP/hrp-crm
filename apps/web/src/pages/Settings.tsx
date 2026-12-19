@@ -8,7 +8,7 @@ import { PrivacyTab } from '../components/admin/PrivacyAdmin';
 import { SolutionsPanel } from '../components/admin/SolutionsAdmin';
 import { AgentsAdmin, CompetitorsAdmin } from '../components/admin/IntelAdmin';
 import { VoiceModelsTab } from '../components/admin/VoiceModels';
-import { MyAiProvidersTab } from '../components/admin/MyAiProviders';
+import { AddAiProvider, MyAiProvidersTab } from '../components/admin/MyAiProviders';
 import { QuickReplies, TemplatesModal } from '../components/admin/WhatsAppAdmin';
 import { ChannelActions, ChannelStatus } from '../components/admin/ChannelManage';
 import { useOAuthReturn } from '../lib/oauthReturn';
@@ -1397,8 +1397,10 @@ function AiModelsTab() {
       <p className="muted" style={{ margin: 0, maxWidth: '75ch' }}>
         Use your own model accounts for SanchalanOS AI. Your keys are tried first, in the order below; the built-in models are used as a backup unless you turn that off.
         Keys are encrypted before they are stored and are never shown again, only their last four characters.
+        Local models (Ollama, self-hosted, …) are always tried first; add them below and tick them as local.
       </p>
       {!data?.encryptionConfigured && <div className="field-error">This deployment has no encryption key configured, so keys cannot be saved. Ask your platform administrator to set DATA_ENCRYPTION_KEY.</div>}
+      {data?.encryptionConfigured && <AddAiProvider endpoint="/api/admin/ai/providers" onAdded={() => qc.invalidateQueries({ queryKey: ['admin-ai'] })} />}
       <div className="spread">
         <label className="row">
           <input
@@ -1439,7 +1441,7 @@ function AiModelsTab() {
                   </div>
                 </td>
                 <td>
-                  <b>{p.label}</b>
+                  <b>{p.label}</b> {p.local && <span className="chip" style={{ fontSize: 11 }}>local</span>}
                   {p.base_url && <div className="muted small">{p.base_url}</div>}
                 </td>
                 <td>

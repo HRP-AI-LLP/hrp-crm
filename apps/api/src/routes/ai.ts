@@ -8,7 +8,8 @@ import { requireAdmin, scope } from '../middleware';
 import { aiAllowed, chatbotAllowed, chatProvidersGrant } from '../services/system';
 import { type AiCtx, analyzeSentiment, askKnowledgeBase, draftEmail, invoiceSubject, nextBestActions, scoreLead, summarizeRecord } from '../services/ai/features';
 import { AiUnavailableError, availableProviders, chatWith, userProvider } from '../services/ai/router';
-import { assertSafeBaseUrl, createProviderSchema, encryptKey, hint, loadUserProviders, normaliseCreate, tenantAiSettings, updateProviderSchema } from '../services/ai/tenant-providers';
+import { assertSafeBaseUrl, createProviderSchema, encryptKey, hint, loadUserProviders, normaliseCreate, providerNeedsKey, tenantAiSettings, updateProviderSchema } from '../services/ai/tenant-providers';
+import { providerCatalog } from '../services/ai/provider-catalog';
 import { enqueue } from '../services/jobs';
 import { getRecord } from '../services/records';
 import { safeCtx } from './public';
@@ -98,24 +99,27 @@ export const aiRoutes = new Hono<AppEnv>()
     if (c.env.VECTORIZE && chunkIds.length) await c.env.VECTORIZE.deleteByIds(chunkIds).catch(() => undefined);
     return c.json({ ok: true });
   })
+  // ---------------------------------------------------------------- AI provider catalogue + setup guides (any user)
+  .get('/provider-catalog', async (c) => c.json({ providers: providerCatalog() }))
   // ---------------------------------------------------------------- my own AI providers (any user)
   .get('/me/ai-providers', async (c) =>
     c.json({
       encryptionConfigured: !!c.env.DATA_ENCRYPTION_KEY,
       builtinAccess: aiAllowed(c.var.principal),
       items: await c.var.db.tx(scope(c, true), (tx) =>
-        tx.query(`select id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, last_used_at, last_error, created_at from user_ai_providers where tenant_id = $1 and user_id = $2 order by priority, created_at`, [c.var.tenant.id, c.var.principal.user.id]),
+        tx.query(`select id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, local, last_used_at, last_error, created_at from user_ai_providers where tenant_id = $1 and user_id = $2 order by local desc, priority, created_at`, [c.var.tenant.id, c.var.principal.user.id]),
       ),
     }))
   .post('/me/ai-providers', async (c) => {
     const b = createProviderSchema.parse(await c.req.json());
     const n = normaliseCreate(b);
-    const cipher = await encryptKey(c.env, c.var.tenant.id, b.apiKey);
+    const key = b.apiKey?.trim() || 'local';
+    const cipher = await encryptKey(c.env, c.var.tenant.id, key);
     const row = await c.var.db.tx(scope(c), (tx) =>
       tx.one(
-        `insert into user_ai_providers (tenant_id, user_id, provider, label, model, base_url, secret_ciphertext, key_hint, allow_pii, priority)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled`,
-        [c.var.tenant.id, c.var.principal.user.id, b.provider, n.label, n.model, n.baseUrl, cipher, hint(b.apiKey), b.allowPii, b.priority],
+        `insert into user_ai_providers (tenant_id, user_id, provider, label, model, base_url, secret_ciphertext, key_hint, allow_pii, priority, local)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, local`,
+        [c.var.tenant.id, c.var.principal.user.id, b.provider, n.label, n.model, n.baseUrl, cipher, hint(providerNeedsKey(b.provider, n.local) ? key : 'local'), b.allowPii, b.priority, n.local],
       ),
     );
     return c.json(row, 201);
@@ -124,17 +128,18 @@ export const aiRoutes = new Hono<AppEnv>()
     const pid = uuid.parse(c.req.param('id'));
     const b = updateProviderSchema.parse(await c.req.json());
     const cipher = b.apiKey ? await encryptKey(c.env, c.var.tenant.id, b.apiKey) : null;
-    const baseUrl = b.baseUrl ? assertSafeBaseUrl(b.baseUrl) : null;
+    const baseUrl = b.baseUrl ? assertSafeBaseUrl(b.baseUrl, { allowLocal: b.local === true }) : null;
     const row = await c.var.db.tx(scope(c), (tx) =>
       tx.one(
         `update user_ai_providers set label = coalesce($4, label), model = coalesce($5, model),
             base_url = case when $6::boolean then $7 else base_url end,
             secret_ciphertext = coalesce($8, secret_ciphertext), key_hint = coalesce($9, key_hint),
             allow_pii = coalesce($10, allow_pii), priority = coalesce($11, priority), is_enabled = coalesce($12, is_enabled),
+            local = coalesce($13, local),
             last_error = case when $8 is not null then null else last_error end, updated_at = now()
           where tenant_id = $1 and id = $2 and user_id = $3
-          returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled`,
-        [c.var.tenant.id, pid, c.var.principal.user.id, b.label ?? null, b.model ?? null, b.baseUrl !== undefined, baseUrl, cipher, b.apiKey ? hint(b.apiKey) : null, b.allowPii ?? null, b.priority ?? null, b.isEnabled ?? null],
+          returning id, provider, label, model, base_url, key_hint, allow_pii, priority, is_enabled, local`,
+        [c.var.tenant.id, pid, c.var.principal.user.id, b.label ?? null, b.model ?? null, b.baseUrl !== undefined, baseUrl, cipher, b.apiKey ? hint(b.apiKey) : null, b.allowPii ?? null, b.priority ?? null, b.isEnabled ?? null, b.local ?? null],
       ),
     );
     if (!row) throw notFound();

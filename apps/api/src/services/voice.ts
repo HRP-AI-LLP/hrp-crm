@@ -48,14 +48,15 @@ export const providerSchema = z.object({
   meta: z.record(z.string(), z.string()).default({}),
   priority: z.number().int().min(0).max(10000).optional(),
   enabled: z.boolean().optional(),
+  local: z.boolean().optional(),
 });
-export const providerPatchSchema = z.object({ label: z.string().trim().min(1).max(80).optional(), enabled: z.boolean().optional(), priority: z.number().int().min(0).max(10000).optional(), meta: z.record(z.string(), z.string()).optional(), key: z.string().trim().min(1).max(8000).optional() });
+export const providerPatchSchema = z.object({ label: z.string().trim().min(1).max(80).optional(), enabled: z.boolean().optional(), priority: z.number().int().min(0).max(10000).optional(), meta: z.record(z.string(), z.string()).optional(), key: z.string().trim().min(1).max(8000).optional(), local: z.boolean().optional() });
 
-type Row = { id: string; kind: string; provider: string; label: string; auth_enc: string | null; meta: Record<string, string>; priority: number; enabled: boolean; status: string; status_note: string | null; created_at: string };
-const mask = (r: Row) => ({ id: r.id, kind: r.kind, provider: r.provider, label: r.label, meta: r.meta ?? {}, priority: r.priority, enabled: r.enabled, status: r.status, statusNote: r.status_note, createdAt: r.created_at });
+type Row = { id: string; kind: string; provider: string; label: string; auth_enc: string | null; meta: Record<string, string>; priority: number; enabled: boolean; local: boolean; status: string; status_note: string | null; created_at: string };
+const mask = (r: Row) => ({ id: r.id, kind: r.kind, provider: r.provider, label: r.label, meta: r.meta ?? {}, priority: r.priority, enabled: r.enabled, local: r.local, status: r.status, statusNote: r.status_note, createdAt: r.created_at });
 
 export async function listVoiceProviders(ctx: RecordCtx) {
-  const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 order by kind, priority, created_at`, [ctx.tenantId]);
+  const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 order by kind, local desc, priority, created_at`, [ctx.tenantId]);
   return { items: rows.map(mask), registry: voiceRegistry() };
 }
 
@@ -68,8 +69,8 @@ export async function createVoiceProvider(ctx: RecordCtx, env: Env, input: z.inf
   if (input.meta.secret_key) { secret.secret_key = input.meta.secret_key; delete input.meta.secret_key; }
   const authEnc = await encryptSecret(env.DATA_ENCRYPTION_KEY, JSON.stringify(secret), ctx.tenantId);
   const r = await ctx.tx.one<Row>(
-    `insert into voice_providers (tenant_id, kind, provider, label, auth_enc, meta, priority, enabled) values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
-    [ctx.tenantId, input.kind, input.provider, input.label.trim(), authEnc, JSON.stringify(input.meta), input.priority ?? 100, input.enabled ?? true],
+    `insert into voice_providers (tenant_id, kind, provider, label, auth_enc, meta, priority, enabled, local) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+    [ctx.tenantId, input.kind, input.provider, input.label.trim(), authEnc, JSON.stringify(input.meta), input.priority ?? 100, input.enabled ?? true, input.local ?? false],
   );
   return mask(r!);
 }
@@ -81,8 +82,8 @@ export async function updateVoiceProvider(ctx: RecordCtx, env: Env, id: string, 
   if (input.key && env.DATA_ENCRYPTION_KEY) authEnc = await encryptSecret(env.DATA_ENCRYPTION_KEY, JSON.stringify({ key: input.key }), ctx.tenantId);
   const meta = input.meta ? { ...cur.meta, ...input.meta } : cur.meta;
   const r = await ctx.tx.one<Row>(
-    `update voice_providers set label = coalesce($3, label), enabled = coalesce($4, enabled), priority = coalesce($5, priority), meta = $6, auth_enc = $7, updated_at = now() where tenant_id = $1 and id = $2 returning *`,
-    [ctx.tenantId, id, input.label ?? null, input.enabled ?? null, input.priority ?? null, JSON.stringify(meta), authEnc],
+    `update voice_providers set label = coalesce($3, label), enabled = coalesce($4, enabled), priority = coalesce($5, priority), meta = $6, auth_enc = $7, local = coalesce($8, local), updated_at = now() where tenant_id = $1 and id = $2 returning *`,
+    [ctx.tenantId, id, input.label ?? null, input.enabled ?? null, input.priority ?? null, JSON.stringify(meta), authEnc, input.local ?? null],
   );
   return mask(r!);
 }
@@ -117,7 +118,7 @@ async function mark(ctx: RecordCtx, id: string, status: 'ok' | 'error', note: st
 /* ───────────────── TTS ───────────────── */
 export async function synthesize(ctx: RecordCtx, env: Env, input: { text: string; lang?: string }): Promise<{ provider: string; audio: ArrayBuffer; contentType: string }> {
   if (!canVoice(ctx.principal, 'tts')) throw forbidden('Text-to-speech is not enabled for your account.');
-  const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'tts' and enabled order by priority, created_at`, [ctx.tenantId]);
+  const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'tts' and enabled order by local desc, priority, created_at`, [ctx.tenantId]);
   if (!rows.length) throw badRequest('NO_PROVIDER');
   const errs: string[] = [];
   for (const r of rows) {
@@ -187,7 +188,7 @@ async function ttsCall(provider: string, sec: Record<string, string>, meta: Reco
 /* ───────────────── STT ───────────────── */
 export async function transcribe(ctx: RecordCtx, env: Env, input: { audio: ArrayBuffer; contentType: string; lang?: string }): Promise<{ provider: string; text: string }> {
   if (!canVoice(ctx.principal, 'stt')) throw forbidden('Speech-to-text is not enabled for your account.');
-  const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'stt' and enabled order by priority, created_at`, [ctx.tenantId]);
+  const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'stt' and enabled order by local desc, priority, created_at`, [ctx.tenantId]);
   if (!rows.length) throw badRequest('NO_PROVIDER');
   const errs: string[] = [];
   for (const r of rows) {

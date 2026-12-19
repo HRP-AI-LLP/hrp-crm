@@ -95,25 +95,31 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
     const i = own.findIndex((p) => p.id === pinnedId);
     if (i > 0) ownOrdered = [own[i]!, ...own.slice(0, i), ...own.slice(i + 1)];
   }
-  let list: Provider[];
-  const loadMine = () => (ctx.userId ? ctx.db.tx(scope(ctx, true), (tx) => loadUserProviders(ctx.env, tx, ctx.tenantId, ctx.userId!)) : Promise.resolve([] as typeof own));
+  // Routing priority (workspace policy): local inference first — the caller's own local models
+  // (Ollama / self-hosted whisper, …), then the workspace's local models — then the caller's own
+  // cloud keys, then the admin-granted built-in models, and finally the shared platform fallback.
+  // A user always burns their own local/own integrations before the admin's AI budget.
+  const mineAll = ctx.userId ? await ctx.db.tx(scope(ctx, true), (tx) => loadUserProviders(ctx.env, tx, ctx.tenantId, ctx.userId!)) : [];
+  const mineLocal = mineAll.filter((p) => p.local).map(userProvider);
+  const mineCloud = mineAll.filter((p) => !p.local).map(userProvider);
+  let builtin: Provider[] = [];
+  let platform: Provider[] = [];
   if (ctx.builtinAi === false) {
     // not granted built-in AI: use only the caller's own providers; refuse if they have none
-    const mine = await loadMine();
-    if (!mine.length) throw forbidden('You do not have access to the workspace AI. Add your own AI provider in Settings → My AI providers, or ask an admin to grant you access.');
-    list = mine.map(userProvider);
+    if (!mineAll.length) throw forbidden('You do not have access to the workspace AI. Add your own AI provider in Settings → My AI providers, or ask an admin to grant you access.');
   } else if (Array.isArray(ctx.builtinAiProviders)) {
-    // granted specific tenant models only (plus the caller's own providers), no platform fallback
+    // granted specific tenant models only (no platform fallback); the caller's own still come first
     const ids = new Set(ctx.builtinAiProviders);
-    const picked = ownOrdered.filter((p) => ids.has(p.id)).map(tenantProvider);
-    const mine = (await loadMine()).map(userProvider);
-    list = [...picked, ...mine];
-    if (!list.length) throw forbidden('None of the AI models granted to you are available right now. Ask an admin, or add your own in Settings → My AI providers.');
+    builtin = ownOrdered.filter((p) => ids.has(p.id)).map(tenantProvider);
+    if (!builtin.length && !mineAll.length) throw forbidden('None of the AI models granted to you are available right now. Ask an admin, or add your own in Settings → My AI providers.');
   } else {
-    list = ownOrdered.map(tenantProvider);
-    if (settings.platformFallback && platformQuotaLeft) list.push(...platformProviders(ctx.env));
-    if (!list.length && !platformQuotaLeft) throw tooMany('Daily AI limit reached for this workspace. Add your own model API key in Settings → AI models to keep going.');
+    builtin = ownOrdered.map(tenantProvider);
+    if (settings.platformFallback && platformQuotaLeft) platform = platformProviders(ctx.env);
   }
+  const builtinLocal = builtin.filter((p) => p.local);
+  const builtinCloud = builtin.filter((p) => !p.local);
+  const list: Provider[] = [...mineLocal, ...builtinLocal, ...mineCloud, ...builtinCloud, ...platform];
+  if (!list.length) throw tooMany('Daily AI limit reached for this workspace. Add your own model API key in Settings → AI models to keep going.');
   const attempts: AttemptLog[] = [];
   try {
     return await chatWith(list, req, (a) => attempts.push(a));

@@ -62,10 +62,12 @@ export interface Provider {
   available: boolean;
   allowPii: boolean;
   tenantOwned: boolean;
+  /** Local inference (Ollama / self-hosted). The router tries these before any cloud key. */
+  local?: boolean;
   call(req: ChatRequest, signal: AbortSignal): Promise<CallResult>;
 }
 
-export type TenantProviderKind = 'openai' | 'anthropic' | 'gemini' | 'groq' | 'openrouter' | 'openai_compatible';
+export type TenantProviderKind = 'openai' | 'anthropic' | 'gemini' | 'groq' | 'openrouter' | 'openai_compatible' | 'ollama' | 'azure' | 'cloudflare' | 'huggingface';
 
 /** Decrypted tenant provider configuration (never leaves the Worker). */
 export interface TenantProviderConfig {
@@ -75,6 +77,7 @@ export interface TenantProviderConfig {
   baseUrl: string | null;
   apiKey: string;
   allowPii: boolean;
+  local?: boolean;
 }
 
 export const TENANT_PROVIDER_DEFAULTS: Record<TenantProviderKind, { model: string; baseUrl?: string; label: string }> = {
@@ -84,6 +87,10 @@ export const TENANT_PROVIDER_DEFAULTS: Record<TenantProviderKind, { model: strin
   groq: { model: 'llama-3.3-70b-versatile', baseUrl: 'https://api.groq.com/openai/v1', label: 'Groq' },
   openrouter: { model: 'openrouter/auto', baseUrl: 'https://openrouter.ai/api/v1', label: 'OpenRouter' },
   openai_compatible: { model: '', label: 'OpenAI-compatible endpoint' },
+  ollama: { model: 'llama3.1', baseUrl: 'http://localhost:11434/v1', label: 'Ollama (local)' },
+  azure: { model: '', label: 'Azure OpenAI' },
+  cloudflare: { model: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', label: 'Cloudflare Workers AI' },
+  huggingface: { model: 'meta-llama/Llama-3.1-8B-Instruct', baseUrl: 'https://router.huggingface.co/v1', label: 'Hugging Face' },
 };
 
 export class AiUnavailableError extends Error {
@@ -128,7 +135,7 @@ function withImagesAnthropic(req: ChatRequest) {
   );
 }
 /** Providers that read pictures: the platform's Workers AI / Groq text models don't. */
-const VISION_KINDS = new Set(['openai', 'anthropic', 'gemini', 'openrouter', 'openai_compatible']);
+const VISION_KINDS = new Set(['openai', 'anthropic', 'gemini', 'openrouter', 'openai_compatible', 'azure', 'huggingface']);
 
 /**
  * Some models (newer Claude models, OpenAI reasoning models) refuse a `temperature` setting with a 400.
@@ -215,6 +222,46 @@ function gemini(apiKey: string, model: string) {
   };
 }
 
+const AZURE_API_VERSION = '2024-10-21';
+/** Azure OpenAI: deployment-based URL and an api-key header; body/response are OpenAI-shaped. */
+function azureOpenAi(endpoint: string, apiKey: string, deployment: string) {
+  return async (req: ChatRequest, signal: AbortSignal): Promise<CallResult> => {
+    const base = endpoint.replace(/\/$/, '');
+    const send = (withTemp: boolean) =>
+      fetch(`${base}/openai/deployments/${encodeURIComponent(deployment)}/chat/completions?api-version=${AZURE_API_VERSION}`, {
+        method: 'POST',
+        signal,
+        headers: { 'api-key': apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          messages: withImagesOpenAi(req),
+          max_tokens: req.maxTokens ?? 700,
+          ...(withTemp ? { temperature: req.temperature ?? 0.2 } : {}),
+          ...(req.json ? { response_format: { type: 'json_object' } } : {}),
+        }),
+      });
+    const res = await withoutTemperatureIfRefused(send);
+    if (!res.ok) throw await httpError(res);
+    const j = (await res.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    return { text: j.choices?.[0]?.message?.content ?? '', inputTokens: j.usage?.prompt_tokens, outputTokens: j.usage?.completion_tokens };
+  };
+}
+
+/** Cloudflare Workers AI on the tenant's own account: {accountId} + API token; {result:{response}}. */
+function cloudflareAi(accountId: string, apiToken: string, model: string) {
+  return async (req: ChatRequest, signal: AbortSignal): Promise<CallResult> => {
+    const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId.trim())}/ai/run/${model}`, {
+      method: 'POST',
+      signal,
+      headers: { authorization: `Bearer ${apiToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ messages: req.messages, max_tokens: req.maxTokens ?? 700, temperature: req.temperature ?? 0.2 }),
+    });
+    if (!res.ok) throw await httpError(res);
+    const j = (await res.json()) as { result?: { response?: unknown }; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    const r = j.result?.response;
+    return { text: typeof r === 'string' ? r : JSON.stringify(r ?? ''), inputTokens: j.usage?.prompt_tokens, outputTokens: j.usage?.completion_tokens };
+  };
+}
+
 // ------------------------------------------------------------------------------- provider lists
 export function piiAllowed(env: Env): Set<string> {
   return new Set((env.AI_PII_PROVIDERS ?? 'workers-ai,groq').split(',').map((s) => s.trim()).filter(Boolean));
@@ -278,10 +325,22 @@ export function tenantProvider(cfg: TenantProviderConfig): Provider {
     case 'openrouter':
       call = openAiCompatible(d.baseUrl!, cfg.apiKey, cfg.model, { 'x-title': 'SanchalanOS' });
       break;
+    case 'ollama':
+      call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? 'http://localhost:11434/v1', cfg.apiKey || 'ollama', cfg.model);
+      break;
+    case 'azure':
+      call = azureOpenAi(cfg.baseUrl ?? '', cfg.apiKey, cfg.model);
+      break;
+    case 'cloudflare':
+      call = cloudflareAi(cfg.baseUrl ?? '', cfg.apiKey, cfg.model);
+      break;
+    case 'huggingface':
+      call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? 'https://router.huggingface.co/v1', cfg.apiKey, cfg.model);
+      break;
     default:
       call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? '', cfg.apiKey, cfg.model);
   }
-  return { name: `tenant:${cfg.id}`, kind: cfg.provider, model: cfg.model, available: true, allowPii: cfg.allowPii, tenantOwned: true, call };
+  return { name: `tenant:${cfg.id}`, kind: cfg.provider, model: cfg.model, available: true, allowPii: cfg.allowPii, tenantOwned: true, local: cfg.local ?? cfg.provider === 'ollama', call };
 }
 
 export function userProvider(cfg: TenantProviderConfig): Provider {
@@ -291,9 +350,13 @@ export function userProvider(cfg: TenantProviderConfig): Provider {
     case 'anthropic': call = anthropic(cfg.apiKey, cfg.model); break;
     case 'gemini': call = gemini(cfg.apiKey, cfg.model); break;
     case 'openrouter': call = openAiCompatible(d.baseUrl!, cfg.apiKey, cfg.model, { 'x-title': 'SanchalanOS' }); break;
+    case 'ollama': call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? 'http://localhost:11434/v1', cfg.apiKey || 'ollama', cfg.model); break;
+    case 'azure': call = azureOpenAi(cfg.baseUrl ?? '', cfg.apiKey, cfg.model); break;
+    case 'cloudflare': call = cloudflareAi(cfg.baseUrl ?? '', cfg.apiKey, cfg.model); break;
+    case 'huggingface': call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? 'https://router.huggingface.co/v1', cfg.apiKey, cfg.model); break;
     default: call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? '', cfg.apiKey, cfg.model);
   }
-  return { name: `user:${cfg.id}`, kind: cfg.provider, model: cfg.model, available: true, allowPii: cfg.allowPii, tenantOwned: false, call };
+  return { name: `user:${cfg.id}`, kind: cfg.provider, model: cfg.model, available: true, allowPii: cfg.allowPii, tenantOwned: false, local: cfg.local ?? cfg.provider === 'ollama', call };
 }
 
 export function availableProviders(env: Env, containsPii: boolean): string[] {
