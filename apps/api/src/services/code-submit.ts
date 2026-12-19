@@ -183,7 +183,7 @@ export const reviewSchema = z.object({ decision: z.enum(['approve', 'changes', '
 export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: string, input: z.infer<typeof reviewSchema>) {
   const sub = await ctx.db.tx(sc(ctx, true), async (tx) => {
     await assertCap(rc(ctx, tx), projectId, 'review.approve');
-    const s = await tx.one<{ id: string; status: string; title: string; message: string | null; base_ref: string; branch: string | null; files: { path: string; content?: string; deleted?: boolean }[]; repo_id: string | null; item_id: string | null; user_id: string; ai_verdict: string | null; ai_review: { score?: number; gaps?: { severity?: string }[] } | null; base_sha: string | null }>(
+    const s = await tx.one<{ id: string; status: string; title: string; message: string | null; base_ref: string; branch: string | null; files: { path: string; content?: string; r2Key?: string; deleted?: boolean }[]; repo_id: string | null; item_id: string | null; user_id: string; ai_verdict: string | null; ai_review: { score?: number; gaps?: { severity?: string }[] } | null; base_sha: string | null }>(
       `select id, status, title, message, base_ref, branch, files, repo_id::text, item_id::text, user_id::text, ai_verdict, ai_review, base_sha from code_submissions where tenant_id = $1 and project_id = $2 and id = $3 for update`,
       [ctx.tenantId, projectId, id],
     );
