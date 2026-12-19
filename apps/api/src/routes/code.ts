@@ -56,6 +56,13 @@ export const codeRoutes = new Hono<AppEnv>()
     c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, idp(c), 'code'));
     return c.json(r);
   })
+  .put('/projects/:id/code/upload', async (c) => {
+    const body = c.req.raw.body;
+    if (!body) throw notFound('No file body');
+    const name = c.req.query('path') ?? 'upload.bin';
+    const size = Number(c.req.header('content-length') ?? '0');
+    return c.json(await cs.stageUpload(cctx(c), idp(c), name, body, size));
+  })
   .post('/projects/:id/code/submissions/:sid/autofix', async (c) => {
     const r = await cs.autoFix(cctx(c), idp(c), idp(c, 'sid'));
     c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, idp(c), 'code'));

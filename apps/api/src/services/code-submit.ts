@@ -20,7 +20,7 @@ export type CodeCtx = AiCtx & { principal: Principal; meta: TenantMeta };
 const sc = (ctx: CodeCtx, readOnly = false) => ({ tenantId: ctx.tenantId, userId: ctx.userId, requestId: ctx.requestId ?? null, readOnly });
 const rc = (ctx: CodeCtx, tx: Tx) => ({ tx, meta: ctx.meta, principal: ctx.principal, tenantId: ctx.tenantId });
 
-export const fileSchema = z.object({ path: z.string().trim().min(1).max(400).regex(/^[^\0]+$/).refine((p) => !p.includes('..') && !p.startsWith('/'), 'bad path'), content: z.string().max(600_000).optional(), deleted: z.boolean().optional() });
+export const fileSchema = z.object({ path: z.string().trim().min(1).max(400).regex(/^[^\0]+$/).refine((p) => !p.includes('..') && !p.startsWith('/'), 'bad path'), content: z.string().max(600_000).optional(), r2Key: z.string().max(400).regex(/^code-stage\//).optional(), size: z.number().int().nonnegative().optional(), binary: z.boolean().optional(), deleted: z.boolean().optional() });
 export const submitSchema = z.object({
   itemKey: z.string().trim().max(40).nullish(),
   repoId: z.string().uuid().nullish(),
@@ -217,17 +217,51 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
   try {
     const git = await repoGit(ctx.env, repo.installation_id);
     const baseSha = await git.headSha(repo.repo, sub.base_ref);
-    // base drift: if the branch moved since the developer submitted, don't silently clobber it
+    // base drift: the branch moved since submission. Rebase cleanly where possible — only files that
+    // were ALSO changed upstream are real conflicts; everything else re-applies onto the new head.
     if (sub.base_sha && sub.base_sha !== baseSha && !input.force) {
-      throw badRequest(`The ${sub.base_ref} branch has moved since this was submitted. Ask the developer to rebase and resubmit, or approve again with override.`);
+      const conflicts: string[] = [];
+      for (const f of sub.files.slice(0, 100)) {
+        const [atSub, atNew] = await Promise.all([
+          git.file(repo.repo, f.path, sub.base_sha!).catch(() => null),
+          git.file(repo.repo, f.path, baseSha).catch(() => null),
+        ]);
+        if (atSub !== atNew) conflicts.push(f.path);
+      }
+      if (conflicts.length) {
+        const note = `${sub.base_ref} moved since submission and these files changed upstream — rebase and resubmit, or approve with override: ${conflicts.slice(0, 20).join(', ')}${conflicts.length > 20 ? ` (+${conflicts.length - 20} more)` : ''}.`;
+        await ctx.db.tx(sc(ctx), async (tx) => {
+          await tx.query(`update code_submissions set status = 'changes_requested', reviewer_id = $4, review_note = $5, reviewed_at = now() where tenant_id = $1 and project_id = $2 and id = $3`, [ctx.tenantId, projectId, id, ctx.userId, note]);
+          await notify(rc(ctx, tx), [sub.user_id], `Merge conflict: ${sub.title}`, `/projects/${projectId}?tab=agent`, note, 'assigned');
+        });
+        return { id, status: 'changes_requested' as const, conflicts };
+      }
+      // no upstream change to any submitted file → safe to rebase onto the new head
     }
     const baseTree = await git.treeShaOf(repo.repo, baseSha);
-    // inline the file content in the tree — one request, instead of a blob request per file
-    const entries = sub.files.map((f) => (f.deleted ? { path: f.path, mode: '100644', type: 'blob' as const, sha: null } : { path: f.path, mode: '100644', type: 'blob' as const, content: f.content ?? '' }));
+    // build tree entries: a deletion, inline text, or an R2-staged (possibly binary) blob
+    const entries: { path: string; mode: string; type: 'blob'; sha?: string | null; content?: string }[] = [];
+    const stagedKeys: string[] = [];
+    for (const f of sub.files) {
+      if (f.deleted) { entries.push({ path: f.path, mode: '100644', type: 'blob', sha: null }); continue; }
+      if (f.r2Key && ctx.env.FILES) {
+        stagedKeys.push(f.r2Key);
+        const obj = await ctx.env.FILES.get(f.r2Key);
+        if (!obj) throw badRequest(`An uploaded file is no longer available: ${f.path}. Re-upload and resubmit.`);
+        const buf = new Uint8Array(await obj.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]!);
+        const sha = await git.blob(repo.repo, btoa(bin), 'base64');
+        entries.push({ path: f.path, mode: '100644', type: 'blob', sha });
+      } else {
+        entries.push({ path: f.path, mode: '100644', type: 'blob', content: f.content ?? '' });
+      }
+    }
     const tree = await git.mkTree(repo.repo, baseTree, entries);
     const submitter = await ctx.db.tx(sc(ctx, true), (tx) => tx.one<{ full_name: string }>(`select full_name from users where tenant_id = $1 and id = $2`, [ctx.tenantId, sub.user_id]));
     const message = `${sub.title}\n\n${sub.message ?? ''}\n\n${itemKey ? `Item: #${itemKey.n}\n` : ''}Submitted-by: ${submitter?.full_name ?? 'developer'}\nReviewed-by: ${ctx.principal.user.fullName ?? 'reviewer'}\nApplied via SanchalanOS`.trim();
     commitSha = await git.commit(repo.repo, message, tree, [baseSha]);
+    if (stagedKeys.length && ctx.env.FILES) await Promise.all(stagedKeys.map((k) => ctx.env.FILES!.delete(k).catch(() => undefined)));
     let branch = (sub.branch || `sanchalan/sub-${id.slice(0, 8)}`).replace(/[^A-Za-z0-9._/-]/g, '-');
     try { await git.newBranch(repo.repo, branch, commitSha); } catch { branch = `${branch}-${Date.now().toString(36)}`; await git.newBranch(repo.repo, branch, commitSha); }
     let prBody = `${sub.message ?? ''}\n\nReviewed and applied through SanchalanOS.`;
@@ -258,6 +292,17 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
     await notify(rc(ctx, tx), [sub.user_id], `Your change was ${merged ? 'merged' : 'approved (PR opened)'}: ${sub.title}`, prUrl ?? `/projects/${projectId}?tab=agent`, null, 'assigned');
   });
   return { id, status: 'applied', prUrl, commitSha, merged };
+}
+
+/** Stage a (possibly binary/large) file to R2 for inclusion in a submission. Returns an opaque key. */
+export async function stageUpload(ctx: CodeCtx, projectId: string, filename: string, body: ReadableStream | ArrayBuffer, size: number) {
+  await ctx.db.tx(sc(ctx, true), (tx) => assertCap(rc(ctx, tx), projectId, 'code.submit'));
+  if (!ctx.env.FILES) throw badRequest('File storage (R2) is not configured for this environment.');
+  if (size > 25 * 1024 * 1024) throw badRequest('File too large — the limit is 25 MB per file.');
+  const safe = (filename || 'upload.bin').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 80) || 'upload.bin';
+  const r2Key = `code-stage/${ctx.tenantId}/${projectId}/${crypto.randomUUID()}-${safe}`;
+  await ctx.env.FILES.put(r2Key, body);
+  return { r2Key, size };
 }
 
 /** Ask the AI to revise a changes-requested submission to address its review gaps, then re-submit it. */

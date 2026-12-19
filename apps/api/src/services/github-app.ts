@@ -371,8 +371,8 @@ export async function repoGit(env: Env, installationId: number | string) {
         return null;
       }
     },
-    blob: (repo: string, content: string) =>
-      gh<{ sha: string }>(token, `/repos/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify({ content, encoding: 'utf-8' }) }).then((r) => r.sha),
+    blob: (repo: string, content: string, encoding: 'utf-8' | 'base64' = 'utf-8') =>
+      gh<{ sha: string }>(token, `/repos/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify({ content, encoding }) }).then((r) => r.sha),
     /** Build a new tree from a base tree; entries with sha:null delete that path. */
     mkTree: (repo: string, baseTree: string, entries: { path: string; mode: string; type: 'blob'; sha?: string | null; content?: string }[]) =>
       gh<{ sha: string }>(token, `/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: baseTree, tree: entries }) }).then((r) => r.sha),
