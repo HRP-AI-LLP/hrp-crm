@@ -54,9 +54,9 @@ type ScannerRow = { id: string; provider: string; name: string; base_url: string
 const mask = (r: ScannerRow) => ({ id: r.id, provider: r.provider, name: r.name, baseUrl: r.base_url, projectKey: r.project_key, enabled: r.enabled, blocking: r.blocking, status: r.last_status, report: r.last_report, lastAt: r.last_at });
 
 export async function listScanners(ctx: RecordCtx, projectId: string) {
-  await projectAccess(ctx, projectId, 'view');
-  const rows = await ctx.tx.query<ScannerRow>(`select id, provider, name, base_url, project_key, enabled, blocking, last_status, last_report, last_at from code_scanners where tenant_id = $1 and project_id = $2 order by created_at`, [ctx.tenantId, projectId]);
-  return rows.map(mask);
+  const { level } = await projectAccess(ctx, projectId, 'view');
+  const rows = await ctx.tx.query<ScannerRow & { webhook_secret: string }>(`select id, provider, name, base_url, project_key, enabled, blocking, last_status, last_report, last_at, webhook_secret from code_scanners where tenant_id = $1 and project_id = $2 order by created_at`, [ctx.tenantId, projectId]);
+  return rows.map((r) => ({ ...mask(r), ...(level === 'manage' ? { webhookToken: r.webhook_secret } : {}) }));
 }
 
 export async function policy(ctx: RecordCtx, projectId: string) {
@@ -162,4 +162,20 @@ export async function evaluateGate(tx: Tx, tenantId: string, projectId: string, 
   const scanners = await tx.query<{ name: string; provider: string; last_status: string }>(`select name, provider, last_status from code_scanners where tenant_id = $1 and project_id = $2 and enabled and blocking`, [tenantId, projectId]);
   for (const sc of scanners) if (sc.last_status === 'failed') reasons.push(`${sc.name} (${sc.provider}) quality gate is failing.`);
   return { pass: reasons.length === 0, reasons };
+}
+
+/** Ingest a scanner webhook (server-to-server). Resolves the scanner by its webhook secret within the tenant. */
+export async function ingestScan(tx: Tx, tenantId: string, token: string, body: Record<string, unknown>): Promise<{ ok: boolean }> {
+  if (!/^[a-f0-9]{16,64}$/i.test(token)) return { ok: false };
+  const sc = await tx.one<{ id: string; provider: string }>(`select id, provider from code_scanners where tenant_id = $1 and webhook_secret = $2`, [tenantId, token]);
+  if (!sc) return { ok: false };
+  let status: 'passed' | 'failed' | 'error' = 'error';
+  const qg = (body.qualityGate as { status?: string } | undefined)?.status;
+  const raw = String(body.status ?? '').toLowerCase();
+  if (sc.provider === 'sonarqube' && qg) status = qg === 'OK' ? 'passed' : 'failed';
+  else if (['passed', 'success', 'ok', 'green'].includes(raw)) status = 'passed';
+  else if (['failed', 'fail', 'error', 'red'].includes(raw)) status = raw === 'error' ? 'error' : 'failed';
+  else if (qg) status = qg === 'OK' ? 'passed' : 'failed';
+  await tx.query(`update code_scanners set last_status = $3, last_report = $4, last_at = now() where tenant_id = $1 and id = $2`, [tenantId, sc.id, status, JSON.stringify(body).slice(0, 20000)]);
+  return { ok: true };
 }

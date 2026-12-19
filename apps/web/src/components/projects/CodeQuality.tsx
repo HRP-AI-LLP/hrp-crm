@@ -7,6 +7,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { del, get, patch, post, put } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { useToast } from '../ui';
 
 type Json = Record<string, any>;
@@ -17,6 +18,8 @@ const STATUS_CLS: Record<string, string> = { passed: 'good', failed: 'bad', erro
 export function CodeQuality({ id }: { id: string }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const { me } = useAuth();
+  const slug = (me as any)?.tenant?.slug ?? '';
   const q = useQuery({ queryKey: ['code-policy', id], queryFn: () => get<{ gate: Json; scanners: Json[]; canManage: boolean }>(`/api/v1/projects/${id}/code/policy`), retry: false });
   const refresh = () => qc.invalidateQueries({ queryKey: ['code-policy', id] });
 
@@ -66,6 +69,9 @@ export function CodeQuality({ id }: { id: string }) {
             {s.provider === 'sonarqube' && <button className="link-btn small" onClick={() => act(s.id, () => post(`/api/v1/projects/${id}/code/scanners/${s.id}/refresh`, {}), 'Refreshed')}>Refresh</button>}
             <button className="link-btn small" onClick={() => act(s.id, () => patch(`/api/v1/projects/${id}/code/scanners/${s.id}`, { blocking: !s.blocking }), 'Updated')}>{s.blocking ? 'Make advisory' : 'Make blocking'}</button>
             <button className="link-btn small" onClick={() => confirm(`Remove ${s.name}?`) && act(s.id, () => del(`/api/v1/projects/${id}/code/scanners/${s.id}`), 'Removed')}>Remove</button>
+            {s.webhookToken && (
+              <button className="link-btn small" title="Copy the webhook URL for this scanner" onClick={() => { const url = `${window.location.origin}/api/public/scan/${slug}/${s.webhookToken}`; navigator.clipboard?.writeText(url); toast('Webhook URL copied'); }}>Copy webhook URL</button>
+            )}
           </div>
         ))}
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>

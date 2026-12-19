@@ -17,6 +17,7 @@ import { getQuote, respondToQuote } from '../services/quotes';
 import { createRecord, type RecordCtx } from '../services/records';
 import { attachWorkerDomain, signInUrl, vanityEnabled, vanityHost } from '../services/domains';
 import { isAppHost, loadMeta, resolveTenant } from '../services/tenancy';
+import * as cq from '../services/code-quality';
 import { publicList as showcasePublicList, publicItem as showcasePublicItem, publicAsset as showcasePublicAsset } from '../services/showcase';
 import { noteReminder } from '../services/reminders';
 import { recordConsent } from '../services/privacy';
@@ -89,6 +90,13 @@ export const publicRoutes = new Hono<AppEnv>()
   .post('/signup', async () => {
     // invite-only product: no public sign-up / workspace creation
     throw new ApiError(403, 'signup_disabled', 'Workspace creation is by invitation only');
+  })
+  // scanner webhook (server-to-server): SonarQube/Snyk/etc. POST their result here
+  .post('/scan/:slug/:token', async (c) => {
+    const t = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.param('slug'));
+    const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+    const r = await c.var.db.tx({ tenantId: t.id }, (tx) => cq.ingestScan(tx, t.id, c.req.param('token'), body));
+    return c.json(r, r.ok ? 200 : 404);
   })
 
   // ---------------------------------------------------------------------------------------------
