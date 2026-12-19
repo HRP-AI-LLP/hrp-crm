@@ -11,6 +11,7 @@ import * as ps from '../services/product-studio';
 import * as sd from '../services/sdlc';
 import * as cc from '../services/cloud-connections';
 import * as acoder from '../services/ai-coder';
+import * as dep from '../services/deploy';
 import * as voice from '../services/voice';
 import { safeCtx } from './public';
 
@@ -73,6 +74,25 @@ export const sdlcRoutes = new Hono<AppEnv>()
     return c.json(await acoder.commit(c.var.db, c.env, scope(c), id(c)));
   })
   .post('/ai-coder/sessions/:id/discard', async (c) => c.json(await run(c, (ctx) => acoder.discard(ctx, id(c)))))
+  // deploy orchestration: pipeline choice, CI scaffolding, build/publish triggers
+  .get('/projects/:id/deploy/settings', async (c) => c.json(await run(c, (ctx) => dep.getSettings(ctx, id(c)), true)))
+  .put('/projects/:id/deploy/settings', async (c) => {
+    const b = dep.settingsSchema.parse(await c.req.json());
+    return c.json(await run(c, (ctx) => dep.setSettings(ctx, id(c), b)));
+  })
+  .post('/projects/:id/deploy/ci', async (c) => {
+    await run(c, (ctx) => dep.assertDeployManage(ctx, id(c)));
+    return c.json(await dep.scaffoldCi(c.var.db, c.env, scope(c), id(c)), 201);
+  })
+  .post('/projects/:id/deploy/run', async (c) => {
+    const b = dep.deploySchema.parse(await c.req.json());
+    await run(c, (ctx) => dep.assertDeployManage(ctx, id(c)));
+    return c.json(await dep.triggerDeploy(c.var.db, c.env, scope(c), id(c), b.target));
+  })
+  .get('/projects/:id/deploy/status', async (c) => {
+    await run(c, (ctx) => dep.assertDeployManage(ctx, id(c)));
+    return c.json(await dep.deployStatus(c.var.db, c.env, scope(c), id(c)));
+  })
   // voice models (Parth / assistant): configurable providers with multi-key fallback
   .get('/assistant/voice/registry', (c) => c.json(voice.voiceRegistry()))
   .get('/assistant/voice/providers', requireAdmin('metadata'), async (c) => c.json(await run(c, (ctx) => voice.listVoiceProviders(ctx), true)))

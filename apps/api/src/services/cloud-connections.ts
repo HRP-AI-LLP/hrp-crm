@@ -61,6 +61,10 @@ export const CLOUD_PROVIDERS: Record<string, { label: string; fields: Field[] }>
     { name: 'namespace_id', label: 'Namespace / group ID (blank = your namespace)' },
     { name: 'base_url', label: 'Base URL (self-managed)', placeholder: 'https://gitlab.com' },
   ] },
+  codemagic: { label: 'Codemagic (Flutter CI)', fields: [
+    { name: 'api_token', label: 'Codemagic API token', secret: true, required: true },
+    { name: 'app_id', label: 'Codemagic app ID' },
+  ] },
   google_play: { label: 'Google Play (Android)', fields: [
     { name: 'service_account_json', label: 'Play Console service-account key (JSON)', secret: true, required: true },
     { name: 'package_name', label: 'App package name', placeholder: 'in.hrpai.ludoverse' },

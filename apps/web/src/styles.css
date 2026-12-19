@@ -1989,3 +1989,7 @@ a.rc-ref:hover { border-color: var(--accent); }
 .sd-dl.add { background: color-mix(in srgb, #22c55e 14%, transparent); color: #15803d; }
 .sd-dl.del { background: color-mix(in srgb, #ef4444 14%, transparent); color: #b91c1c; }
 .sd-dl.ctx { color: var(--muted, #64748b); }
+
+/* ── Build & publish panel ─────────────────────────────────────────────── */
+.sd-deploy { margin-top: 12px; }
+.sd-deploy-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }

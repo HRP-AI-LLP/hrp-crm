@@ -473,6 +473,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
             {run.project_id && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
             {run.project_id && <AiCoderPanel projectId={run.project_id} canAct={!!data.canAct} />}
             {run.project_id && ['running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'planning'].includes(run.status) && <CloudTarget run={run} canAct={!!data.canAct} />}
+            {run.project_id && <DeployPanel projectId={run.project_id} canAct={!!data.canAct} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
               {data.canAct && pending.length > 0 && (
@@ -601,6 +602,52 @@ function PipelineFlow({ steps, status, current }: { steps: Json[]; status: strin
           <span className="small muted sd-inspect-hint">Hover a step to inspect it</span>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Build & publish: choose the pipeline, scaffold CI, and trigger web preview / store / local builds. */
+function DeployPanel({ projectId, canAct }: { projectId: string; canAct: boolean }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const settings = useQuery({ queryKey: ['deploy', projectId], queryFn: () => get<{ pipeline: string; previewUrl: string | null; pagesProject: string | null }>(`/api/v1/projects/${projectId}/deploy/settings`) });
+  const status = useQuery({ queryKey: ['deploy-status', projectId], queryFn: () => get<{ status: string | null; conclusion?: string | null; url?: string }>(`/api/v1/projects/${projectId}/deploy/status`), refetchInterval: 20000, enabled: canAct });
+  const [pipeline, setPipeline] = useState('github_actions');
+  const [pages, setPages] = useState('');
+  useEffect(() => { if (settings.data) { setPipeline(settings.data.pipeline); setPages(settings.data.pagesProject ?? ''); } }, [settings.data]);
+  const save = async () => { setBusy(true); try { await put(`/api/v1/projects/${projectId}/deploy/settings`, { pipeline, pagesProject: pages.trim() || null }); toast('Saved'); qc.invalidateQueries({ queryKey: ['deploy', projectId] }); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } };
+  const ci = async () => { setBusy(true); try { const r = await post<{ prUrl: string | null; files: string[] }>(`/api/v1/projects/${projectId}/deploy/ci`, {}); toast(r.prUrl ? 'CI files committed — review the PR' : 'CI files committed'); if (r.prUrl) window.open(r.prUrl, '_blank', 'noopener'); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } };
+  const deploy = async (target: string) => { setBusy(true); try { const r = await post<{ link?: string }>(`/api/v1/projects/${projectId}/deploy/run`, { target }); toast('Build started'); if (r.link) window.open(r.link, '_blank', 'noopener'); qc.invalidateQueries({ queryKey: ['deploy', projectId] }); qc.invalidateQueries({ queryKey: ['deploy-status', projectId] }); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); } };
+  const st = status.data;
+  return (
+    <div className="panel sd-deploy">
+      <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+        <h3 style={{ margin: 0 }}>Build &amp; publish</h3>
+        {st?.status && <span className={`sd-chip ${st.conclusion === 'success' ? 'approved' : st.conclusion === 'failure' ? 'failed' : 'running'}`}>{st.status === 'completed' ? (st.conclusion ?? 'done') : st.status}{st.url ? '' : ''}</span>}
+      </div>
+      {canAct ? (
+        <>
+          <div className="sd-deploy-row">
+            <label className="small muted">Pipeline</label>
+            <select value={pipeline} onChange={(e) => setPipeline(e.target.value)} disabled={busy}>
+              <option value="github_actions">GitHub Actions + fastlane</option>
+              <option value="codemagic">Codemagic</option>
+            </select>
+            <input value={pages} onChange={(e) => setPages(e.target.value)} placeholder="Cloudflare Pages project (for web preview)" style={{ flex: 1, minWidth: 160 }} disabled={busy} />
+            <button type="button" className="btn sm" disabled={busy} onClick={save}>Save</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={ci} title="Commit the CI workflow files to the repo (opens a PR)">Set up CI</button>
+          </div>
+          <div className="sd-deploy-row">
+            <button type="button" className="btn sm primary" disabled={busy} onClick={() => deploy('web_preview')}>▶ Web preview</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => deploy('android')}>Deploy → Google Play</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => deploy('ios')}>Deploy → App Store</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => deploy('local')} title="Build an APK you can install on your device">Build for local device</button>
+          </div>
+          {settings.data?.previewUrl && <p className="small">Web preview: <a href={settings.data.previewUrl} target="_blank" rel="noreferrer">{settings.data.previewUrl} →</a></p>}
+          <p className="small muted">Run “Set up CI” once and merge its PR, then add the repo secrets it lists. Store review (Apple/Google) still happens on their side.</p>
+        </>
+      ) : <p className="small muted">A project manager can configure builds and deploys.</p>}
     </div>
   );
 }

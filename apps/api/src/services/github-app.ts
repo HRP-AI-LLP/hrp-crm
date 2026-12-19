@@ -338,5 +338,15 @@ export async function repoGit(env: Env, installationId: number | string) {
       gh(token, `/repos/${repo}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha }) }),
     openPr: (repo: string, title: string, head: string, base: string, body: string) =>
       gh<{ html_url: string; number: number }>(token, `/repos/${repo}/pulls`, { method: 'POST', body: JSON.stringify({ title, head, base, body, maintainer_can_modify: true }) }),
+    /** Fire a workflow_dispatch (the workflow file must already exist on the default branch). */
+    dispatchWorkflow: (repo: string, workflowFile: string, ref: string, inputs: Record<string, string>) =>
+      gh(token, `/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`, { method: 'POST', body: JSON.stringify({ ref, inputs }) }),
+    /** The most recent run of a workflow, for status. */
+    latestRun: (repo: string, workflowFile: string) =>
+      gh<{ workflow_runs: { status: string; conclusion: string | null; html_url: string; created_at: string }[] }>(token, `/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/runs?per_page=1`).then((r) => r.workflow_runs?.[0] ?? null),
+    /** Does a file exist on a ref? */
+    exists: async (repo: string, path: string, ref: string) => {
+      try { await gh(token, `/repos/${repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${encodeURIComponent(ref)}`); return true; } catch { return false; }
+    },
   };
 }
