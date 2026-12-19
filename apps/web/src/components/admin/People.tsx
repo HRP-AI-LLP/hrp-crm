@@ -203,6 +203,9 @@ export function PeopleTab() {
                 <td>
                   {u.mfa_enabled ? <span className="chip good">2FA on</span> : <span className="muted small">Password only</span>}
                   {u.attributes?.assistantOff === true && <span className="chip" style={{ marginLeft: 4 }}>AI off</span>}
+                  {u.attributes?.aiAccess === true && <span className="chip" style={{ marginLeft: 4 }}>AI</span>}
+                  {u.attributes?.parthAccess === true && <span className="chip" style={{ marginLeft: 4 }}>Parth</span>}
+                  {u.attributes?.chatbotAccess === true && <span className="chip" style={{ marginLeft: 4 }}>Chatbot</span>}
                 </td>
                 <td style={{ width: 90 }}>
                   <button
@@ -233,6 +236,17 @@ export function PeopleTab() {
                           View as {u.full_name}
                         </button>
                       )}
+                      {u.status === 'active' && (([['aiAccess', 'built-in AI'], ['parthAccess', 'Parth'], ['chatbotAccess', 'chatbot']] as [string, string][]).map(([k, lbl]) => {
+                        const on = (u.attributes as Record<string, unknown> | undefined)?.[k] === true;
+                        return (
+                          <button key={k} role="menuitem" onClick={async () => {
+                            setMenu(null);
+                            await act(() => patch(`/api/admin/users/${u.id}`, { attributes: { ...((u.attributes as Record<string, unknown>) ?? {}), [k]: !on } }), on ? `Revoked ${lbl} access` : `Granted ${lbl} access`);
+                          }}>
+                            {on ? `Revoke ${lbl} access` : `Grant ${lbl} access`}
+                          </button>
+                        );
+                      }))}
                       {(u.status === 'profile' || u.status === 'invited') && (
                         <button role="menuitem" onClick={async () => {
                           setMenu(null);
