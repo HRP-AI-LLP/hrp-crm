@@ -73,6 +73,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
   const [it, setIt] = useState<Json>(item);
   const [busy, setBusy] = useState(false);
   const isProduct = it.kind === 'product';
+  const projects = useQuery({ queryKey: ['projects', 'all-list'], queryFn: () => get<Json[]>('/api/v1/projects?status=active'), enabled: !isProduct });
   const save = async (p: Json) => {
     setBusy(true);
     try { const next = await patch<Json>(`/api/v1/showcase/${it.id}`, p); setIt(next); onChange(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
@@ -122,6 +123,15 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
             <div style={{ flex: 1 }}>{field('client_name', 'Client name')}</div>
             <div style={{ flex: 1 }}>{field('outcome', 'Outcome / impact')}</div>
           </div>
+        )}
+        {!isProduct && (
+          <label className="stack" style={{ gap: 2 }}>
+            <span className="small muted">Link a project (optional — connects this portfolio entry to a real project)</span>
+            <select value={it.project_id ?? ''} disabled={!canManage} onChange={(e) => save({ projectId: e.target.value || null })}>
+              <option value="">— none —</option>
+              {(projects.data ?? []).map((pr) => <option key={pr.id} value={pr.id}>{pr.name ?? pr.project}</option>)}
+            </select>
+          </label>
         )}
         <div className="row" style={{ gap: 8 }}>
           <div style={{ flex: 1 }}>{field('demo_url', 'Demo URL')}</div>

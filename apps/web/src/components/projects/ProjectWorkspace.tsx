@@ -2193,6 +2193,12 @@ function Team({ id, data, manage }: { id: string; data: Json; manage: boolean })
       <p className="small muted" style={{ margin: 0 }}>
         Project manager: <b>{data.project.manager ?? '—'}</b> (the record owner). Managers plan the work and approve time; members work on tasks and log time; viewers only look.
       </p>
+      {manage && (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="small muted">Showcase this project:</span>
+          <button type="button" className="btn sm" onClick={async () => { const sItem = await act(() => post<Json>('/api/v1/showcase', { kind: 'client_project', name: (data.project.name as string) ?? 'Project', projectId: id, summary: (data.project.description as string) ?? null }), 'Added to the client portfolio'); if (sItem) window.open('/showcase', '_blank'); }}>Feature in client portfolio</button>
+        </div>
+      )}
       {manage && userAdmin && (
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <span className="small muted">Add a custom role:</span>
