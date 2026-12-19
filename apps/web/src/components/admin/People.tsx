@@ -206,6 +206,7 @@ export function PeopleTab() {
                   {u.attributes?.aiAccess === true && <span className="chip" style={{ marginLeft: 4 }}>AI</span>}
                   {u.attributes?.parthAccess === true && <span className="chip" style={{ marginLeft: 4 }}>Parth</span>}
                   {u.attributes?.chatbotAccess === true && <span className="chip" style={{ marginLeft: 4 }}>Chatbot</span>}
+                  {u.attributes?.canCreateProjects === true && <span className="chip" style={{ marginLeft: 4 }}>New projects</span>}
                 </td>
                 <td style={{ width: 90 }}>
                   <button
@@ -236,7 +237,7 @@ export function PeopleTab() {
                           View as {u.full_name}
                         </button>
                       )}
-                      {u.status === 'active' && (([['aiAccess', 'built-in AI'], ['parthAccess', 'Parth'], ['chatbotAccess', 'chatbot']] as [string, string][]).map(([k, lbl]) => {
+                      {u.status === 'active' && (([['aiAccess', 'built-in AI'], ['parthAccess', 'Parth'], ['chatbotAccess', 'chatbot'], ['canCreateProjects', 'project creation']] as [string, string][]).map(([k, lbl]) => {
                         const on = (u.attributes as Record<string, unknown> | undefined)?.[k] === true;
                         return (
                           <button key={k} role="menuitem" onClick={async () => {

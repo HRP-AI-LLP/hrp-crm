@@ -231,6 +231,8 @@ export async function loadPrincipal(env: Env, tx: Tx, tenant: TenantInfo, meta: 
   });
   // the tenant owner can never be locked out of setup
   if (user.is_owner) parsed.push({ objects: { '*': { read: 'all', create: true, update: 'all', delete: 'all' } }, admin: ['*'] });
+  // per-user grant: may create projects (and therefore reach the Projects area)
+  if ((user.attributes as { canCreateProjects?: boolean } | null | undefined)?.canCreateProjects === true) parsed.push({ objects: { project: { create: true } }, apps: ['projects'] });
 
   const teams = await tx.query<{ team_id: string; is_lead: boolean }>(
     `select tm.team_id, (t.lead_id = $2) as is_lead from team_members tm join teams t on t.tenant_id = tm.tenant_id and t.id = tm.team_id where tm.tenant_id = $1 and tm.user_id = $2

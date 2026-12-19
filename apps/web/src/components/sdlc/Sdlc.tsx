@@ -338,6 +338,8 @@ function PausedBanner({ id, run, steps, canAct }: { id: string; run: Json; steps
 }
 
 function RunView({ id, onBack }: { id: string; onBack: () => void }) {
+  const { me } = useAuth();
+  const isProjAdmin = !!me && hasAdmin(me.permissions, 'projects');
   const act = useAct();
   const { data, isLoading } = useQuery({
     queryKey: ['sdlc-run', id],
@@ -471,9 +473,9 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
           <>
             {['planning', 'running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <PipelineFlow steps={steps} status={run.status} current={current?.id} />}
             {run.project_id && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
-            {run.project_id && <AiCoderPanel projectId={run.project_id} canAct={!!data.canAct} />}
+            {run.project_id && isProjAdmin && <AiCoderPanel projectId={run.project_id} canAct={!!data.canAct} />}
             {run.project_id && ['running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'planning'].includes(run.status) && <CloudTarget run={run} canAct={!!data.canAct} />}
-            {run.project_id && <DeployPanel projectId={run.project_id} canAct={!!data.canAct} />}
+            {run.project_id && isProjAdmin && <DeployPanel projectId={run.project_id} canAct={!!data.canAct} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
               {data.canAct && pending.length > 0 && (
