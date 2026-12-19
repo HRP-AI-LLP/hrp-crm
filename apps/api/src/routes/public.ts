@@ -18,7 +18,6 @@ import { createRecord, type RecordCtx } from '../services/records';
 import { attachWorkerDomain, signInUrl, vanityEnabled, vanityHost } from '../services/domains';
 import { isAppHost, loadMeta, resolveTenant } from '../services/tenancy';
 import { publicList as showcasePublicList, publicItem as showcasePublicItem, publicAsset as showcasePublicAsset } from '../services/showcase';
-import { fileHeaders } from '../services/files';
 import { noteReminder } from '../services/reminders';
 import { recordConsent } from '../services/privacy';
 import { systemPrincipal } from '../services/worker';
