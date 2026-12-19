@@ -470,7 +470,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
         steps.length > 0 && (
           <>
             {['planning', 'running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'failed'].includes(run.status) && <PipelineFlow steps={steps} status={run.status} current={current?.id} />}
-            {(steps.some((s) => s.kind === 'code') || run.preview_url) && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
+            {run.project_id && <LivePreview run={run} steps={steps} canAct={!!data.canAct} />}
             {run.project_id && ['running', 'awaiting_review', 'awaiting_input', 'paused', 'done', 'planning'].includes(run.status) && <CloudTarget run={run} canAct={!!data.canAct} />}
           <div className="sd-run">
             <div className="sd-steps-wrap">
@@ -523,31 +523,83 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   );
 }
 
+const AGENT_ICON: Record<string, string> = {
+  ba: '📊', po: '📋', architect: '🏛️', ux: '🎨', security: '🛡️', qa: '🧪', devops: '⚙️', writer: '📝', pm: '📅',
+  developer: '💻', data_engineer: '🗄️', evaluator: '🔍', validator: '✔️', code_reviewer: '🔬', code_quality: '📐', system_tester: '🧩',
+};
+const STATUS_LABEL: Record<string, string> = {
+  pending: 'Queued', running: 'Working now', awaiting_review: 'Needs your review', awaiting_input: 'Needs your input',
+  approved: 'Approved', skipped: 'Skipped', failed: 'Failed', paused: 'Paused',
+};
+const stepVerb = (s: Json): string =>
+  s.kind === 'diagram' ? 'drawing the diagram' : s.kind === 'document' ? `writing the ${String(KIND_LABEL[s.kind] ?? 'document').toLowerCase()}`
+  : s.kind === 'backlog' ? 'building the backlog' : s.kind === 'test_cases' ? 'writing the test cases'
+  : s.kind === 'review' ? 'reviewing the work' : s.kind === 'code' ? 'writing the code' : 'working on it';
+const stepDoing = (s: Json): string =>
+  s.status === 'running' ? `Working on this now — ${stepVerb(s)}.`
+  : s.status === 'approved' ? 'Done and approved.'
+  : s.status === 'awaiting_review' ? 'Finished — waiting for your review.'
+  : s.status === 'awaiting_input' ? 'Paused — waiting for your answers.'
+  : s.status === 'failed' ? 'Hit a problem — you can reassign or retry it.'
+  : s.status === 'skipped' ? 'Skipped.' : 'Queued — will start when earlier steps finish.';
+
 function PipelineFlow({ steps, status, current }: { steps: Json[]; status: string; current?: string }) {
   const done = steps.filter((s) => ['approved', 'skipped'].includes(s.status)).length;
   const pct = steps.length ? Math.round((done / steps.length) * 100) : 0;
   const live = status === 'running' || status === 'planning';
+  const activeStep = steps.find((s) => s.id === current || s.status === 'running') ?? null;
+  const [hoverId, setHoverId] = useState<string | null>(null);
+  const shown = steps.find((s) => s.id === hoverId) ?? activeStep ?? null;
   return (
-    <div className={`sd-flow ${live ? 'live' : ''}`} aria-label={`Delivery pipeline: ${done} of ${steps.length} steps complete`}>
-      <div className="sd-flow-head">
+    <div className={`sd-space ${live ? 'live' : ''}`} aria-label={`Delivery pipeline: ${done} of ${steps.length} steps complete`}>
+      <div className="sd-space-head">
         <span className="sd-flow-title">{live ? 'Delivery in motion' : status === 'done' ? 'Delivered' : 'Delivery pipeline'}</span>
-        <span className="sd-flow-bar"><i style={{ width: `${pct}%` }} /></span>
+        <span className="sd-space-bar"><i style={{ width: `${pct}%` }} /></span>
         <span className="muted small">{done}/{steps.length}</span>
       </div>
-      <div className="sd-flow-track">
-        {steps.map((s, i) => {
-          const prevDone = i > 0 && ['approved', 'skipped'].includes(steps[i - 1]!.status);
-          const isCur = s.id === current || s.status === 'running';
-          return (
-            <div key={s.id} className={`sd-fnode-wrap ${i > 0 ? 'has-link' : ''} ${prevDone ? 'linked' : ''} ${isCur ? 'curlink' : ''}`}>
-              <div className={`sd-fnode ${s.status} ${isCur ? 'cur' : ''}`} title={`${s.title} — ${agentLabel(s.agent)} · ${KIND_LABEL[s.kind] ?? s.kind}`}>
-                <span className="sd-fnode-ico" aria-hidden>{s.status === 'approved' ? '✓' : s.status === 'failed' ? '!' : KIND_ICON[s.kind] ?? '•'}</span>
+      <div className="sd-scene">
+        <div className="sd-floor" aria-hidden />
+        <div className="sd-rail">
+          {steps.map((s, i) => {
+            const prevDone = i > 0 && ['approved', 'skipped'].includes(steps[i - 1]!.status);
+            const isCur = s.id === current || s.status === 'running';
+            return (
+              <div key={s.id} className="sd-cell" style={{ ['--d' as string]: `${i * 60}ms` }}>
+                {i > 0 && <span className={`sd-wire ${prevDone ? 'done' : ''} ${isCur ? 'active' : ''}`} aria-hidden />}
+                <button
+                  type="button"
+                  className={`sd-pod ${s.status} ${isCur ? 'cur' : ''} ${hoverId === s.id ? 'hov' : ''}`}
+                  title={`${s.title} — ${agentLabel(s.agent)} · ${KIND_LABEL[s.kind] ?? s.kind}`}
+                  onMouseEnter={() => setHoverId(s.id)}
+                  onFocus={() => setHoverId(s.id)}
+                  onMouseLeave={() => setHoverId((h) => (h === s.id ? null : h))}
+                  onBlur={() => setHoverId((h) => (h === s.id ? null : h))}
+                  aria-label={`${s.title} — ${agentLabel(s.agent)}, ${KIND_LABEL[s.kind] ?? s.kind}, ${STATUS_LABEL[s.status] ?? s.status}`}
+                >
+                  <span className="sd-pod-ico" aria-hidden>{s.status === 'approved' ? '✓' : s.status === 'failed' ? '!' : AGENT_ICON[s.agent] ?? KIND_ICON[s.kind] ?? '•'}</span>
+                  {isCur && <span className="sd-pod-halo" aria-hidden />}
+                </button>
+                <span className="sd-pod-cap">{agentLabel(s.agent).split(' ')[0]}</span>
               </div>
-              <span className="sd-fnode-cap">{agentLabel(s.agent).split(' ')[0]}</span>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
+      {shown && (
+        <div className="sd-inspect" role="status" aria-live="polite">
+          <span className="sd-inspect-ico" aria-hidden>{AGENT_ICON[shown.agent] ?? KIND_ICON[shown.kind] ?? '•'}</span>
+          <div className="sd-inspect-body">
+            <div className="sd-inspect-top">
+              <b>{shown.title}</b>
+              <span className={`sd-chip ${shown.status}`}>{STATUS_LABEL[shown.status] ?? shown.status}</span>
+            </div>
+            <div className="small muted">{agentLabel(shown.agent)} · {KIND_LABEL[shown.kind] ?? shown.kind}</div>
+            <div className="sd-inspect-doing">{stepDoing(shown)}</div>
+            {shown.instructions ? <div className="sd-inspect-focus">{String(shown.instructions).slice(0, 260)}</div> : null}
+          </div>
+          <span className="small muted sd-inspect-hint">Hover a step to inspect it</span>
+        </div>
+      )}
     </div>
   );
 }

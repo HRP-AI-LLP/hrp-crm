@@ -61,6 +61,22 @@ export const CLOUD_PROVIDERS: Record<string, { label: string; fields: Field[] }>
     { name: 'namespace_id', label: 'Namespace / group ID (blank = your namespace)' },
     { name: 'base_url', label: 'Base URL (self-managed)', placeholder: 'https://gitlab.com' },
   ] },
+  google_play: { label: 'Google Play (Android)', fields: [
+    { name: 'service_account_json', label: 'Play Console service-account key (JSON)', secret: true, required: true },
+    { name: 'package_name', label: 'App package name', placeholder: 'in.hrpai.ludoverse' },
+    { name: 'track', label: 'Release track', placeholder: 'internal / alpha / beta / production' },
+  ] },
+  app_store: { label: 'Apple App Store (iOS)', fields: [
+    { name: 'issuer_id', label: 'App Store Connect issuer ID', required: true },
+    { name: 'key_id', label: 'API key ID', required: true },
+    { name: 'private_key', label: 'App Store Connect API key (.p8)', secret: true, required: true },
+    { name: 'bundle_id', label: 'App bundle ID', placeholder: 'in.hrpai.ludoverse' },
+  ] },
+  local: { label: 'Local machine (run & verify)', fields: [
+    { name: 'url', label: 'Local app URL', placeholder: 'http://localhost:5173 / exp://…' },
+    { name: 'run_command', label: 'Run command', placeholder: 'pnpm dev / npx expo start' },
+    { name: 'platform', label: 'Platform', placeholder: 'android / ios / web' },
+  ] },
   other: { label: 'Other / custom', fields: [
     { name: 'endpoint', label: 'API endpoint' },
     { name: 'token', label: 'Token / key', secret: true },

@@ -1328,7 +1328,7 @@ async function aiClarify(ai: AiCtx, goal: string, s: Record<string, any>, contex
     `You are about to produce this step: "${s.title}" (${kindLabel}).
 Overall goal: ${goal}
 ${s.instructions ? `Focus for this step: ${s.instructions}\n` : ''}${context ? `<context>\n${context}\n</context>\n` : ''}
-Before you write, ALWAYS confirm your understanding with the person first — the way a careful consultant checks scope before starting, and the way a good assistant asks a few clarifying questions before doing a task. Ask 2 to 5 genuinely useful questions: scope choices, ambiguous terms, which option they want, priorities, and the key assumptions you would otherwise make. Do not ask something the context already answers plainly, but it is better to confirm an assumption than to guess silently.
+Before you write, ALWAYS confirm your understanding with the person first — the way a careful consultant checks scope before starting, and the way a good assistant asks a few clarifying questions before doing a task. Ask 2 to 5 genuinely useful questions: scope choices, ambiguous terms, which option they want, priorities, and the key assumptions you would otherwise make. Do not ask something the context already answers plainly, but it is better to confirm an assumption than to guess silently. If the context lists a linked code repository, the code is already available to you — NEVER ask how to access, obtain, paste, upload or share it; just read it from the linked repository.
 Choose the best input type for each question:
 - "single": the person picks ONE option (radio buttons) — use for either/or and which-one choices.
 - "multi": the person picks ONE OR MORE options (checkboxes) — use for "select all that apply".
@@ -1338,10 +1338,13 @@ Reply with JSON only: {"questions":[{"q":"…","type":"single","options":["…",
     { json: true, maxTokens: 1500, task: 'sdlc_clarify' },
   );
   const raw = extractJson(text) as { questions?: unknown };
+  const hasRepo = /Linked code repositories/.test(context);
+  const asksForCode = (q: string) => /(how|where).*(access|get|obtain|provide|share|upload|paste).*(code|repo|repository|source)|paste or upload|share a (git|repo)|git repo link|work from my description/i.test(q);
   const out = Array.isArray(raw.questions)
     ? raw.questions.flatMap((x: any): ClarifyQ[] => {
         const q = typeof x?.q === 'string' ? x.q.trim() : '';
         if (!q) return [];
+        if (hasRepo && asksForCode(q)) return []; // repo already linked — don't ask how to get the code
         const options = Array.isArray(x?.options) ? x.options.filter((o: any) => typeof o === 'string' && o.trim()).map((o: string) => o.trim().slice(0, 240)).slice(0, 4) : [];
         const t: ClarifyQ['type'] = x?.type === 'multi' ? 'multi' : x?.type === 'text' ? 'text' : 'single';
         const type: ClarifyQ['type'] = options.length ? (t === 'text' ? 'single' : t) : 'text';
@@ -1359,6 +1362,9 @@ async function contextFor(tx: Tx, tenantId: string, run: Run, before: number) {
     const p = await tx.one<Record<string, any>>(`select name, description, work_key, ai_rules from projects where tenant_id = $1 and id = $2`, [tenantId, run.project_id]);
     if (p) parts.push(`Project: ${p.name}${p.work_key ? ` (${p.work_key})` : ''}${p.description ? `\n${String(p.description).slice(0, 3000)}` : ''}`);
     if (p?.ai_rules) parts.push(`Rules for this project — follow every one of them, and say so where a document depends on one:\n${String(p.ai_rules).slice(0, 12000)}`);
+    // linked code repositories — the coding agent already has the code, so no agent should ask how to get it
+    const repos = await tx.query<{ provider: string; repo: string; default_branch: string }>(`select provider, repo, default_branch from project_repos where tenant_id = $1 and project_id = $2`, [tenantId, run.project_id]);
+    if (repos.length) parts.push(`Linked code repositories (the project's code is ALREADY connected and accessible to the coding agent — read it from here; never ask the person how to obtain, paste, upload or share the code): ${repos.map((r) => `${r.repo} [${r.provider}${r.default_branch ? `, default branch ${r.default_branch}` : ''}]`).join('; ')}`);
     // the requirements register: the agreed, deduplicated source of truth, ahead of raw sources
     const reg = await (await import('./requirements')).requirementsForAi(tx, tenantId, run.project_id, 8000).catch(() => '');
     if (reg) parts.push(reg);
