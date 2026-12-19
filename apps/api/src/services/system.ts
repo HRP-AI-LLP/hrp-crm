@@ -1,4 +1,4 @@
-import { mergePermissions } from '@synapse/shared';
+import { hasAdmin, mergePermissions } from '@synapse/shared';
 import type { Principal } from '../env';
 import type { Env, TenantInfo } from '../env';
 import type { Tx } from '../lib/db';
@@ -32,4 +32,18 @@ export async function systemCtxFor(env: Env, tx: Tx, tenantId: string): Promise<
   const meta = await loadMeta(env, tx, { id: t.id, slug: t.slug, name: t.name, status: t.status, metaVersion: t.meta_version });
   const owner = await tx.one<{ id: string }>(`select id from users where tenant_id = $1 and is_owner limit 1`, [tenantId]);
   return { tx, meta, tenantId, principal: systemPrincipal(owner?.id ?? null, meta.objects.map((o) => o.key)) };
+}
+
+/** Has the caller been granted built-in (workspace / platform) AI? Admins always; others by grant. */
+export function aiAllowed(principal: Principal): boolean {
+  return !!principal.user.isOwner || hasAdmin(principal.permissions, 'users') || (principal.user.attributes as { aiAccess?: boolean } | undefined)?.aiAccess === true;
+}
+
+/** May the caller use the knowledge-base chatbot? Admins and AI-granted users, external client-portal
+ *  users and chartered accountants (exempt by default), or anyone an admin granted (attributes.chatbotAccess). */
+export function chatbotAllowed(principal: Principal): boolean {
+  if (aiAllowed(principal)) return true;
+  if (principal.portal) return true;
+  if (principal.user.roles?.includes('chartered_accountant')) return true;
+  return (principal.user.attributes as { chatbotAccess?: boolean } | undefined)?.chatbotAccess === true;
 }

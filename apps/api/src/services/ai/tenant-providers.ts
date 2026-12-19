@@ -103,6 +103,22 @@ export async function loadTenantProviders(env: Env, tx: Tx, tenantId: string): P
   return out;
 }
 
+export async function loadUserProviders(env: Env, tx: Tx, tenantId: string, userId: string): Promise<TenantProviderConfig[]> {
+  if (!env.DATA_ENCRYPTION_KEY) return [];
+  const rows = await tx.query<Row>(
+    `select id, provider, model, base_url, secret_ciphertext, allow_pii from user_ai_providers
+      where tenant_id = $1 and user_id = $2 and is_enabled order by priority, created_at`,
+    [tenantId, userId],
+  );
+  const out: TenantProviderConfig[] = [];
+  for (const r of rows) {
+    try {
+      out.push({ id: r.id, provider: r.provider, model: r.model, baseUrl: r.base_url, apiKey: await decryptSecret(env.DATA_ENCRYPTION_KEY, r.secret_ciphertext, tenantId), allowPii: r.allow_pii });
+    } catch { /* key rotated/tampered: skip */ }
+  }
+  return out;
+}
+
 export async function tenantAiSettings(tx: Tx, tenantId: string): Promise<{ platformFallback: boolean; routes: Record<string, string> }> {
   const r = await tx.one<{ settings: { ai?: { platformFallback?: boolean; routes?: Record<string, string> } } }>(`select settings from tenants where id = $1`, [tenantId]);
   return { platformFallback: r?.settings?.ai?.platformFallback !== false, routes: r?.settings?.ai?.routes ?? {} };

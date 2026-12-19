@@ -8,6 +8,7 @@ import { PrivacyTab } from '../components/admin/PrivacyAdmin';
 import { SolutionsPanel } from '../components/admin/SolutionsAdmin';
 import { AgentsAdmin, CompetitorsAdmin } from '../components/admin/IntelAdmin';
 import { VoiceModelsTab } from '../components/admin/VoiceModels';
+import { MyAiProvidersTab } from '../components/admin/MyAiProviders';
 import { QuickReplies, TemplatesModal } from '../components/admin/WhatsAppAdmin';
 import { ChannelActions, ChannelStatus } from '../components/admin/ChannelManage';
 import { useOAuthReturn } from '../lib/oauthReturn';
@@ -61,6 +62,7 @@ const GROUPS: [string, [string, string, string][]][] = [
     ['agents', 'AI agents', 'ai'],
     ['competitors', 'Competitors', 'ai'],
     ['voice', 'Voice models', 'ai'],
+    ['my-ai', 'My AI providers', '*'],
   ]],
   ['Connect', [
     ['guides', 'Setup guides', '*'],
@@ -161,6 +163,7 @@ export function SettingsPage() {
           {tab === 'ai' && <AiModelsTab />}
           {tab === 'agents' && <AgentsAdmin />}
           {tab === 'voice' && <VoiceModelsTab />}
+          {tab === 'my-ai' && <MyAiProvidersTab />}
           {tab === 'competitors' && <CompetitorsAdmin />}
           {tab === 'workflows' && <AutomationsTab />}
           {tab === 'routing' && <RoutingTab />}

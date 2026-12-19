@@ -284,6 +284,18 @@ export function tenantProvider(cfg: TenantProviderConfig): Provider {
   return { name: `tenant:${cfg.id}`, kind: cfg.provider, model: cfg.model, available: true, allowPii: cfg.allowPii, tenantOwned: true, call };
 }
 
+export function userProvider(cfg: TenantProviderConfig): Provider {
+  const d = TENANT_PROVIDER_DEFAULTS[cfg.provider];
+  let call: Provider['call'];
+  switch (cfg.provider) {
+    case 'anthropic': call = anthropic(cfg.apiKey, cfg.model); break;
+    case 'gemini': call = gemini(cfg.apiKey, cfg.model); break;
+    case 'openrouter': call = openAiCompatible(d.baseUrl!, cfg.apiKey, cfg.model, { 'x-title': 'SanchalanOS' }); break;
+    default: call = openAiCompatible(cfg.baseUrl ?? d.baseUrl ?? '', cfg.apiKey, cfg.model);
+  }
+  return { name: `user:${cfg.id}`, kind: cfg.provider, model: cfg.model, available: true, allowPii: cfg.allowPii, tenantOwned: false, call };
+}
+
 export function availableProviders(env: Env, containsPii: boolean): string[] {
   return platformProviders(env)
     .filter((p) => p.available && (!containsPii || p.allowPii))

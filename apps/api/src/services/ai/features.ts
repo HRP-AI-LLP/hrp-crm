@@ -7,9 +7,9 @@ import { type TenantMeta, MODULES, storageFor } from '@synapse/shared';
 import { z } from 'zod';
 import type { Env } from '../../env';
 import type { Db, Tx } from '../../lib/db';
-import { notFound, tooMany } from '../../lib/errors';
-import { type AttemptLog, AiUnavailableError, type ChatMessage, type ChatRequest, chatWith, embed, extractJson, platformProviders, type Provider, tenantProvider } from './router';
-import { loadTenantProviders, tenantAiSettings } from './tenant-providers';
+import { notFound, tooMany, forbidden } from '../../lib/errors';
+import { type AttemptLog, AiUnavailableError, type ChatMessage, type ChatRequest, chatWith, embed, extractJson, platformProviders, type Provider, tenantProvider, userProvider } from './router';
+import { loadTenantProviders, loadUserProviders, tenantAiSettings } from './tenant-providers';
 import { meter } from '../../lib/meter';
 
 export interface AiCtx {
@@ -19,6 +19,10 @@ export interface AiCtx {
   userId: string | null;
   requestId?: string;
   meta: TenantMeta;
+  /** When false, the caller has NOT been granted built-in (workspace/platform) AI by an admin:
+   *  only their own user_ai_providers are used, and if they have none the call is refused. Undefined
+   *  (the default) keeps built-in access — so system/unscoped callers are unaffected. */
+  builtinAi?: boolean;
   /** Background/automated runs (e.g. AI delivery) are metered but exempt from the per-person daily cap,
    *  which is meant for interactive chat — a single multi-step run can legitimately far exceed it. */
   uncapped?: boolean;
@@ -74,10 +78,16 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
     const i = own.findIndex((p) => p.id === pinnedId);
     if (i > 0) ownOrdered = [own[i]!, ...own.slice(0, i), ...own.slice(i + 1)];
   }
-  const list: Provider[] = ownOrdered.map(tenantProvider);
-  if (settings.platformFallback && platformQuotaLeft) list.push(...platformProviders(ctx.env));
-  if (!list.length) {
-    if (!platformQuotaLeft) throw tooMany('Daily AI limit reached for this workspace. Add your own model API key in Settings → AI models to keep going.');
+  let list: Provider[];
+  if (ctx.builtinAi === false) {
+    // not granted built-in AI: use only the caller's own providers; refuse if they have none
+    const mine = ctx.userId ? await ctx.db.tx(scope(ctx, true), (tx) => loadUserProviders(ctx.env, tx, ctx.tenantId, ctx.userId!)) : [];
+    if (!mine.length) throw forbidden('You do not have access to the workspace AI. Add your own AI provider in Settings → My AI providers, or ask an admin to grant you access.');
+    list = mine.map(userProvider);
+  } else {
+    list = ownOrdered.map(tenantProvider);
+    if (settings.platformFallback && platformQuotaLeft) list.push(...platformProviders(ctx.env));
+    if (!list.length && !platformQuotaLeft) throw tooMany('Daily AI limit reached for this workspace. Add your own model API key in Settings → AI models to keep going.');
   }
   const attempts: AttemptLog[] = [];
   try {

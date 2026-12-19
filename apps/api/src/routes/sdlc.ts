@@ -14,6 +14,7 @@ import * as acoder from '../services/ai-coder';
 import * as dep from '../services/deploy';
 import * as voice from '../services/voice';
 import { safeCtx } from './public';
+import { aiAllowed } from '../services/system';
 
 const uuid = z.string().uuid();
 const id = (c: { req: { param: (k: string) => string } }, k = 'id') => {
@@ -24,7 +25,7 @@ const id = (c: { req: { param: (k: string) => string } }, k = 'id') => {
 function run<T>(c: Context<AppEnv>, fn: (ctx: RecordCtx) => Promise<T>, readOnly = false) {
   return c.var.db.tx(scope(c, readOnly), (tx) => fn({ tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id }));
 }
-const ai = (c: Context<AppEnv>): AiCtx => ({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, meta: c.var.meta, requestId: c.var.requestId });
+const ai = (c: Context<AppEnv>): AiCtx => ({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, meta: c.var.meta, requestId: c.var.requestId, builtinAi: aiAllowed(c.var.principal) });
 const advance = (c: Context<AppEnv>, runId: string) => enqueue(c.env, safeCtx(c), [{ type: 'sdlc.advance', tenantId: c.var.tenant.id, runId }]);
 
 export const sdlcRoutes = new Hono<AppEnv>()
