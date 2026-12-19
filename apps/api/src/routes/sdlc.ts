@@ -12,6 +12,7 @@ import * as sd from '../services/sdlc';
 import * as cc from '../services/cloud-connections';
 import * as acoder from '../services/ai-coder';
 import * as dep from '../services/deploy';
+import * as pl from '../services/pipeline';
 import * as voice from '../services/voice';
 import { safeCtx } from './public';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
@@ -88,12 +89,26 @@ export const sdlcRoutes = new Hono<AppEnv>()
   .post('/projects/:id/deploy/run', async (c) => {
     const b = dep.deploySchema.parse(await c.req.json());
     await run(c, (ctx) => dep.assertDeployManage(ctx, id(c)));
-    return c.json(await dep.triggerDeploy(c.var.db, c.env, scope(c), id(c), b.target));
+    const out = await dep.triggerDeploy(c.var.db, c.env, scope(c), id(c), b.target);
+    await run(c, (ctx) => pl.startRun(ctx, id(c), { environment: b.target, trigger: 'deploy' })).catch(() => undefined);
+    return c.json(out);
   })
   .get('/projects/:id/deploy/status', async (c) => {
     await run(c, (ctx) => dep.assertDeployManage(ctx, id(c)));
     return c.json(await dep.deployStatus(c.var.db, c.env, scope(c), id(c)));
   })
+  // CI/CD pipelines (Jenkins-style): environments, runs, per-stage status
+  .get('/projects/:id/pipeline/config', async (c) => c.json(await run(c, (ctx) => pl.getConfig(ctx, id(c)), true)))
+  .put('/projects/:id/pipeline/config', async (c) => { const b = pl.configSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.setConfig(ctx, id(c), b))); })
+  .get('/projects/:id/pipeline/environments', async (c) => c.json({ items: await run(c, (ctx) => pl.listEnvironments(ctx, id(c)), true) }))
+  .post('/projects/:id/pipeline/environments', async (c) => { const b = pl.envSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.saveEnvironment(ctx, id(c), null, b)), 201); })
+  .patch('/projects/:id/pipeline/environments/:eid', async (c) => { const b = pl.envSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.saveEnvironment(ctx, id(c), id(c, 'eid'), b))); })
+  .delete('/projects/:id/pipeline/environments/:eid', async (c) => c.json(await run(c, (ctx) => pl.deleteEnvironment(ctx, id(c), id(c, 'eid')))))
+  .get('/projects/:id/pipeline/runs', async (c) => c.json({ items: await run(c, (ctx) => pl.listRuns(ctx, id(c)), true) }))
+  .post('/projects/:id/pipeline/runs', async (c) => { const b = pl.startSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.startRun(ctx, id(c), b)), 201); })
+  .get('/projects/:id/pipeline/runs/:rid', async (c) => c.json(await run(c, (ctx) => pl.getRun(ctx, id(c), id(c, 'rid')), true)))
+  .post('/projects/:id/pipeline/runs/:rid/stage', async (c) => { const b = pl.stageSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.updateStage(ctx, id(c), id(c, 'rid'), b))); })
+  .post('/projects/:id/pipeline/runs/:rid/cancel', async (c) => c.json(await run(c, (ctx) => pl.cancelRun(ctx, id(c), id(c, 'rid')))))
   // voice models (Parth / assistant): configurable providers with multi-key fallback
   .get('/assistant/voice/registry', (c) => c.json(voice.voiceRegistry()))
   .get('/assistant/voice/providers', requireAdmin('metadata'), async (c) => c.json(await run(c, (ctx) => voice.listVoiceProviders(ctx), true)))

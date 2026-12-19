@@ -29,6 +29,7 @@ import { RolePermissionsButton } from './RolePermissions';
 import { RepoDownload } from './RepoDownload';
 import { CodeReviews } from './CodeReviews';
 import { CodeQuality } from './CodeQuality';
+import { Pipeline } from './Pipeline';
 import { WorkItemModal } from './WorkItem';
 import { MilestoneMoney } from './MilestoneMoney';
 
@@ -133,6 +134,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
             <RepoDownload id={id} caps={(data.caps as string[]) ?? []} manage={manage} />
             {manage && <CodeQuality id={id} />}
             <CodeReviews id={id} />
+            <Pipeline id={id} manage={manage} />
             <CodingAgent id={id} manage={manage} />
           </>
         )}
