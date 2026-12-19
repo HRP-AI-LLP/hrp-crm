@@ -26,6 +26,7 @@ import { BoardsTab, DashboardsTab, HierarchyTab, QueriesView, TestsTab, WorkSetu
 import { AutomationTab, useLiveWork } from './WorkPlus';
 import { WebsiteTab } from './WebsiteTab';
 import { RolePermissionsButton } from './RolePermissions';
+import { RepoDownload } from './RepoDownload';
 import { WorkItemModal } from './WorkItem';
 import { MilestoneMoney } from './MilestoneMoney';
 
@@ -125,7 +126,12 @@ export function ProjectWorkspace({ id }: { id: string }) {
         {tab === 'whatsapp' && <ProjectChats id={id} />}
         {tab === 'docs' && <ProjectDocs projectId={id} />}
         {tab === 'clientqa' && <ClientQA id={id} member={member} />}
-        {tab === 'agent' && <CodingAgent id={id} manage={manage} />}
+        {tab === 'agent' && (
+          <>
+            <RepoDownload id={id} caps={(data.caps as string[]) ?? []} manage={manage} />
+            <CodingAgent id={id} manage={manage} />
+          </>
+        )}
         {tab === 'rules' && <ProjectRules id={id} />}
         {tab === 'website' && <WebsiteTab id={id} member={member} manage={manage} onOpenAgent={() => setTab('agent')} />}
         {tab === 'requirements' && <Requirements id={id} member={member} />}

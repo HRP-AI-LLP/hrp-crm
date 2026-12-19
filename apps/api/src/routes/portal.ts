@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { REFRESH_TTL_SECONDS } from '../lib/jwt';
 import { ApiError } from '../lib/errors';
 import type { AppEnv } from '../env';
-import { notFound, unauthorized } from '../lib/errors';
+import { forbidden, notFound, unauthorized } from '../lib/errors';
 import { scope } from '../middleware';
 import type { RecordCtx } from '../services/records';
 import { addProjectClient, invitePortalUser, listPortalUsers, listProjectClients, logClientActivity, portalCreateTicket, portalDocuments, portalFromToken, portalFileUrl, portalInvoice, portalInvoices, portalLogin, portalLogout, portalMe, portalMfaDisable, portalMfaEnable, portalMfaSetup, portalOrder, portalOrders, portalProjects, portalRefresh, portalSetPassword, portalTicket, portalTickets, reinviteProjectClient, removeProjectClient, resetPortalUser, setProjectClientRole, setPortalUserStatus } from '../services/portal';
@@ -23,6 +23,7 @@ import type { PortalPrincipal } from '../services/portal';
 import type { Tx } from '../lib/db';
 import { actionEmail, appOrigin, mailerConfigured, sendPlatformMail } from '../services/mailer';
 import { signedFileUrl } from '../services/files';
+import * as ghapp from '../services/github-app';
 
 const uuid = z.string().uuid();
 const clientIp = (c: { req: { header(n: string): string | undefined } }) => c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
@@ -205,6 +206,20 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
     const fid = await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => pp.portalReleaseFile(tx, portalOf(c), pid, fileId));
     void c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => logClientActivity(tx, c.var.tenant.id, portalOf(c).portalUserId, 'download', 'release_artifact', fid)).catch(() => {});
     return c.json({ url: await signedFileUrl(c.env, c.var.tenant.id, fid, false) });
+  })
+  /* source code as a zip deliverable — only when the project allows client code download */
+  .get('/portal/projects/:id/code.zip', async (c) => {
+    const pid = c.req.param('id');
+    if (!uuid.safeParse(pid).success) throw notFound();
+    const ref = c.req.query('ref') || undefined;
+    const out = await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, async (tx) => {
+      await pp.portalProjectOne(tx, portalOf(c), pid); // asserts this client is on the project (throws otherwise)
+      const pr = await tx.one<{ on: boolean | null }>(`select (custom->>'clientCode')::boolean as on from projects where tenant_id = $1 and id = $2`, [c.var.tenant.id, pid]);
+      if (!pr?.on) throw forbidden('Code download is not enabled for this project. Ask your delivery team.');
+      return ghapp.fetchRepoZip(c.env, tx, c.var.tenant.id, pid, { ref });
+    });
+    void c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => logClientActivity(tx, c.var.tenant.id, portalOf(c).portalUserId, 'download', 'code_zip', pid)).catch(() => {});
+    return new Response(out.bytes, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${out.filename}"` } });
   })
   /* client posts a query / feedback / support request; staff get a nudge */
   .post('/portal/projects/:id/queries', async (c) => {

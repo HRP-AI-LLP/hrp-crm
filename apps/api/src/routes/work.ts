@@ -302,6 +302,16 @@ export const workRoutes = new Hono<AppEnv>()
   .post('/projects/:id/work/repos/:rid/rotate', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => cp.rotateRepoToken(rctx(c, tx), id(c), id(c, 'rid')))))
   .delete('/projects/:id/work/repos/:rid', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => cp.removeRepo(rctx(c, tx), id(c), id(c, 'rid')))))
   .get('/projects/:id/work/repos/:rid/setup', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => cp.setupFiles(rctx(c, tx), id(c), id(c, 'rid'), base(c)))))
+  // download the code (deliverable) — gated by the repo.download capability
+  .get('/projects/:id/repo/refs', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => ghapp.repoRefs(rctx(c, tx), c.env, id(c), c.req.query('repoId') || undefined))))
+  .get('/projects/:id/repo/archive', async (c) => {
+    const out = await c.var.db.tx(scope(c, true), (tx) => ghapp.repoArchive(rctx(c, tx), c.env, id(c), { repoId: c.req.query('repoId') || undefined, ref: c.req.query('ref') || undefined }));
+    return new Response(out.bytes, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${out.filename}"` } });
+  })
+  .put('/projects/:id/repo/client-download', async (c) => {
+    const b = z.object({ enabled: z.boolean() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => cp.setClientDownload(rctx(c, tx), id(c), b.enabled)));
+  })
   .post('/projects/:id/work/code-events/:eid/resolve', async (c) => {
     const b = z.object({ key: z.string().trim().max(24).nullish(), create: z.boolean().optional() }).refine((x) => !!x.key || x.create, 'Give a key or ask to create an item').parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => cp.resolveMissing(rctx(c, tx), c.env, id(c), id(c, 'eid'), b)));

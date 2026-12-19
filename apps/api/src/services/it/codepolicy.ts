@@ -63,7 +63,15 @@ export async function listRepos(ctx: RecordCtx, projectId: string) {
       where e.tenant_id = $1 and e.project_id = $2 and e.status = 'missing' order by e.at desc limit 100`,
     [ctx.tenantId, projectId],
   );
-  return { repos: rows, missing, canManage: level === 'manage' };
+  const proj = await ctx.tx.one<{ on: boolean | null }>(`select (custom->>'clientCode')::boolean as on from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId]);
+  return { repos: rows, missing, canManage: level === 'manage', clientDownload: !!proj?.on };
+}
+
+/** Let clients download the code as a zip from their portal (manager/admin only). */
+export async function setClientDownload(ctx: RecordCtx, projectId: string, enabled: boolean) {
+  await projectAccess(ctx, projectId, 'manage');
+  await ctx.tx.query(`update projects set custom = jsonb_set(coalesce(custom, '{}'::jsonb), '{clientCode}', to_jsonb($3::boolean)), updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId, enabled]);
+  return { enabled };
 }
 
 export async function addRepo(ctx: RecordCtx, projectId: string, input: { provider: 'github' | 'azure_repos'; repo: string; defaultBranch?: string; policy?: Policy; autoSprint?: boolean; installationId?: string | null }) {

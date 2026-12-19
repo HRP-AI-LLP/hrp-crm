@@ -304,6 +304,50 @@ export async function createBranch(ctx: RecordCtx, env: Env, projectId: string, 
 
 /* ───────────── Git Data API: read a repo and write a commit (for the in-server AI coder) ───────────── */
 /** A bound set of Git-Data operations for one repo, authed as the project's GitHub App installation. */
+const SAFE_REF = (ref: string) => /^[A-Za-z0-9._/-]{1,200}$/.test(ref) && !ref.includes('..');
+
+/** Resolve a project's linked GitHub repo + installation (no access check — callers gate first). */
+async function githubRepoOf(tx: Tx, tenantId: string, projectId: string, repoId?: string) {
+  const r = repoId
+    ? await tx.one<{ repo: string; default_branch: string; installation_id: string | null }>(`select repo, default_branch, installation_id::text from project_repos where tenant_id = $1 and id = $2 and project_id = $3 and provider = 'github'`, [tenantId, repoId, projectId])
+    : await tx.one<{ repo: string; default_branch: string; installation_id: string | null }>(`select repo, default_branch, installation_id::text from project_repos where tenant_id = $1 and project_id = $2 and provider = 'github' and installation_id is not null order by created_at limit 1`, [tenantId, projectId]);
+  if (!r) throw badRequest('No GitHub repository is linked to this project through the app.');
+  if (!r.installation_id) throw badRequest('Link the repository through the GitHub App first (Work setup → Code repositories).');
+  return r as { repo: string; default_branch: string; installation_id: string };
+}
+
+/** Download the repo as a zip (private repos too) via the installation token. No access check. */
+export async function fetchRepoZip(env: Env, tx: Tx, tenantId: string, projectId: string, opts: { repoId?: string; ref?: string } = {}): Promise<{ bytes: ArrayBuffer; filename: string }> {
+  const r = await githubRepoOf(tx, tenantId, projectId, opts.repoId);
+  const ref = opts.ref && SAFE_REF(opts.ref) ? opts.ref : r.default_branch;
+  const token = await installationToken(env, r.installation_id);
+  const res = await fetch(`https://api.github.com/repos/${r.repo}/zipball/${ref}`, {
+    headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json', 'user-agent': 'SanchalanOS', 'x-github-api-version': '2022-11-28' },
+    redirect: 'follow',
+  });
+  if (!res.ok) throw badRequest(`Could not fetch the code archive from GitHub (HTTP ${res.status}).`);
+  const bytes = await res.arrayBuffer();
+  const clean = (x: string) => x.replace(/[^a-zA-Z0-9._-]+/g, '-');
+  return { bytes, filename: `${clean(r.repo)}-${clean(ref)}.zip` };
+}
+
+/** Team member download: requires the repo.download capability. */
+export async function repoArchive(ctx: RecordCtx, env: Env, projectId: string, opts: { repoId?: string; ref?: string }) {
+  await projectAccess(ctx, projectId, 'view');
+  await assertCap(ctx, projectId, 'repo.download');
+  return fetchRepoZip(env, ctx.tx, ctx.tenantId, projectId, opts);
+}
+
+/** The branch + tags available to download. */
+export async function repoRefs(ctx: RecordCtx, env: Env, projectId: string, repoId?: string) {
+  await projectAccess(ctx, projectId, 'view');
+  await assertCap(ctx, projectId, 'repo.download');
+  const r = await githubRepoOf(ctx.tx, ctx.tenantId, projectId, repoId);
+  const token = await installationToken(env, r.installation_id);
+  const tags = await gh<{ name: string }[]>(token, `/repos/${r.repo}/tags?per_page=50`).catch(() => [] as { name: string }[]);
+  return { repo: r.repo, defaultBranch: r.default_branch, tags: tags.map((t) => t.name) };
+}
+
 export async function repoGit(env: Env, installationId: number | string) {
   const token = await installationToken(env, installationId);
   const enc = (p: string) => p.split('/').map(encodeURIComponent).join('/');

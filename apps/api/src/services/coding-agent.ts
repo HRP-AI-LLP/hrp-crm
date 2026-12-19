@@ -19,7 +19,7 @@ import { z } from 'zod';
 import type { Tx } from '../lib/db';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { comment, createItem, getItem } from './it/work';
-import { notify, projectAccess, updateTask } from './projects';
+import { assertCap, notify, projectAccess, updateTask } from './projects';
 import type { RecordCtx } from './records';
 
 const OPEN = ['queued', 'claimed', 'working', 'testing', 'awaiting_review', 'approved', 'changes_requested', 'committed', 'pushed'];
@@ -97,6 +97,7 @@ export async function queueItem(ctx: RecordCtx, projectId: string, taskId: strin
  */
 export async function createProjectKey(ctx: RecordCtx, projectId: string, tenantSlug: string, name: string) {
   const { project } = await projectAccess(ctx, projectId, 'member');
+  await assertCap(ctx, projectId, 'repo.clone');
   const { randomToken, sha256Hex } = await import('../lib/crypto');
   const key = `syn_${tenantSlug}_${randomToken(32)}`;
   const row = await ctx.tx.one<{ id: string }>(
