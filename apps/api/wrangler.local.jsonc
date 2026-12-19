@@ -23,5 +23,7 @@
     "CORS_ORIGINS": "http://localhost:5173",
     "AI_DAILY_LIMIT_PER_TENANT": "300"
   },
-  "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-local" }]
+  "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-local" }],
+  "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "Realtime" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Realtime"] }]
 }

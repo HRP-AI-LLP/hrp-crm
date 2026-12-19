@@ -5,6 +5,7 @@
  * marked here.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRealtime } from '../../lib/realtime';
 import { useState } from 'react';
 import { del, get, post, put } from '../../lib/api';
 import { useToast } from '../ui';
@@ -26,6 +27,7 @@ export function Pipeline({ id, manage }: { id: string; manage: boolean }) {
   const envs = useQuery({ queryKey: ['pipeline-envs', id], queryFn: () => get<{ items: Json[] }>(`/api/v1/projects/${id}/pipeline/environments`), retry: false });
   const runs = useQuery({ queryKey: ['pipeline-runs', id], queryFn: () => get<{ items: Json[] }>(`/api/v1/projects/${id}/pipeline/runs`), retry: false, refetchInterval: 8000 });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['pipeline-runs', id] }); };
+  useRealtime(id, (t) => { if (t === 'pipeline') refresh(); });
   const [env, setEnv] = useState('');
   const [open, setOpen] = useState<string | null>(null);
   const [stagesText, setStagesText] = useState('');

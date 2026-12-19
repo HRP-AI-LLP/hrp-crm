@@ -17,6 +17,7 @@ import * as dm from '../services/delivery-metrics';
 import * as voice from '../services/voice';
 import { safeCtx } from './public';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
+import { publishProject } from '../realtime';
 
 const uuid = z.string().uuid();
 const id = (c: { req: { param: (k: string) => string } }, k = 'id') => {
@@ -89,6 +90,7 @@ export const sdlcRoutes = new Hono<AppEnv>()
   })
   .post('/projects/:id/deploy/run', async (c) => {
     const b = dep.deploySchema.parse(await c.req.json());
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'pipeline'));
     await run(c, (ctx) => dep.assertDeployManage(ctx, id(c)));
     const out = await dep.triggerDeploy(c.var.db, c.env, scope(c), id(c), b.target);
     await run(c, (ctx) => pl.startRun(ctx, id(c), { environment: b.target, trigger: 'deploy' })).catch(() => undefined);
@@ -106,10 +108,10 @@ export const sdlcRoutes = new Hono<AppEnv>()
   .patch('/projects/:id/pipeline/environments/:eid', async (c) => { const b = pl.envSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.saveEnvironment(ctx, id(c), id(c, 'eid'), b))); })
   .delete('/projects/:id/pipeline/environments/:eid', async (c) => c.json(await run(c, (ctx) => pl.deleteEnvironment(ctx, id(c), id(c, 'eid')))))
   .get('/projects/:id/pipeline/runs', async (c) => c.json({ items: await run(c, (ctx) => pl.listRuns(ctx, id(c)), true) }))
-  .post('/projects/:id/pipeline/runs', async (c) => { const b = pl.startSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.startRun(ctx, id(c), b)), 201); })
+  .post('/projects/:id/pipeline/runs', async (c) => { const b = pl.startSchema.parse(await c.req.json()); const r = await run(c, (ctx) => pl.startRun(ctx, id(c), b)); c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'pipeline')); return c.json(r, 201); })
   .get('/projects/:id/pipeline/runs/:rid', async (c) => c.json(await run(c, (ctx) => pl.getRun(ctx, id(c), id(c, 'rid')), true)))
-  .post('/projects/:id/pipeline/runs/:rid/stage', async (c) => { const b = pl.stageSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.updateStage(ctx, id(c), id(c, 'rid'), b))); })
-  .post('/projects/:id/pipeline/runs/:rid/cancel', async (c) => c.json(await run(c, (ctx) => pl.cancelRun(ctx, id(c), id(c, 'rid')))))
+  .post('/projects/:id/pipeline/runs/:rid/stage', async (c) => { const b = pl.stageSchema.parse(await c.req.json()); const r = await run(c, (ctx) => pl.updateStage(ctx, id(c), id(c, 'rid'), b)); c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'pipeline')); return c.json(r); })
+  .post('/projects/:id/pipeline/runs/:rid/cancel', async (c) => { const r = await run(c, (ctx) => pl.cancelRun(ctx, id(c), id(c, 'rid'))); c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'pipeline')); return c.json(r); })
   // delivery analytics (DORA + review health)
   .get('/projects/:id/delivery/metrics', async (c) => c.json(await run(c, (ctx) => dm.deliveryMetrics(ctx, id(c), dm.metricsWindow(c.req.query('days'))), true)))
   // voice models (Parth / assistant): configurable providers with multi-key fallback

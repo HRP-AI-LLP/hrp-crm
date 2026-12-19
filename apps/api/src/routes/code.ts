@@ -12,6 +12,7 @@ import type { RecordCtx } from '../services/records';
 import * as cq from '../services/code-quality';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
 import * as cs from '../services/code-submit';
+import { publishProject } from '../realtime';
 
 const uuid = z.string().uuid();
 const idp = (c: { req: { param: (k: string) => string } }, k = 'id') => {
@@ -50,8 +51,16 @@ export const codeRoutes = new Hono<AppEnv>()
   .get('/projects/:id/code/submissions', async (c) => c.json({ items: await cs.listSubmissions(cctx(c), idp(c), { status: c.req.query('status') || undefined }) }))
   .get('/projects/:id/code/submissions/:sid', async (c) => c.json(await cs.getSubmission(cctx(c), idp(c), idp(c, 'sid'))))
   .post('/projects/:id/code/submissions', async (c) => c.json(await cs.submitChanges(cctx(c), idp(c), cs.submitSchema.parse(await c.req.json())), 201))
-  .post('/projects/:id/code/submissions/:sid/review', async (c) => c.json(await cs.reviewSubmission(cctx(c), idp(c), idp(c, 'sid'), cs.reviewSchema.parse(await c.req.json()))))
-  .post('/projects/:id/code/submissions/:sid/autofix', async (c) => c.json(await cs.autoFix(cctx(c), idp(c), idp(c, 'sid'))))
+  .post('/projects/:id/code/submissions/:sid/review', async (c) => {
+    const r = await cs.reviewSubmission(cctx(c), idp(c), idp(c, 'sid'), cs.reviewSchema.parse(await c.req.json()));
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, idp(c), 'code'));
+    return c.json(r);
+  })
+  .post('/projects/:id/code/submissions/:sid/autofix', async (c) => {
+    const r = await cs.autoFix(cctx(c), idp(c), idp(c, 'sid'));
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, idp(c), 'code'));
+    return c.json(r);
+  })
   // quality gates & security scanners
   .get('/projects/:id/code/policy', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => cq.policy(rc(c, tx), idp(c)))))
   .put('/projects/:id/code/gate', async (c) => { const b = cq.gateSchema.parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => cq.setGate(rc(c, tx), idp(c), b))); })

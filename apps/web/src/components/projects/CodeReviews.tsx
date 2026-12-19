@@ -5,6 +5,7 @@
  * project's auto-merge is on). Nothing reaches GitHub until a human approves.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRealtime } from '../../lib/realtime';
 import { useState } from 'react';
 import { get, post, put } from '../../lib/api';
 import { useToast } from '../ui';
@@ -30,6 +31,7 @@ export function CodeReviews({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const detail = useQuery({ enabled: !!open, queryKey: ['code-sub', id, open], queryFn: () => get<Json>(`/api/v1/projects/${id}/code/submissions/${open}`) });
   const refresh = () => { qc.invalidateQueries({ queryKey: ['code-subs', id] }); if (open) qc.invalidateQueries({ queryKey: ['code-sub', id, open] }); };
+  useRealtime(id, (t) => { if (t === 'code') refresh(); });
 
   const canApprove = !!settings.data?.canApprove;
   const canSubmit = !!settings.data?.canSubmit;

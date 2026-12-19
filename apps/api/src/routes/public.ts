@@ -17,6 +17,7 @@ import { getQuote, respondToQuote } from '../services/quotes';
 import { createRecord, type RecordCtx } from '../services/records';
 import { attachWorkerDomain, signInUrl, vanityEnabled, vanityHost } from '../services/domains';
 import { isAppHost, loadMeta, resolveTenant } from '../services/tenancy';
+import { realtimeConnect } from '../realtime';
 import * as cq from '../services/code-quality';
 import { publicList as showcasePublicList, publicItem as showcasePublicItem, publicAsset as showcasePublicAsset } from '../services/showcase';
 import { noteReminder } from '../services/reminders';
@@ -55,6 +56,7 @@ const signupSchema = z.object({
 });
 
 export const publicRoutes = new Hono<AppEnv>()
+  .get('/realtime', realtimeConnect)
   .get('/health', (c) => c.json({ ok: true, env: c.env.APP_ENV, time: new Date().toISOString() }))
 
   /** Lets the SPA know whether the current hostname maps to a workspace. */

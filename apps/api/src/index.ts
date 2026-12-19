@@ -6,6 +6,7 @@
  *               daily housekeeping
  */
 import { createApp } from './app';
+export { Realtime } from './realtime';
 import type { Env } from './env';
 import { Db } from './lib/db';
 import type { Job } from './services/jobs';

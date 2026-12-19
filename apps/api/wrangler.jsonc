@@ -27,6 +27,8 @@
     "AI_DAILY_LIMIT_PER_TENANT": "300"
   },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-local" }],
+  "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "Realtime" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Realtime"] }],
 
   "env": {
     // ---------------------------------------------------------------- production (branch: main)
@@ -69,6 +71,7 @@
       // file storage (attachments, signatures, bid packs) — environments do NOT inherit the top-level
       // binding, so production must declare its own bucket or env.FILES is undefined and all files break.
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-prod" }],
+      "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "Realtime" }] },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "synapse-jobs-prod" }],
         "consumers": [{ "queue": "synapse-jobs-prod", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5, "dead_letter_queue": "synapse-jobs-dlq-prod" }]

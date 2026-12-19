@@ -28,6 +28,9 @@ export function setWorkspace(slug: string | null) {
 export function setAccessToken(t: string | null) {
   accessToken = t;
 }
+export function getAccessToken(): string | null {
+  return accessToken;
+}
 
 export class ApiError extends Error {
   constructor(

@@ -4,6 +4,7 @@
  * workspace's repository rule, and the sprint / time-in-status / release burn-up reports.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRealtime } from '../../lib/realtime';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { del, get, post, put, upload } from '../../lib/api';
 import { date } from '../../lib/format';
@@ -35,6 +36,9 @@ function useRun() {
 export function useLiveWork(projectId: string, everyMs = 5000) {
   const qc = useQueryClient();
   const last = useRef<string | null>(null);
+  useRealtime(projectId, (t) => {
+    if (t === 'work') for (const k of [['work', projectId], ['project', projectId], ['agile', projectId]]) qc.invalidateQueries({ queryKey: k });
+  });
   useEffect(() => {
     let stop = false;
     let timer: number | undefined;

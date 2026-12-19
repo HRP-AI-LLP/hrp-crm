@@ -19,6 +19,7 @@ import * as wk from '../services/it/work';
 import type { RecordCtx } from '../services/records';
 import { CATEGORIES, WORK_TYPES } from '../services/work-types';
 import { resolveRoute } from './public';
+import { publishProject } from '../realtime';
 
 const uuid = z.string().uuid();
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -207,16 +208,22 @@ export const workRoutes = new Hono<AppEnv>()
   /* ───── items ───── */
   .post('/projects/:id/work/items', async (c) => {
     const b = itemSchema.required({ name: true, workType: true }).parse(await c.req.json());
-    return c.json(await c.var.db.tx(scope(c), (tx) => wk.createItem(rctx(c, tx), id(c), b)), 201);
+    const r = await c.var.db.tx(scope(c), (tx) => wk.createItem(rctx(c, tx), id(c), b));
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'work'));
+    return c.json(r, 201);
   })
   .get('/projects/:id/work/items/:tid', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.getItem(rctx(c, tx), id(c), id(c, 'tid')))))
   .patch('/projects/:id/work/items/:tid', async (c) => {
     const b = itemSchema.parse(await c.req.json());
-    return c.json(await c.var.db.tx(scope(c), (tx) => wk.updateItem(rctx(c, tx), id(c), id(c, 'tid'), b)));
+    const r = await c.var.db.tx(scope(c), (tx) => wk.updateItem(rctx(c, tx), id(c), id(c, 'tid'), b));
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'work'));
+    return c.json(r);
   })
   .post('/projects/:id/work/items/:tid/transition', async (c) => {
     const b = z.object({ to: stateKey, comment: z.string().max(10000).nullish(), resolution: z.string().trim().max(60).nullish(), assignee: uuid.nullish() }).parse(await c.req.json());
-    return c.json(await c.var.db.tx(scope(c), (tx) => wk.transition(rctx(c, tx), id(c), id(c, 'tid'), b)));
+    const r = await c.var.db.tx(scope(c), (tx) => wk.transition(rctx(c, tx), id(c), id(c, 'tid'), b));
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'work'));
+    return c.json(r);
   })
   .post('/projects/:id/work/items/:tid/comments', async (c) => {
     const b = z.object({ body: z.string().trim().min(1).max(10000) }).parse(await c.req.json());

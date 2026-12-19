@@ -146,6 +146,8 @@ export interface Env {
   ASSETS?: Fetcher;
   /** Cloudflare R2 bucket for attachments, delivery proofs and documents (optional) */
   FILES?: R2Bucket;
+  /** Durable Object namespace for real-time WebSocket fan-out (optional) */
+  REALTIME?: DurableObjectNamespace;
 }
 
 export interface TenantInfo {
