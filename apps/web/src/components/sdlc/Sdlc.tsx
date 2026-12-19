@@ -758,7 +758,10 @@ function AiCoderPanel({ projectId, canAct }: { projectId: string; canAct: boolea
 function LivePreview({ run, steps, canAct }: { run: Json; steps: Json[]; canAct: boolean }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const url: string = run.preview_url ?? '';
+  // the deploy pipeline's hosted Flutter-web preview (shared key with DeployPanel so it refreshes together)
+  const deploy = useQuery({ queryKey: ['deploy', run.project_id], queryFn: () => get<{ previewUrl: string | null }>(`/api/v1/projects/${run.project_id}/deploy/settings`), enabled: !!run.project_id });
+  const pipelineUrl = deploy.data?.previewUrl ?? '';
+  const url: string = run.preview_url ?? pipelineUrl ?? '';
   const kind: string = run.preview_kind ?? 'web';
   const [editing, setEditing] = useState(!url);
   const [draft, setDraft] = useState(url);
@@ -766,6 +769,7 @@ function LivePreview({ run, steps, canAct }: { run: Json; steps: Json[]; canAct:
   const [device, setDevice] = useState<'desktop' | 'mobile'>(kind === 'mobile' ? 'mobile' : 'desktop');
   const [fb, setFb] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => { if (pipelineUrl && !run.preview_url) { setEditing(false); setDraft(pipelineUrl); } }, [pipelineUrl]);
 
   const save = async (next?: string) => {
     const value = next !== undefined ? next : draft;
@@ -818,6 +822,7 @@ function LivePreview({ run, steps, canAct }: { run: Json; steps: Json[]; canAct:
         {url && !editing ? (
           <>
             <div className={`sd-pv-frame ${device}`}>
+              {!run.preview_url && pipelineUrl && url === pipelineUrl && <p className="small muted" style={{ margin: '0 0 4px' }}>Live Flutter-web build from your deploy pipeline</p>}
               <iframe title="App preview" src={url} sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-modals" />
             </div>
             <p className="small muted">Interact with it here. If a page refuses to embed (some sites block framing), use "Open in new tab".</p>
