@@ -8,7 +8,7 @@
  * ones who configure the matrix. Capabilities for each role come from DEFAULT_ROLE_CAPS and can be
  * overridden per workspace in project_role_catalog.caps by an admin, owner or manager.
  */
-export type ProjectRoleLevel = 'manager' | 'member' | 'viewer';
+import type { ProjectRoleLevel } from './project-roles';
 
 export const CAP_WORK_TYPES = ['epic', 'feature', 'story', 'task', 'bug', 'subtask', 'spike', 'chore'] as const;
 export type CapWorkType = (typeof CAP_WORK_TYPES)[number];
