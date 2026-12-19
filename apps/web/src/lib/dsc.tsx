@@ -6,7 +6,7 @@
 import { createRoot } from 'react-dom/client';
 import { TemplatedDocument } from '../components/DocTemplateView';
 import type { DocLabels, DocTemplate } from '../components/QuoteDocument';
-import { shape, SOURCES } from '../pages/DocPrint';
+import { shape, SOURCES } from '../pages/doc-shape';
 import { get, post } from './api';
 import { bytesToB64, documentToPdf } from './doc-pdf';
 

@@ -1,6 +1,6 @@
 import { areaOfObject, BRAND, canUseArea, hasAdmin, objectPerm } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { get, post } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -17,7 +17,7 @@ import { ViewAsBanner } from './ViewAsBanner';
 import { NI, OBJECT_ICON } from './NavIcons';
 import { useTheme } from '../lib/theme';
 import { NavTrail } from './NavTrail';
-import { AssistantLauncher } from './assistant/Assistant';
+
 import type { Me } from '../lib/auth';
 
 const ROLE_LABELS: Record<string, string> = {
@@ -220,6 +220,8 @@ function Notifications() {
     </div>
   );
 }
+
+const AssistantLauncher = lazy(() => import('./assistant/Assistant').then((m) => ({ default: m.AssistantLauncher })));
 
 export function Shell() {
   const { me, logout, can } = useAuth();
@@ -537,7 +539,11 @@ export function Shell() {
           </Suspense>
         </main>
         <TabBar onMenu={() => setNavOpen(true)} />
-        {assistantOn && <AssistantLauncher />}
+        {assistantOn && (
+          <Suspense fallback={null}>
+            <AssistantLauncher />
+          </Suspense>
+        )}
       </div>
     </div>
   );
