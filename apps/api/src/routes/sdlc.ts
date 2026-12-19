@@ -13,6 +13,7 @@ import * as cc from '../services/cloud-connections';
 import * as acoder from '../services/ai-coder';
 import * as dep from '../services/deploy';
 import * as pl from '../services/pipeline';
+import * as dm from '../services/delivery-metrics';
 import * as voice from '../services/voice';
 import { safeCtx } from './public';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
@@ -109,6 +110,8 @@ export const sdlcRoutes = new Hono<AppEnv>()
   .get('/projects/:id/pipeline/runs/:rid', async (c) => c.json(await run(c, (ctx) => pl.getRun(ctx, id(c), id(c, 'rid')), true)))
   .post('/projects/:id/pipeline/runs/:rid/stage', async (c) => { const b = pl.stageSchema.parse(await c.req.json()); return c.json(await run(c, (ctx) => pl.updateStage(ctx, id(c), id(c, 'rid'), b))); })
   .post('/projects/:id/pipeline/runs/:rid/cancel', async (c) => c.json(await run(c, (ctx) => pl.cancelRun(ctx, id(c), id(c, 'rid')))))
+  // delivery analytics (DORA + review health)
+  .get('/projects/:id/delivery/metrics', async (c) => c.json(await run(c, (ctx) => dm.deliveryMetrics(ctx, id(c), dm.metricsWindow(c.req.query('days'))), true)))
   // voice models (Parth / assistant): configurable providers with multi-key fallback
   .get('/assistant/voice/registry', (c) => c.json(voice.voiceRegistry()))
   .get('/assistant/voice/providers', requireAdmin('metadata'), async (c) => c.json(await run(c, (ctx) => voice.listVoiceProviders(ctx), true)))

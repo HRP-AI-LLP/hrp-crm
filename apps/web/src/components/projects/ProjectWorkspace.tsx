@@ -30,6 +30,7 @@ import { RepoDownload } from './RepoDownload';
 import { CodeReviews } from './CodeReviews';
 import { CodeQuality } from './CodeQuality';
 import { Pipeline } from './Pipeline';
+import { DeliveryMetrics } from './DeliveryMetrics';
 import { WorkItemModal } from './WorkItem';
 import { MilestoneMoney } from './MilestoneMoney';
 
@@ -76,7 +77,7 @@ const COMMISSION_HELP: Record<string, string> = {
   profit_after_all: 'Collected − direct costs − team cost − commissions on invoiced / collected',
 };
 
-type Tab = 'overview' | 'docs' | 'tasks' | 'boards' | 'agile' | 'hierarchy' | 'queries' | 'clientqa' | 'releases' | 'changes' | 'gantt' | 'milestones' | 'calls' | 'whatsapp' | 'agent' | 'delivery' | 'requirements' | 'issues' | 'tests' | 'dashboards' | 'time' | 'billing' | 'costs' | 'team' | 'clients' | 'worksetup' | 'automation' | 'rules' | 'website';
+type Tab = 'overview' | 'docs' | 'tasks' | 'boards' | 'agile' | 'hierarchy' | 'queries' | 'clientqa' | 'releases' | 'changes' | 'gantt' | 'milestones' | 'calls' | 'whatsapp' | 'agent' | 'delivery' | 'requirements' | 'issues' | 'tests' | 'dashboards' | 'time' | 'billing' | 'costs' | 'team' | 'clients' | 'worksetup' | 'automation' | 'rules' | 'website' | 'metrics';
 
 const PROJECT_ICON: Record<string, string> = { docs: 'folder', boards: 'board', hierarchy: 'layers', queries: 'search', tests: 'check', dashboards: 'chart', worksetup: 'gear', automation: 'repeat', overview: 'gauge', tasks: 'check', agile: 'repeat', releases: 'layers', changes: 'contract', gantt: 'board', milestones: 'target', calls: 'video', whatsapp: 'inbox', agent: 'spark', delivery: 'layers', requirements: 'check', rules: 'contract', issues: 'ticket', time: 'clock', billing: 'rupee', costs: 'wallet', team: 'users', clients: 'users', clientqa: 'inbox' };
 
@@ -103,7 +104,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
   const member = manage || data.level === 'member';
   const tabs: [Tab, string][] = [
     ['overview', 'Overview'], ['tasks', 'Tasks'], ['boards', 'Boards'], ['agile', 'Backlog & sprints'], ['hierarchy', 'Epics & hierarchy'], ['queries', 'Queries'], ['releases', 'Releases'], ['gantt', 'Gantt'],
-    ['docs', 'Client documents'], ['milestones', 'Milestones'], ['changes', 'Changes & portal'], ...(data.project.project_kind === 'client' ? ([['clientqa', 'Client Q&A'], ['clients', 'Client access']] as [Tab, string][]) : []), ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['requirements', 'Requirements'], ['delivery', 'AI delivery'], ['rules', 'Rules for the AI'], ['agent', 'Coding agent'], ['website', 'Website'], ['issues', 'Issues'], ['tests', 'Test plans'], ['dashboards', 'Dashboards'], ['time', 'Time'],
+    ['docs', 'Client documents'], ['milestones', 'Milestones'], ['changes', 'Changes & portal'], ...(data.project.project_kind === 'client' ? ([['clientqa', 'Client Q&A'], ['clients', 'Client access']] as [Tab, string][]) : []), ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['requirements', 'Requirements'], ['delivery', 'AI delivery'], ['rules', 'Rules for the AI'], ['agent', 'Coding agent'], ['website', 'Website'], ['metrics', 'Delivery metrics'], ['issues', 'Issues'], ['tests', 'Test plans'], ['dashboards', 'Dashboards'], ['time', 'Time'],
     ...(manage ? ([['billing', 'Billing']] as [Tab, string][]) : []), ['costs', 'Costs & expenses'], ['team', 'Team'], ['automation', 'Automation'], ['worksetup', 'Work setup'],
   ];
   const GROUP: Record<string, string> = { overview: 'Work', tasks: 'Work', boards: 'Work', agile: 'Work', hierarchy: 'Work', queries: 'Work', releases: 'Work', gantt: 'Work', docs: 'Delivery', milestones: 'Delivery', changes: 'Delivery', clientqa: 'Delivery', clients: 'Delivery', calls: 'Delivery', whatsapp: 'Delivery', agent: 'Delivery', delivery: 'Delivery', requirements: 'Delivery', rules: 'Delivery', issues: 'Delivery', tests: 'Delivery', dashboards: 'Insights', time: 'People & money', billing: 'People & money', costs: 'People & money', team: 'People & money', automation: 'Settings', worksetup: 'Settings' };
@@ -140,6 +141,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
         )}
         {tab === 'rules' && <ProjectRules id={id} />}
         {tab === 'website' && <WebsiteTab id={id} member={member} manage={manage} onOpenAgent={() => setTab('agent')} />}
+        {tab === 'metrics' && <DeliveryMetrics id={id} />}
         {tab === 'requirements' && <Requirements id={id} member={member} />}
         {tab === 'delivery' && (
           <Suspense fallback={<Spinner />}>
