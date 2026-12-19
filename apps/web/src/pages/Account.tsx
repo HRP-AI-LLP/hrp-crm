@@ -261,6 +261,7 @@ export function AccountPage() {
   const toast = useToast();
   const qc = useQueryClient();
   const sessions = useQuery({ queryKey: ['my-sessions'], queryFn: () => get<{ items: { family_id: string; created_at: string; last_seen: string; user_agent: string | null; ip: string | null; current: boolean }[] }>('/api/auth/sessions') });
+  const trusted = useQuery({ queryKey: ['trusted-devices'], queryFn: () => get<{ items: { id: string; user_agent: string | null; ip: string | null; created_at: string; last_used_at: string | null; expires_at: string }[] }>('/api/auth/trusted-devices') });
   // external finance people (CA / accountant) don't run calls, mailboxes or AI suggestions here
   const professional = !!me?.user.professional;
   const [pw, setPw] = useState({ current: '', next: '' });
@@ -324,6 +325,20 @@ export function AccountPage() {
                   )}
                 </div>
                 {me?.security?.mfaRequired && <p className="muted small" style={{ margin: 0 }}>Your workspace requires two-factor sign-in.</p>}
+                {(trusted.data?.items.length ?? 0) > 0 && (
+                  <div className="stack" style={{ gap: 4, marginTop: 6 }}>
+                    <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span className="small muted">Devices that skip the code for 12 hours</span>
+                      <button className="link" style={{ padding: 0 }} onClick={async () => { try { await post('/api/auth/trusted-devices/forget', { all: true }); toast('All remembered devices forgotten'); qc.invalidateQueries({ queryKey: ['trusted-devices'] }); } catch (e) { toast((e as Error).message, true); } }}>Forget all</button>
+                    </div>
+                    {trusted.data!.items.map((t) => (
+                      <div key={t.id} className="row small" style={{ justifyContent: 'space-between', gap: 8 }}>
+                        <span className="muted">{(t.user_agent ?? 'device').slice(0, 60)} · {t.ip ?? 'unknown IP'} · since {relative(t.created_at)}</span>
+                        <button className="link" style={{ padding: 0 }} onClick={async () => { try { await post('/api/auth/trusted-devices/forget', { id: t.id }); qc.invalidateQueries({ queryKey: ['trusted-devices'] }); } catch (e) { toast((e as Error).message, true); } }}>Forget</button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             ) : (
               <TwoFactorSetup onEnabled={() => toast('Two-factor sign-in is on')} />

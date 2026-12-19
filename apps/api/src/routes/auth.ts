@@ -435,6 +435,23 @@ export const authRoutes = new Hono<AppEnv>()
     );
     return c.json({ ok: true });
   })
+  // devices that skip the 2FA code for 12h (see /mfa/verify "remember this device")
+  .get('/trusted-devices', authenticate, async (c) => {
+    if (c.var.principal.apiKey) throw forbidden();
+    const items = await c.var.db.tx(scope(c, true), (tx) => tx.query(`select id, user_agent, ip, created_at, last_used_at, expires_at from mfa_trusted_devices where tenant_id = $1 and user_id = $2 and expires_at > now() order by created_at desc`, [c.var.tenant.id, c.var.principal.user.id]));
+    return c.json({ items });
+  })
+  .post('/trusted-devices/forget', authenticate, async (c) => {
+    if (c.var.principal.apiKey) throw forbidden();
+    const b = z.object({ id: z.string().uuid().optional(), all: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
+    await c.var.db.tx(scope(c), (tx) =>
+      b.id
+        ? tx.query(`delete from mfa_trusted_devices where tenant_id = $1 and user_id = $2 and id = $3`, [c.var.tenant.id, c.var.principal.user.id, b.id])
+        : tx.query(`delete from mfa_trusted_devices where tenant_id = $1 and user_id = $2`, [c.var.tenant.id, c.var.principal.user.id]),
+    );
+    deleteCookie(c, mfaTrustCookie(c.var.tenant.slug), { path: '/', secure: true });
+    return c.json({ ok: true });
+  })
 
   .post('/refresh', async (c) => {
     requireCsrfHeader(c);
