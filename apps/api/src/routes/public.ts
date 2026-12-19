@@ -17,6 +17,8 @@ import { getQuote, respondToQuote } from '../services/quotes';
 import { createRecord, type RecordCtx } from '../services/records';
 import { attachWorkerDomain, signInUrl, vanityEnabled, vanityHost } from '../services/domains';
 import { isAppHost, loadMeta, resolveTenant } from '../services/tenancy';
+import { publicList as showcasePublicList, publicItem as showcasePublicItem, publicAsset as showcasePublicAsset } from '../services/showcase';
+import { fileHeaders } from '../services/files';
 import { noteReminder } from '../services/reminders';
 import { recordConsent } from '../services/privacy';
 import { systemPrincipal } from '../services/worker';
@@ -56,6 +58,24 @@ export const publicRoutes = new Hono<AppEnv>()
   .get('/health', (c) => c.json({ ok: true, env: c.env.APP_ENV, time: new Date().toISOString() }))
 
   /** Lets the SPA know whether the current hostname maps to a workspace. */
+  .get('/showcase', async (c) => {
+    const t = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.header('x-tenant') ?? null);
+    if (!t || t.status !== 'active') return c.json({ tenant: null, items: [] });
+    const items = await c.var.db.tx({ tenantId: t.id, readOnly: true }, (tx) => showcasePublicList(tx, t.id));
+    return c.json({ tenant: { name: t.name, slug: t.slug }, items });
+  })
+  .get('/showcase/:slug', async (c) => {
+    const t = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.header('x-tenant') ?? null);
+    if (!t || t.status !== 'active') return c.json({ tenant: null, item: null }, 404);
+    const item = await c.var.db.tx({ tenantId: t.id, readOnly: true }, (tx) => showcasePublicItem(tx, t.id, c.req.param('slug')));
+    return c.json({ tenant: { name: t.name, slug: t.slug }, item });
+  })
+  .get('/showcase/:slug/file/:fileId', async (c) => {
+    const t = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.header('x-tenant') ?? null);
+    if (!t || t.status !== 'active') return c.json({ error: { message: 'Not found' } }, 404);
+    const r = await c.var.db.tx({ tenantId: t.id, readOnly: true }, (tx) => showcasePublicAsset(tx, c.env, t.id, c.req.param('slug'), c.req.param('fileId')));
+    return new Response(r.body, { headers: fileHeaders(r.file, true) });
+  })
   .get('/tenant', async (c) => {
     const tenant = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.header('x-tenant') ?? null);
     return c.json({

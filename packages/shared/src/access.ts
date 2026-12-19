@@ -98,7 +98,7 @@ const RULES: Rule[] = [
   // always: records (filtered by object rights), search, home, own things
   ['/reconcile', ALWAYS], ['/records', ALWAYS], ['/search', ALWAYS], ['/meta', ALWAYS], ['/home', ALWAYS], ['/dashboard', ALWAYS], ['/tasks', ALWAYS], ['/users', ALWAYS], ['/teams', ALWAYS],
   ['/views', ALWAYS], ['/export', ALWAYS], ['/import', ALWAYS], ['/events', ALWAYS], ['/notifications', ALWAYS], ['/approvals', ALWAYS], ['/files', ALWAYS],
-  ['/rules', ALWAYS], ['/digests', ALWAYS], ['/assistant', ALWAYS], ['/push', ALWAYS], ['/integrations', ALWAYS], ['/me', ALWAYS], ['/oauth', ALWAYS],
+  ['/rules', ALWAYS], ['/digests', ALWAYS], ['/assistant', ALWAYS], ['/showcase', ALWAYS], ['/push', ALWAYS], ['/integrations', ALWAYS], ['/me', ALWAYS], ['/oauth', ALWAYS],
   ['/hooks', ALWAYS], ['/apps', ALWAYS], ['/organisation', ALWAYS], ['/professionals', ALWAYS], ['/stores', ALWAYS], ['/documents', ALWAYS], ['/doc-templates', ALWAYS], ['/identity', ALWAYS],
   ['/verify', ALWAYS], ['/verify-pdf', ALWAYS], ['/privacy', ALWAYS], ['/consent', ALWAYS], ['/audit', ALWAYS], ['/unsubscribe', ALWAYS], ['/privacy-status', ALWAYS],
   ['/privacy-verify', ALWAYS], ['/openapi.json', ALWAYS], ['/webhook-deliveries', ALWAYS], ['/webhook-events', ALWAYS], ['/status', ALWAYS],
