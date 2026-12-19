@@ -6,7 +6,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { hasAdmin } from '@synapse/shared';
 import { del, get, patch, post, put } from '../../lib/api';
+import { useAuth } from '../../lib/auth';
 import { progress } from '../../lib/progress';
 import { assistSignal, useSuggest } from '../../lib/assist';
 import { relative } from '../../lib/format';
