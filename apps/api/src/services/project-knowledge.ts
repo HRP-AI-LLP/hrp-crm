@@ -25,7 +25,7 @@ const vectorizeOn = (env: Env) => !!(env.VECTORIZE && env.AI);
  */
 export async function indexProjectKnowledge(
   c: KbCtx,
-  src: { projectId: string; kind: 'call' | 'document' | 'artifact' | 'overview' | 'whatsapp'; sourceId: string; title: string; text: string; summary?: string | null; baseLevel?: number },
+  src: { projectId: string; kind: 'call' | 'document' | 'artifact' | 'overview' | 'whatsapp' | 'code'; sourceId: string; title: string; text: string; summary?: string | null; baseLevel?: number },
 ): Promise<void> {
   try {
     const raw = chunkText(src.text).slice(0, 400);

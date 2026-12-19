@@ -294,6 +294,11 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
   return { id, status: 'applied', prUrl, commitSha, merged };
 }
 
+/** Gate: the caller may read this project's code (repo.download; managers/owner bypass). */
+export async function assertRepoView(ctx: CodeCtx, projectId: string) {
+  await ctx.db.tx(sc(ctx, true), (tx) => assertCap(rc(ctx, tx), projectId, 'repo.download'));
+}
+
 /** Stage a (possibly binary/large) file to R2 for inclusion in a submission. Returns an opaque key. */
 export async function stageUpload(ctx: CodeCtx, projectId: string, filename: string, body: ReadableStream | ArrayBuffer, size: number) {
   await ctx.db.tx(sc(ctx, true), (tx) => assertCap(rc(ctx, tx), projectId, 'code.submit'));

@@ -16,6 +16,7 @@ import * as pd from '../services/project-docs';
 import * as rd from '../services/release-dist';
 import * as stores from '../services/stores';
 import * as cs from '../services/code-submit';
+import * as csearch from '../services/code-search';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
 import { appOrigin } from '../services/mailer';
 import { DIAGRAM_TYPES, type DiagramType, specGuide } from '@synapse/shared/diagrams';
@@ -216,6 +217,26 @@ const TOOLS: Tool[] = [
         if (s.status !== 'in_review' || Date.now() >= until) return s;
         await sleep(2000);
       }
+    },
+  },
+  {
+    name: 'search_code',
+    description: 'Semantic search over the project repository\'s source code. Returns the most relevant file passages (path + snippet) for a natural-language query, e.g. "where are webhooks verified". Index the repo first if results are empty (reindexRepo).',
+    inputSchema: obj({ project: str('Project id, key or name'), query: str('What to look for, in plain language'), topK: { type: 'number', description: 'Max results (default 12)' } }, ['query']),
+    run: async (c, a) => {
+      const pid = await resolveProjectId(c, a.project);
+      await cs.assertRepoView(codeCtx(c), pid);
+      return { results: await csearch.searchCode(codeCtx(c), pid, String(a.query), codeCtx(c), Math.min(25, Number(a.topK ?? 12) || 12)) };
+    },
+  },
+  {
+    name: 'reindexRepo',
+    description: 'Index (or refresh) the project repository so search_code can find code by meaning. Run once per repo, and again after large changes.',
+    inputSchema: obj({ project: str('Project id, key or name') }, []),
+    run: async (c, a) => {
+      const pid = await resolveProjectId(c, a.project);
+      await cs.assertRepoView(codeCtx(c), pid);
+      return csearch.indexRepoCode(codeCtx(c), pid);
     },
   },
   {

@@ -12,6 +12,7 @@ import type { RecordCtx } from '../services/records';
 import * as cq from '../services/code-quality';
 import { aiAllowed, chatProvidersGrant } from '../services/system';
 import * as cs from '../services/code-submit';
+import * as csearch from '../services/code-search';
 import { publishProject } from '../realtime';
 
 const uuid = z.string().uuid();
@@ -55,6 +56,15 @@ export const codeRoutes = new Hono<AppEnv>()
     const r = await cs.reviewSubmission(cctx(c), idp(c), idp(c, 'sid'), cs.reviewSchema.parse(await c.req.json()));
     c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, idp(c), 'code'));
     return c.json(r);
+  })
+  .post('/projects/:id/code/search', async (c) => {
+    const b = z.object({ query: z.string().trim().min(1).max(500) }).parse(await c.req.json());
+    await cs.assertRepoView(cctx(c), idp(c));
+    return c.json({ results: await csearch.searchCode(cctx(c), idp(c), b.query, cctx(c)) });
+  })
+  .post('/projects/:id/code/index', async (c) => {
+    await cs.assertRepoView(cctx(c), idp(c));
+    return c.json(await csearch.indexRepoCode(cctx(c), idp(c)));
   })
   .put('/projects/:id/code/upload', async (c) => {
     const body = c.req.raw.body;

@@ -28,6 +28,7 @@ import { WebsiteTab } from './WebsiteTab';
 import { RolePermissionsButton } from './RolePermissions';
 import { RepoDownload } from './RepoDownload';
 import { CodeReviews } from './CodeReviews';
+import { CodeSearch } from './CodeSearch';
 import { CodeQuality } from './CodeQuality';
 import { Pipeline } from './Pipeline';
 import { DeliveryMetrics } from './DeliveryMetrics';
@@ -135,6 +136,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
             <RepoDownload id={id} caps={(data.caps as string[]) ?? []} manage={manage} />
             {manage && <CodeQuality id={id} />}
             <CodeReviews id={id} />
+            <CodeSearch id={id} manage={manage} />
             <Pipeline id={id} manage={manage} />
             <CodingAgent id={id} manage={manage} />
           </>

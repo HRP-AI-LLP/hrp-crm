@@ -307,7 +307,7 @@ export async function createBranch(ctx: RecordCtx, env: Env, projectId: string, 
 const SAFE_REF = (ref: string) => /^[A-Za-z0-9._/-]{1,200}$/.test(ref) && !ref.includes('..');
 
 /** Resolve a project's linked GitHub repo + installation (no access check — callers gate first). */
-async function githubRepoOf(tx: Tx, tenantId: string, projectId: string, repoId?: string) {
+export async function githubRepoOf(tx: Tx, tenantId: string, projectId: string, repoId?: string) {
   const r = repoId
     ? await tx.one<{ repo: string; default_branch: string; installation_id: string | null }>(`select repo, default_branch, installation_id::text from project_repos where tenant_id = $1 and id = $2 and project_id = $3 and provider = 'github'`, [tenantId, repoId, projectId])
     : await tx.one<{ repo: string; default_branch: string; installation_id: string | null }>(`select repo, default_branch, installation_id::text from project_repos where tenant_id = $1 and project_id = $2 and provider = 'github' and installation_id is not null order by created_at limit 1`, [tenantId, projectId]);
