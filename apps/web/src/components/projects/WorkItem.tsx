@@ -6,7 +6,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { del, get, patch, post, put } from '../../lib/api';
+import { del, get, patch, post, put, upload } from '../../lib/api';
 import { date } from '../../lib/format';
 import { Empty, Modal, Spinner, useToast } from '../ui';
 import { Attachments, CreateBranch, RichEditor, RichText, useItemFiles } from './WorkPlus';
@@ -220,7 +220,7 @@ export function WorkItemModal({ projectId, id, onClose, onOpen }: { projectId: s
       footer={
         <div className="row" style={{ justifyContent: 'space-between', width: '100%' }}>
           <span className="muted small">
-            Created {date(it.createdAt)} · updated {date(it.updatedAt)}
+            Created {date(it.createdAt)}{it.createdBy && people.get(it.createdBy) && <> by {people.get(it.createdBy)}</>} · updated {date(it.updatedAt)}
             {it.externalKey && <> · synced from {it.externalUrl ? <a href={it.externalUrl} target="_blank" rel="noreferrer">{it.externalKey}</a> : it.externalKey}</>}
           </span>
           <span className="row" style={{ gap: 6 }}>
@@ -895,8 +895,9 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
   const { data: setup } = useWorkSetup(projectId);
   const { data: plan } = usePlanning(projectId);
   const team = useTeam(projectId);
-  const [f, setF] = useState<Json>({ workType: 'story', priority: 'medium', name: '', description: '', assignee: '', storyPoints: '', sprintId: '', releaseId: '', componentIds: [], tags: '', custom: {}, severity: '', ...defaults });
+  const [f, setF] = useState<Json>({ workType: 'story', priority: 'medium', name: '', description: '', assignee: '', reporter: '', storyPoints: '', estimateHours: '', startDate: '', dueDate: '', sprintId: '', releaseId: '', componentIds: [], tags: '', custom: {}, severity: '', ...defaults });
   const [parent, setParent] = useState<Json | null>(defaults.parentId ? { id: defaults.parentId, key: defaults.parentKey ?? 'Parent', name: '', workType: '' } : null);
+  const [pending, setPending] = useState<File[]>([]);
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const fields = ((setup?.fields ?? []) as Json[]).filter((x) => !x.work_types.length || x.work_types.includes(f.workType));
@@ -905,13 +906,38 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
     try {
       const r = await post<{ id: string; key: string }>(`/api/v1/projects/${projectId}/work/items`, {
         name: f.name.trim(), workType: f.workType, priority: f.priority, description: f.description.trim() || null,
-        assignees: f.assignee ? [f.assignee] : [], storyPoints: f.storyPoints === '' ? null : Number(f.storyPoints), sprintId: f.sprintId || null, releaseId: f.releaseId || null,
+        assignees: f.assignee ? [f.assignee] : [], reporterId: f.reporter || null, storyPoints: f.storyPoints === '' ? null : Number(f.storyPoints),
+        estimateHours: f.estimateHours === '' ? null : Number(f.estimateHours), startDate: f.startDate || null, dueDate: f.dueDate || null,
+        sprintId: f.sprintId || null, releaseId: f.releaseId || null,
         parentId: parent?.id ?? null, componentIds: f.componentIds, tags: String(f.tags).split(/[\s,]+/).filter(Boolean).map((x: string) => x.toLowerCase()), custom: f.custom,
         severity: f.workType === 'bug' && f.severity ? f.severity : null,
       });
+      if (pending.length) {
+        const refs: string[] = [];
+        for (const file of pending) {
+          if (file.size > 25 * 1024 * 1024) {
+            toast(`${file.name} is over 25 MB`, true);
+            continue;
+          }
+          try {
+            const up = await upload<{ id: string }>(`/api/v1/projects/${projectId}/work/items/${r.id}/files?name=${encodeURIComponent(file.name)}`, file);
+            refs.push(file.type.startsWith('image/') ? `![${file.name}](file:${up.id})` : `[${file.name}](file:${up.id})`);
+          } catch (e) {
+            toast((e as Error).message, true);
+          }
+        }
+        if (refs.length) {
+          const desc = [f.description.trim(), refs.join('\n')].filter(Boolean).join('\n\n');
+          try {
+            await patch(`/api/v1/projects/${projectId}/work/items/${r.id}`, { description: desc });
+          } catch {
+            /* files are attached either way */
+          }
+        }
+      }
       toast(`${r.key} created`);
       invalidate();
-      if (again) setF({ ...f, name: '', description: '' });
+      if (again) (setF({ ...f, name: '', description: '' }), setPending([]));
       else onCreated(r);
     } catch (e) {
       toast((e as Error).message, true);
@@ -961,10 +987,31 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
             Summary
             <input autoFocus value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && f.name.trim() && save(false)} placeholder={f.workType === 'bug' ? 'What is broken, where' : 'As a dispatcher I can see every truck on a map'} />
           </label>
-          <label className="field wide">
+          <div className="field wide">
             Description
-            <textarea rows={4} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={f.workType === 'bug' ? 'Steps to reproduce, expected and actual result' : 'Acceptance criteria'} />
-          </label>
+            <RichEditor
+              value={f.description}
+              onChange={(v) => setF({ ...f, description: v })}
+              team={team}
+              projectId={projectId}
+              rows={6}
+              onFiles={(fs) => setPending((pl) => [...pl, ...fs])}
+              placeholder={f.workType === 'bug' ? 'Steps to reproduce, expected and actual result. Paste from Word or a web page — formatting is kept.' : 'Acceptance criteria. Paste from Word or a web page — formatting is kept.'}
+            />
+            {pending.length > 0 && (
+              <div className="row small" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                <span className="muted">Attach on create:</span>
+                {pending.map((file, i) => (
+                  <span key={i} className="chip">
+                    {file.name}
+                    <button type="button" className="link-btn" style={{ marginLeft: 4 }} aria-label={`Remove ${file.name}`} onClick={() => setPending((pl) => pl.filter((_, j) => j !== i))}>
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
           <label className="field">
             Assignee
             <select value={f.assignee} onChange={(e) => setF({ ...f, assignee: e.target.value })}>
@@ -979,6 +1026,29 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
           <label className="field">
             Story points
             <input inputMode="decimal" value={f.storyPoints} onChange={(e) => setF({ ...f, storyPoints: e.target.value })} />
+          </label>
+          <label className="field">
+            Original estimate (h)
+            <input inputMode="decimal" value={f.estimateHours} onChange={(e) => setF({ ...f, estimateHours: e.target.value })} placeholder="e.g. 8" />
+          </label>
+          <label className="field">
+            Reporter
+            <select value={f.reporter} onChange={(e) => setF({ ...f, reporter: e.target.value })}>
+              <option value="">You (default)</option>
+              {team.map(([id, n]) => (
+                <option key={id} value={id}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            Start date
+            <input type="date" value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} />
+          </label>
+          <label className="field">
+            Due date
+            <input type="date" value={f.dueDate} onChange={(e) => setF({ ...f, dueDate: e.target.value })} />
           </label>
           {(PARENTS[f.workType] ?? []).length > 0 && (
             <div className="field wide">

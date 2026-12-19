@@ -233,6 +233,151 @@ const TOOLS: [string, string, (sel: string) => [string, string, string]][] = [
 ];
 
 /**
+ * Convert pasted HTML (from Word, Google Docs, a web page or an email) into the Markdown this editor
+ * stores, so formatting — headings, bold/italic, lists, links, tables, quotes, code — survives the
+ * paste instead of arriving as flat text. Returns '' when there is no real markup to convert.
+ */
+function htmlToMd(html: string): string {
+  let body: HTMLElement;
+  try {
+    body = new DOMParser().parseFromString(html, 'text/html').body;
+  } catch {
+    return '';
+  }
+  const ws = (t: string) => t.replace(/\s+/g, ' ');
+  const styled = (el: HTMLElement, inner: string): string => {
+    if (!inner.trim()) return inner;
+    const st = (el.getAttribute('style') ?? '').toLowerCase();
+    let r = inner;
+    if (/text-decoration:[^;]*line-through/.test(st)) r = `~~${r}~~`;
+    if (/font-style:\s*italic/.test(st)) r = `_${r}_`;
+    if (/font-weight:\s*(bold|[6-9]00)/.test(st)) r = `**${r}**`;
+    return r;
+  };
+  const inlineMd = (node: Node): string => {
+    let out = '';
+    node.childNodes.forEach((c) => {
+      if (c.nodeType === 3) {
+        out += ws(c.textContent ?? '');
+        return;
+      }
+      if (c.nodeType !== 1) return;
+      const el = c as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      const inner = inlineMd(el);
+      switch (tag) {
+        case 'br':
+          out += '\n';
+          break;
+        case 'strong':
+        case 'b':
+          out += inner.trim() ? `**${inner.trim()}**` : inner;
+          break;
+        case 'em':
+        case 'i':
+          out += inner.trim() ? `_${inner.trim()}_` : inner;
+          break;
+        case 's':
+        case 'strike':
+        case 'del':
+          out += inner.trim() ? `~~${inner.trim()}~~` : inner;
+          break;
+        case 'code':
+          out += `\`${ws(el.textContent ?? '')}\``;
+          break;
+        case 'a': {
+          const href = el.getAttribute('href') ?? '';
+          out += /^https?:\/\//.test(href) ? `[${inner.trim() || href}](${href})` : inner;
+          break;
+        }
+        case 'img': {
+          const src = el.getAttribute('src') ?? '';
+          out += /^https?:\/\//.test(src) ? `![${el.getAttribute('alt') ?? 'image'}](${src})` : '';
+          break;
+        }
+        case 'span':
+        case 'font':
+        case 'u':
+          out += styled(el, inner);
+          break;
+        default:
+          out += inner;
+      }
+    });
+    return out;
+  };
+  const cells = (row: Element) => [...row.children].map((cd) => inlineMd(cd as HTMLElement).replace(/\n+/g, ' ').replace(/\|/g, '/').trim());
+  const tableMd = (el: HTMLElement): string => {
+    const rows = [...el.querySelectorAll('tr')];
+    if (!rows.length) return '';
+    const head = cells(rows[0]!);
+    if (!head.length) return '';
+    const lines = [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`];
+    rows.slice(1).forEach((r) => lines.push(`| ${cells(r).join(' | ')} |`));
+    return lines.join('\n');
+  };
+  const list = (el: HTMLElement, ordered: boolean, depth: number): string => {
+    const pad = '  '.repeat(depth);
+    const lines: string[] = [];
+    let n = 1;
+    [...el.children].forEach((c) => {
+      if (c.tagName.toLowerCase() !== 'li') return;
+      const li = c as HTMLElement;
+      const nested = [...li.children].filter((x) => /^(ul|ol)$/i.test(x.tagName)) as HTMLElement[];
+      const text = inlineMd(li).replace(/\n+/g, ' ').trim();
+      lines.push(`${pad}${ordered ? `${n++}.` : '-'} ${text}`);
+      nested.forEach((sub) => lines.push(list(sub, sub.tagName.toLowerCase() === 'ol', depth + 1)));
+    });
+    return lines.join('\n');
+  };
+  const blockMd = (node: Node): string[] => {
+    const out: string[] = [];
+    node.childNodes.forEach((c) => {
+      if (c.nodeType === 3) {
+        const t = ws(c.textContent ?? '').trim();
+        if (t) out.push(t);
+        return;
+      }
+      if (c.nodeType !== 1) return;
+      const el = c as HTMLElement;
+      const tag = el.tagName.toLowerCase();
+      if (/^h[1-6]$/.test(tag)) {
+        const t = inlineMd(el).trim();
+        if (t) out.push(`${'#'.repeat(Math.min(4, Number(tag[1])))} ${t}`);
+      } else if (tag === 'p') {
+        const t = inlineMd(el).trim();
+        if (t) out.push(t);
+      } else if (tag === 'ul' || tag === 'ol') {
+        const t = list(el, tag === 'ol', 0);
+        if (t.trim()) out.push(t);
+      } else if (tag === 'blockquote') {
+        const t = inlineMd(el).trim();
+        if (t) out.push(t.split('\n').map((l) => `> ${l}`).join('\n'));
+      } else if (tag === 'pre') {
+        out.push('```\n' + (el.textContent ?? '').replace(/\n+$/, '') + '\n```');
+      } else if (tag === 'hr') {
+        out.push('---');
+      } else if (tag === 'table') {
+        const t = tableMd(el);
+        if (t) out.push(t);
+      } else if (['div', 'section', 'article', 'main', 'header', 'footer', 'body', 'dl'].includes(tag)) {
+        const sub = blockMd(el);
+        if (sub.length) out.push(...sub);
+        else {
+          const t = inlineMd(el).trim();
+          if (t) out.push(t);
+        }
+      } else {
+        const t = inlineMd(el).trim();
+        if (t) out.push(t);
+      }
+    });
+    return out;
+  };
+  return blockMd(body).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
  * Markdown editor with a toolbar, Write / Preview, @mentions, and images pasted or dropped in —
  * uploaded as attachments of the work item and shown inline.
  */
@@ -247,6 +392,7 @@ export function RichEditor({
   rows = 6,
   placeholder,
   autoFocus,
+  onFiles,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -258,6 +404,8 @@ export function RichEditor({
   rows?: number;
   placeholder?: string;
   autoFocus?: boolean;
+  /** When the item is not saved yet (no itemId): receive pasted/dropped/picked files to hold until create. */
+  onFiles?: (files: File[]) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -284,7 +432,16 @@ export function RichEditor({
   const insertAt = (text: string) => {
     const el = ta();
     const s = el?.selectionStart ?? value.length;
-    onChange(value.slice(0, s) + text + value.slice(s));
+    const e = el?.selectionEnd ?? s;
+    onChange(value.slice(0, s) + text + value.slice(e));
+    requestAnimationFrame(() => {
+      const t = ta();
+      if (t) {
+        t.focus();
+        const pos = s + text.length;
+        t.setSelectionRange(pos, pos);
+      }
+    });
   };
   const send = async (list: File[]) => {
     if (!itemId) return toast('Save the item first, then add pictures and files', true);
@@ -306,19 +463,38 @@ export function RichEditor({
       }
     }
   };
+  // Uploads need a saved item; before that, hand files to the parent (create dialog) to keep until create.
+  const take = (list: File[]) => {
+    if (!list.length) return;
+    if (itemId) void send(list);
+    else if (onFiles) onFiles(list);
+    else toast('Save the item first, then add pictures and files', true);
+  };
   return (
     <div
       className="rich-editor"
       ref={box}
       onPaste={(e) => {
         const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
-        if (imgs.length) (e.preventDefault(), void send(imgs));
+        if (imgs.length) {
+          e.preventDefault();
+          take(imgs);
+          return;
+        }
+        const html = e.clipboardData.getData('text/html');
+        if (html && /<(p|div|span|h[1-6]|ul|ol|li|table|tr|a|strong|b|em|i|blockquote|pre|br)\b/i.test(html)) {
+          const md = htmlToMd(html);
+          if (md.trim()) {
+            e.preventDefault();
+            insertAt(md);
+          }
+        }
       }}
       onDragOver={(e) => e.dataTransfer.types.includes('Files') && e.preventDefault()}
       onDrop={(e) => {
         if (!e.dataTransfer.files.length) return;
         e.preventDefault();
-        void send([...e.dataTransfer.files]);
+        take([...e.dataTransfer.files]);
       }}
     >
       <div className="rich-bar" role="toolbar" aria-label="Formatting">
@@ -336,12 +512,12 @@ export function RichEditor({
               {icon}
             </button>
           ))}
-        {mode === 'write' && itemId && (
+        {mode === 'write' && (itemId || onFiles) && (
           <>
             <button type="button" className="rich-tool" title="Attach a picture or file" aria-label="Attach" onClick={() => pick.current?.click()}>
               📎
             </button>
-            <input ref={pick} type="file" hidden multiple onChange={(e) => (void send([...(e.target.files ?? [])]), (e.target.value = ''))} />
+            <input ref={pick} type="file" hidden multiple onChange={(e) => (take([...(e.target.files ?? [])]), (e.target.value = ''))} />
           </>
         )}
         {busy && <span className="muted small">{busy}</span>}

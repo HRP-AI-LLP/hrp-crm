@@ -523,7 +523,7 @@ export async function getItem(ctx: RecordCtx, projectId: string, taskId: string)
     if (field === 'state' || field === 'status' || field === 'created') return stateLabel(v);
     return v.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (m) => names.get(m) ?? 'removed').replace(/^\{(.*)\}$/, '$1').replace(/"/g, '');
   };
-  const userNames = await ctx.tx.query<{ id: string; full_name: string }>(`select id, full_name from users where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, [...t.assignees, ...(t.reporter_id ? [t.reporter_id] : [])]]);
+  const userNames = await ctx.tx.query<{ id: string; full_name: string }>(`select id, full_name from users where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, [...t.assignees, ...(t.reporter_id ? [t.reporter_id] : []), ...(t.created_by ? [t.created_by] : [])]]);
   return {
     item: {
       id: t.id, key: `${key}-${t.task_number}`, number: t.task_number, name: t.name, description: t.description, workType: t.work_type, status: t.status, state: state.key, stateLabel: state.label, category: state.category,
