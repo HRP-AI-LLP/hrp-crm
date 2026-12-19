@@ -7,7 +7,8 @@
 import { z } from 'zod';
 import type { Env } from '../env';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
-import { badRequest, notFound } from '../lib/errors';
+import { canVoice } from './system';
+import { badRequest, notFound, forbidden } from '../lib/errors';
 import type { RecordCtx } from './records';
 
 type MetaField = { name: string; label: string; placeholder?: string };
@@ -115,6 +116,7 @@ async function mark(ctx: RecordCtx, id: string, status: 'ok' | 'error', note: st
 
 /* ───────────────── TTS ───────────────── */
 export async function synthesize(ctx: RecordCtx, env: Env, input: { text: string; lang?: string }): Promise<{ provider: string; audio: ArrayBuffer; contentType: string }> {
+  if (!canVoice(ctx.principal, 'tts')) throw forbidden('Text-to-speech is not enabled for your account.');
   const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'tts' and enabled order by priority, created_at`, [ctx.tenantId]);
   if (!rows.length) throw badRequest('NO_PROVIDER');
   const errs: string[] = [];
@@ -184,6 +186,7 @@ async function ttsCall(provider: string, sec: Record<string, string>, meta: Reco
 
 /* ───────────────── STT ───────────────── */
 export async function transcribe(ctx: RecordCtx, env: Env, input: { audio: ArrayBuffer; contentType: string; lang?: string }): Promise<{ provider: string; text: string }> {
+  if (!canVoice(ctx.principal, 'stt')) throw forbidden('Speech-to-text is not enabled for your account.');
   const rows = await ctx.tx.query<Row>(`select * from voice_providers where tenant_id = $1 and kind = 'stt' and enabled order by priority, created_at`, [ctx.tenantId]);
   if (!rows.length) throw badRequest('NO_PROVIDER');
   const errs: string[] = [];

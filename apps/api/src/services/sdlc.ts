@@ -29,7 +29,7 @@ import { deleteCase, saveCase } from './it/tests';
 import { enqueue, type Waiter } from './jobs';
 import { deleteTask, projectAccess } from './projects';
 import type { RecordCtx } from './records';
-import { actAs, aiAllowed } from './system';
+import { actAs, aiAllowed, chatProvidersGrant } from './system';
 
 /* ───────────────────────── the agents ───────────────────────── */
 
@@ -1461,7 +1461,7 @@ export async function advance(env: Env, db: Db, runId: string, tenantId: string,
   const meta = actor?.meta ?? null;
   if (!meta) return;
   // an autonomous delivery run is metered against its creator but not throttled by their interactive chat cap
-  const ai: AiCtx = { env, db, tenantId, userId: run.created_by, meta, uncapped: true, builtinAi: actor ? aiAllowed(actor.principal) : true };
+  const ai: AiCtx = { env, db, tenantId, userId: run.created_by, meta, uncapped: true, builtinAi: actor ? aiAllowed(actor.principal) : true, builtinAiProviders: actor ? chatProvidersGrant(actor.principal) : 'all' };
   // only continue while the run is still active — so Stop (cancel) takes effect immediately and a
   // cancelled or finished run can never re-enqueue itself
   const again = async () => {

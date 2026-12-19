@@ -103,6 +103,63 @@ function ClientUsers() {
 }
 
 /** Settings → Users: invite by link/email, roles, manager, teams, 2FA status and account actions. */
+type AiCaps = { tts: boolean; stt: boolean; image: boolean; audio: boolean; video: boolean };
+const AI_CAPS: [keyof AiCaps, string][] = [['tts', 'Voice output (text-to-speech)'], ['stt', 'Speech input (speech-to-text)'], ['image', 'Image'], ['audio', 'Audio'], ['video', 'Video']];
+function AiAccessModal({ user, onClose }: { user: Json; onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const prov = useQuery({ queryKey: ['admin-ai-providers'], queryFn: () => get<{ items: Json[] }>('/api/admin/ai/providers') });
+  const a = (user.attributes as Record<string, unknown>) ?? {};
+  const g0 = (a.aiGrant as Record<string, unknown> | undefined) ?? (a.aiAccess === true ? { chat: 'all', tts: true, stt: true, image: true, audio: true, video: true } : { chat: [] as string[] });
+  const [scope, setScope] = useState<'none' | 'all' | 'specific'>(g0.chat === 'all' ? 'all' : Array.isArray(g0.chat) && g0.chat.length ? 'specific' : 'none');
+  const [ids, setIds] = useState<string[]>(Array.isArray(g0.chat) ? (g0.chat as string[]) : []);
+  const [caps, setCaps] = useState<AiCaps>({ tts: !!g0.tts, stt: !!g0.stt, image: !!g0.image, audio: !!g0.audio, video: !!g0.video });
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    const chat = scope === 'all' ? 'all' : scope === 'specific' ? ids : [];
+    const attrs: Record<string, unknown> = { ...a };
+    delete attrs.aiAccess;
+    attrs.aiGrant = { chat, ...caps };
+    setBusy(true);
+    try {
+      await patch(`/api/admin/users/${user.id}`, { attributes: attrs });
+      toast('AI access updated');
+      qc.invalidateQueries({ queryKey: ['admin-users'] });
+      onClose();
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={`AI access \u2014 ${user.full_name}`} onClose={onClose} wide footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={busy} onClick={save}>Save</button></>}>
+      <div className="stack" style={{ gap: 14 }}>
+        <p className="small muted" style={{ margin: 0 }}>Grant specific workspace AI models and capabilities. The person can always add their own API keys and local models under Settings \u2192 My AI providers \u2014 those stay private to them.</p>
+        <div className="stack" style={{ gap: 6 }}>
+          <b>Chat / LLM models</b>
+          <label className="row" style={{ gap: 6 }}><input type="radio" checked={scope === 'none'} onChange={() => setScope('none')} /> No workspace models (their own only)</label>
+          <label className="row" style={{ gap: 6 }}><input type="radio" checked={scope === 'all'} onChange={() => setScope('all')} /> All workspace models</label>
+          <label className="row" style={{ gap: 6 }}><input type="radio" checked={scope === 'specific'} onChange={() => setScope('specific')} /> Only the models I pick</label>
+          {scope === 'specific' && (
+            <div className="stack" style={{ gap: 4, paddingLeft: 18 }}>
+              {(prov.data?.items ?? []).map((m) => (
+                <label key={String(m.id)} className="row" style={{ gap: 6 }}>
+                  <input type="checkbox" checked={ids.includes(String(m.id))} onChange={(e) => setIds(e.target.checked ? [...ids, String(m.id)] : ids.filter((x) => x !== String(m.id)))} />
+                  {String(m.label)} <span className="small muted">{String(m.provider)} \u00b7 {String(m.model)}{m.is_enabled ? '' : ' (disabled)'}</span>
+                </label>
+              ))}
+              {!(prov.data?.items ?? []).length && <span className="small muted">No workspace AI models configured yet (Settings \u2192 AI models).</span>}
+            </div>
+          )}
+        </div>
+        <div className="stack" style={{ gap: 6 }}>
+          <b>Capabilities</b>
+          {AI_CAPS.map(([k, lbl]) => (
+            <label key={k} className="row" style={{ gap: 6 }}><input type="checkbox" checked={caps[k]} onChange={(e) => setCaps({ ...caps, [k]: e.target.checked })} /> {lbl}</label>
+          ))}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
 export function PeopleTab() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -116,6 +173,7 @@ export function PeopleTab() {
   const [link, setLink] = useState<{ title: string; intro: string; url: string } | null>(null);
   const [idv, setIdv] = useState<IdentityValues>(blankIdentity());
   const [idFor, setIdFor] = useState<Json | null>(null);
+  const [aiUser, setAiUser] = useState<Json | null>(null);
   const [menu, setMenuState] = useState<{ id: string; top: number; right: number } | null>(null);
   const setMenu = (_: null) => setMenuState(null);
   // close the floating menu on outside click / scroll
@@ -203,7 +261,7 @@ export function PeopleTab() {
                 <td>
                   {u.mfa_enabled ? <span className="chip good">2FA on</span> : <span className="muted small">Password only</span>}
                   {u.attributes?.assistantOff === true && <span className="chip" style={{ marginLeft: 4 }}>AI off</span>}
-                  {u.attributes?.aiAccess === true && <span className="chip" style={{ marginLeft: 4 }}>AI</span>}
+                  {(u.attributes?.aiAccess === true || (() => { const g = u.attributes?.aiGrant as { chat?: unknown } | undefined; return g?.chat === 'all' || (Array.isArray(g?.chat) && g.chat.length > 0); })()) && <span className="chip" style={{ marginLeft: 4 }}>AI</span>}
                   {u.attributes?.parthAccess === true && <span className="chip" style={{ marginLeft: 4 }}>Parth</span>}
                   {u.attributes?.chatbotAccess === true && <span className="chip" style={{ marginLeft: 4 }}>Chatbot</span>}
                   {u.attributes?.canCreateProjects === true && <span className="chip" style={{ marginLeft: 4 }}>New projects</span>}
@@ -237,7 +295,10 @@ export function PeopleTab() {
                           View as {u.full_name}
                         </button>
                       )}
-                      {u.status === 'active' && (([['aiAccess', 'built-in AI'], ['parthAccess', 'Parth'], ['chatbotAccess', 'chatbot'], ['canCreateProjects', 'project creation']] as [string, string][]).map(([k, lbl]) => {
+                      {u.status === 'active' && (
+                        <button role="menuitem" onClick={() => { setMenu(null); setAiUser(u); }}>AI access…</button>
+                      )}
+                      {u.status === 'active' && (([['parthAccess', 'Parth'], ['chatbotAccess', 'chatbot'], ['canCreateProjects', 'project creation']] as [string, string][]).map(([k, lbl]) => {
                         const on = (u.attributes as Record<string, unknown> | undefined)?.[k] === true;
                         return (
                           <button key={k} role="menuitem" onClick={async () => {
@@ -451,6 +512,7 @@ export function PeopleTab() {
       )}
       {idFor && <UserIdentityModal user={idFor} onClose={() => setIdFor(null)} />}
       {link && <LinkModal {...link} onClose={() => setLink(null)} />}
+      {aiUser && <AiAccessModal user={aiUser} onClose={() => setAiUser(null)} />}
     </div>
   );
 }

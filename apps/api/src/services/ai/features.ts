@@ -23,6 +23,8 @@ export interface AiCtx {
    *  only their own user_ai_providers are used, and if they have none the call is refused. Undefined
    *  (the default) keeps built-in access — so system/unscoped callers are unaffected. */
   builtinAi?: boolean;
+  /** When set, restricts built-in chat to specific tenant provider ids ('all' = no restriction). */
+  builtinAiProviders?: 'all' | string[];
   /** Background/automated runs (e.g. AI delivery) are metered but exempt from the per-person daily cap,
    *  which is meant for interactive chat — a single multi-step run can legitimately far exceed it. */
   uncapped?: boolean;
@@ -79,11 +81,19 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
     if (i > 0) ownOrdered = [own[i]!, ...own.slice(0, i), ...own.slice(i + 1)];
   }
   let list: Provider[];
+  const loadMine = () => (ctx.userId ? ctx.db.tx(scope(ctx, true), (tx) => loadUserProviders(ctx.env, tx, ctx.tenantId, ctx.userId!)) : Promise.resolve([] as typeof own));
   if (ctx.builtinAi === false) {
     // not granted built-in AI: use only the caller's own providers; refuse if they have none
-    const mine = ctx.userId ? await ctx.db.tx(scope(ctx, true), (tx) => loadUserProviders(ctx.env, tx, ctx.tenantId, ctx.userId!)) : [];
+    const mine = await loadMine();
     if (!mine.length) throw forbidden('You do not have access to the workspace AI. Add your own AI provider in Settings → My AI providers, or ask an admin to grant you access.');
     list = mine.map(userProvider);
+  } else if (Array.isArray(ctx.builtinAiProviders)) {
+    // granted specific tenant models only (plus the caller's own providers), no platform fallback
+    const ids = new Set(ctx.builtinAiProviders);
+    const picked = ownOrdered.filter((p) => ids.has(p.id)).map(tenantProvider);
+    const mine = (await loadMine()).map(userProvider);
+    list = [...picked, ...mine];
+    if (!list.length) throw forbidden('None of the AI models granted to you are available right now. Ask an admin, or add your own in Settings → My AI providers.');
   } else {
     list = ownOrdered.map(tenantProvider);
     if (settings.platformFallback && platformQuotaLeft) list.push(...platformProviders(ctx.env));

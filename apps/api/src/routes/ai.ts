@@ -5,7 +5,7 @@ const uuid = z.string().uuid();
 import type { AppEnv } from '../env';
 import { ApiError, forbidden, notFound } from '../lib/errors';
 import { requireAdmin, scope } from '../middleware';
-import { aiAllowed, chatbotAllowed } from '../services/system';
+import { aiAllowed, chatbotAllowed, chatProvidersGrant } from '../services/system';
 import { type AiCtx, analyzeSentiment, askKnowledgeBase, draftEmail, invoiceSubject, nextBestActions, scoreLead, summarizeRecord } from '../services/ai/features';
 import { AiUnavailableError, availableProviders, chatWith, userProvider } from '../services/ai/router';
 import { assertSafeBaseUrl, createProviderSchema, encryptKey, hint, loadUserProviders, normaliseCreate, tenantAiSettings, updateProviderSchema } from '../services/ai/tenant-providers';
@@ -14,7 +14,7 @@ import { getRecord } from '../services/records';
 import { safeCtx } from './public';
 
 function aiCtx(c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): AiCtx {
-  return { env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, requestId: c.var.requestId, meta: c.var.meta, builtinAi: aiAllowed(c.var.principal) };
+  return { env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, requestId: c.var.requestId, meta: c.var.meta, builtinAi: aiAllowed(c.var.principal), builtinAiProviders: chatProvidersGrant(c.var.principal) };
 }
 
 /** Confirms the caller may read the record before any AI feature touches it. */
