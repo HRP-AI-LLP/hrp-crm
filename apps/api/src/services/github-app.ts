@@ -382,6 +382,8 @@ export async function repoGit(env: Env, installationId: number | string) {
       gh(token, `/repos/${repo}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha }) }),
     openPr: (repo: string, title: string, head: string, base: string, body: string) =>
       gh<{ html_url: string; number: number }>(token, `/repos/${repo}/pulls`, { method: 'POST', body: JSON.stringify({ title, head, base, body, maintainer_can_modify: true }) }),
+    mergePr: (repo: string, number: number, method: 'merge' | 'squash' | 'rebase' = 'squash') =>
+      gh<{ merged: boolean; sha?: string }>(token, `/repos/${repo}/pulls/${number}/merge`, { method: 'PUT', body: JSON.stringify({ merge_method: method }) }),
     /** Fire a workflow_dispatch (the workflow file must already exist on the default branch). */
     dispatchWorkflow: (repo: string, workflowFile: string, ref: string, inputs: Record<string, string>) =>
       gh(token, `/repos/${repo}/actions/workflows/${encodeURIComponent(workflowFile)}/dispatches`, { method: 'POST', body: JSON.stringify({ ref, inputs }) }),

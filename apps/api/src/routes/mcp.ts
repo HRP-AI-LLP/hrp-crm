@@ -15,6 +15,8 @@ import * as sd from '../services/sdlc';
 import * as pd from '../services/project-docs';
 import * as rd from '../services/release-dist';
 import * as stores from '../services/stores';
+import * as cs from '../services/code-submit';
+import { aiAllowed, chatProvidersGrant } from '../services/system';
 import { appOrigin } from '../services/mailer';
 import { DIAGRAM_TYPES, type DiagramType, specGuide } from '@synapse/shared/diagrams';
 import type { RecordCtx } from '../services/records';
@@ -40,6 +42,9 @@ function run<T>(c: Context<AppEnv>, fn: (ctx: RecordCtx) => Promise<T>, readOnly
     return fn({ ...base, agentProject } as ag.AgentCtx);
   });
 }
+
+const codeCtx = (c: Context<AppEnv>): cs.CodeCtx => ({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, requestId: c.var.requestId, meta: c.var.meta, builtinAi: aiAllowed(c.var.principal), builtinAiProviders: chatProvidersGrant(c.var.principal), sessionId: c.var.principal.sessionId, principal: c.var.principal });
+const resolveProjectId = (c: Context<AppEnv>, projectArg: unknown) => run(c, (ctx) => ag.resolveAgentProject(ctx, String(projectArg ?? '') || pinRef(c) || '').then((p) => p.id), true);
 
 const TOOLS: Tool[] = [
   {
@@ -177,6 +182,41 @@ const TOOLS: Tool[] = [
     description: 'Comments on a work item (questions for the team, notes). Mention people with @Full Name.',
     inputSchema: obj({ key: str('Item key, e.g. FLEET-12'), body: str('The comment (markdown)') }, ['key', 'body']),
     run: (c, a) => run(c, (ctx) => ag.agentComment(ctx, String(a.key), String(a.body ?? '').slice(0, 20000))),
+  },
+  {
+    name: 'submit_changes',
+    description:
+      'Submit your changes to SanchalanOS for review INSTEAD of pushing to GitHub. Send the changed files (full new text content, or deleted: true) and the work item key. SanchalanOS stores them with an audit trail, AI-reviews them against the item, and a reviewer approves before SanchalanOS itself pushes/merges to GitHub. Returns the submission id and the AI verdict + any gaps to fix; then poll submission_status.',
+    inputSchema: obj(
+      {
+        project: str('Project id, key or name (leave out when this repository is linked to one project)'),
+        itemKey: str('The work item key this implements, e.g. FLEET-12'),
+        title: str('Short title of the change'),
+        message: str('What changed and how to verify it'),
+        baseRef: str('Base branch (defaults to the repo default branch)'),
+        branch: str('Proposed branch name (optional)'),
+        files: { type: 'array', description: 'The changed files', items: { type: 'object', properties: { path: str('Repository-relative path'), content: str('Full new file contents (omit when deleting)'), deleted: { type: 'boolean', description: 'true to delete this path' } }, required: ['path'] } },
+      },
+      ['title', 'files'],
+    ),
+    run: async (c, a) => {
+      const pid = await resolveProjectId(c, a.project);
+      return cs.submitChanges(codeCtx(c), pid, cs.submitSchema.parse({ itemKey: a.itemKey, title: a.title, message: a.message, baseRef: a.baseRef, branch: a.branch, files: a.files }));
+    },
+  },
+  {
+    name: 'submission_status',
+    description: 'The review verdict on a submission from submit_changes: in_review (awaiting a reviewer), changes_requested (aiReview/reviewNote say what to fix — resubmit with submit_changes), applied (pushed; prUrl), rejected. Waits up to waitSeconds (max 25) while it is still in_review.',
+    inputSchema: obj({ project: str('Project id, key or name'), submissionId: str('The id returned by submit_changes'), waitSeconds: wait }, ['submissionId']),
+    run: async (c, a) => {
+      const pid = await resolveProjectId(c, a.project);
+      const until = Date.now() + Math.min(25, Number(a.waitSeconds ?? 0)) * 1000;
+      for (;;) {
+        const s = await cs.submissionStatus(codeCtx(c), pid, String(a.submissionId));
+        if (s.status !== 'in_review' || Date.now() >= until) return s;
+        await sleep(2000);
+      }
+    },
   },
   {
     name: 'create_work_item',

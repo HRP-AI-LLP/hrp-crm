@@ -27,6 +27,7 @@ import { AutomationTab, useLiveWork } from './WorkPlus';
 import { WebsiteTab } from './WebsiteTab';
 import { RolePermissionsButton } from './RolePermissions';
 import { RepoDownload } from './RepoDownload';
+import { CodeReviews } from './CodeReviews';
 import { WorkItemModal } from './WorkItem';
 import { MilestoneMoney } from './MilestoneMoney';
 
@@ -129,6 +130,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
         {tab === 'agent' && (
           <>
             <RepoDownload id={id} caps={(data.caps as string[]) ?? []} manage={manage} />
+            <CodeReviews id={id} />
             <CodingAgent id={id} manage={manage} />
           </>
         )}
