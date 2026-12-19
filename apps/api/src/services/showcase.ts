@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { hasAdmin } from '@synapse/shared';
 import type { Env } from '../env';
 import type { Tx } from '../lib/db';
-import { badRequest, forbidden, notFound } from '../lib/errors';
+import { forbidden, notFound } from '../lib/errors';
 import { saveFile } from './files';
 import type { RecordCtx } from './records';
 
