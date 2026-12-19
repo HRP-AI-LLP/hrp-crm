@@ -10,6 +10,7 @@ import type { RecordCtx } from '../services/records';
 import * as ps from '../services/product-studio';
 import * as sd from '../services/sdlc';
 import * as cc from '../services/cloud-connections';
+import * as acoder from '../services/ai-coder';
 import * as voice from '../services/voice';
 import { safeCtx } from './public';
 
@@ -59,6 +60,19 @@ export const sdlcRoutes = new Hono<AppEnv>()
     const b = cc.createRepoSchema.parse(await c.req.json());
     return c.json(await run(c, (ctx) => cc.createRepository(ctx, c.env, id(c), b)), 201);
   })
+  // in-server AI coder: pull repo → propose edits → review diffs → commit & open PR
+  .post('/projects/:id/ai-coder/sessions', async (c) => {
+    const b = acoder.proposeSchema.parse(await c.req.json());
+    const repo = await run(c, (ctx) => acoder.repoForCoder(ctx, id(c)));
+    return c.json(await acoder.propose(c.var.db, ai(c), c.env, scope(c), id(c), repo, b.prompt), 201);
+  })
+  .get('/projects/:id/ai-coder/sessions', async (c) => c.json(await run(c, (ctx) => acoder.listSessions(ctx, id(c)), true)))
+  .get('/ai-coder/sessions/:id', async (c) => c.json(await run(c, (ctx) => acoder.getSession(ctx, id(c)), true)))
+  .post('/ai-coder/sessions/:id/commit', async (c) => {
+    await run(c, (ctx) => acoder.assertSessionManage(ctx, id(c)));
+    return c.json(await acoder.commit(c.var.db, c.env, scope(c), id(c)));
+  })
+  .post('/ai-coder/sessions/:id/discard', async (c) => c.json(await run(c, (ctx) => acoder.discard(ctx, id(c)))))
   // voice models (Parth / assistant): configurable providers with multi-key fallback
   .get('/assistant/voice/registry', (c) => c.json(voice.voiceRegistry()))
   .get('/assistant/voice/providers', requireAdmin('metadata'), async (c) => c.json(await run(c, (ctx) => voice.listVoiceProviders(ctx), true)))

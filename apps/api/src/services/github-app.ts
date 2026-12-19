@@ -301,3 +301,42 @@ export async function createBranch(ctx: RecordCtx, env: Env, projectId: string, 
   );
   return { url, branch: name, repo: r.repo };
 }
+
+/* ───────────── Git Data API: read a repo and write a commit (for the in-server AI coder) ───────────── */
+/** A bound set of Git-Data operations for one repo, authed as the project's GitHub App installation. */
+export async function repoGit(env: Env, installationId: number | string) {
+  const token = await installationToken(env, installationId);
+  const enc = (p: string) => p.split('/').map(encodeURIComponent).join('/');
+  return {
+    /** Latest commit sha on a branch. */
+    headSha: (repo: string, branch: string) =>
+      gh<{ object: { sha: string } }>(token, `/repos/${repo}/git/ref/heads/${encodeURIComponent(branch)}`).then((r) => r.object.sha),
+    /** The tree sha of a commit. */
+    treeShaOf: (repo: string, commitSha: string) =>
+      gh<{ tree: { sha: string } }>(token, `/repos/${repo}/git/commits/${commitSha}`).then((r) => r.tree.sha),
+    /** Every path in the repo at a commit/branch (recursive). */
+    tree: (repo: string, ref: string) =>
+      gh<{ tree: { path: string; type: string; size?: number }[]; truncated?: boolean }>(token, `/repos/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`).then((r) => r.tree ?? []),
+    /** A text file's contents, or null if missing / binary / too large. */
+    file: async (repo: string, path: string, ref: string): Promise<string | null> => {
+      try {
+        const c = await gh<{ content?: string; encoding?: string }>(token, `/repos/${repo}/contents/${enc(path)}?ref=${encodeURIComponent(ref)}`);
+        if (!c?.content || c.encoding !== 'base64') return null;
+        return new TextDecoder().decode(Uint8Array.from(atob(c.content.replace(/\s/g, '')), (ch) => ch.charCodeAt(0)));
+      } catch {
+        return null;
+      }
+    },
+    blob: (repo: string, content: string) =>
+      gh<{ sha: string }>(token, `/repos/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify({ content, encoding: 'utf-8' }) }).then((r) => r.sha),
+    /** Build a new tree from a base tree; entries with sha:null delete that path. */
+    mkTree: (repo: string, baseTree: string, entries: { path: string; mode: string; type: 'blob'; sha: string | null }[]) =>
+      gh<{ sha: string }>(token, `/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: baseTree, tree: entries }) }).then((r) => r.sha),
+    commit: (repo: string, message: string, tree: string, parents: string[]) =>
+      gh<{ sha: string }>(token, `/repos/${repo}/git/commits`, { method: 'POST', body: JSON.stringify({ message, tree, parents }) }).then((r) => r.sha),
+    newBranch: (repo: string, branch: string, sha: string) =>
+      gh(token, `/repos/${repo}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha }) }),
+    openPr: (repo: string, title: string, head: string, base: string, body: string) =>
+      gh<{ html_url: string; number: number }>(token, `/repos/${repo}/pulls`, { method: 'POST', body: JSON.stringify({ title, head, base, body, maintainer_can_modify: true }) }),
+  };
+}
