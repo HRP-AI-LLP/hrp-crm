@@ -1,0 +1,10 @@
+{
+  "name": "@synapse/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SanchalanOS CLI — submit local code changes to SanchalanOS for review (no MCP required).",
+  "type": "module",
+  "bin": { "sanchalan": "bin/sanchalan.mjs" },
+  "engines": { "node": ">=18" },
+  "files": ["bin"]
+}

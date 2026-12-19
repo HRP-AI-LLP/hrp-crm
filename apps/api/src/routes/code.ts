@@ -34,6 +34,14 @@ const cctx = (c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): cs.Code
 const rc = (c: { var: AppEnv['Variables'] }, tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: c.var.meta, principal: c.var.principal, tenantId: c.var.tenant.id });
 
 export const codeRoutes = new Hono<AppEnv>()
+  // the project a project-scoped agent key belongs to (used by the CLI to self-configure)
+  .get('/me/code-project', async (c) => {
+    const pid = c.var.principal.apiKey?.projectId;
+    if (!pid) throw notFound('This key is not tied to a project. Use a project agent key.');
+    const p = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ id: string; name: string; work_key: string | null }>(`select id, name, work_key from projects where tenant_id = $1 and id = $2`, [c.var.tenant.id, pid]));
+    if (!p) throw notFound('Project not found');
+    return c.json({ id: p.id, name: p.name, key: p.work_key });
+  })
   .get('/projects/:id/code/settings', async (c) => c.json(await cs.codeSettings(cctx(c), idp(c))))
   .put('/projects/:id/code/settings', async (c) => {
     const b = z.object({ autoMerge: z.boolean() }).parse(await c.req.json());
