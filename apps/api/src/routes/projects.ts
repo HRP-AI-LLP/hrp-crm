@@ -292,7 +292,8 @@ export const projectRoutes = new Hono<AppEnv>()
           .array(
             z.object({
               userId: uuid,
-              role: z.enum(['manager', 'member', 'viewer']),
+              role: z.enum(['manager', 'member', 'viewer']).optional(),
+              title: z.string().trim().max(60).nullish(),
               billRate: z.number().min(0).max(1e9).nullish(),
               costRate: z.number().min(0).max(1e9).nullish(),
               payBasis: z.enum(['hourly', 'daily', 'monthly', 'fixed', 'commission', 'none']).optional(),
@@ -314,6 +315,13 @@ export const projectRoutes = new Hono<AppEnv>()
     for (const u of new Set([...before, ...b.members.map((m) => m.userId)])) await invalidatePrincipal(c.env, c.var.tenant, u).catch(() => undefined);
     return c.json({ ok: true });
   })
+  // project role catalogue (IT roles): built-in + workspace custom; admins manage custom roles
+  .get('/projects/role-catalog', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pj.roleCatalogue(rctx(c, tx)))))
+  .post('/projects/roles', async (c) => {
+    const b = z.object({ key: z.string().trim().max(60).optional(), label: z.string().trim().min(1).max(80), level: z.enum(['manager', 'member', 'viewer']), position: z.number().int().optional() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => pj.upsertRole(rctx(c, tx), b)), 201);
+  })
+  .delete('/projects/roles/:key', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => pj.deleteRole(rctx(c, tx), c.req.param('key')))))
   .post('/projects/:id/duplicate', async (c) => {
     const b = z.object({ name: z.string().trim().min(1).max(200), startDate: dateStr.nullish(), accountId: uuid.nullish() }).parse(await c.req.json());
     const r = await c.var.db.tx(scope(c), (tx) => pj.duplicateProject(rctx(c, tx), id(c), b));

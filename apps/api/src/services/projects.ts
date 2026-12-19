@@ -7,7 +7,7 @@
  *   view    — anyone who can read the project record, and viewer members
  * Time is approved by someone who manages the project, never by the person who logged it.
  */
-import { hasAdmin, objectPerm } from '@synapse/shared';
+import { hasAdmin, objectPerm, PROJECT_ROLE_CATALOG, projectRoleLevel, type ProjectRoleLevel } from '@synapse/shared';
 import { ApiError, badRequest, forbidden, notFound } from '../lib/errors';
 import type { Tx } from '../lib/db';
 import { saveInvoiceLines } from './billing';
@@ -122,7 +122,7 @@ export async function getProject(ctx: RecordCtx, id: string) {
   const { project, level } = await projectAccess(ctx, id);
   const obj = ctx.meta.objects.find((o) => o.key === 'project')!;
   const members = await ctx.tx.query(
-    `select m.user_id, u.full_name, u.email, m.role, m.bill_rate::float8 as bill_rate, m.cost_rate::float8 as cost_rate, m.pay_basis, m.pay_amount::float8 as pay_amount, m.commission_pct::float8 as commission_pct, m.commission_on from project_members m join users u on u.tenant_id = m.tenant_id and u.id = m.user_id
+    `select m.user_id, u.full_name, u.email, m.role, m.title, m.bill_rate::float8 as bill_rate, m.cost_rate::float8 as cost_rate, m.pay_basis, m.pay_amount::float8 as pay_amount, m.commission_pct::float8 as commission_pct, m.commission_on from project_members m join users u on u.tenant_id = m.tenant_id and u.id = m.user_id
       where m.tenant_id = $1 and m.project_id = $2 order by m.role, u.full_name`,
     [ctx.tenantId, id],
   );
@@ -180,7 +180,9 @@ export type CommissionBase = (typeof COMMISSION_BASES)[number];
 export type PayBasis = 'hourly' | 'daily' | 'monthly' | 'fixed' | 'commission' | 'none';
 export type MemberInput = {
   userId: string;
-  role: 'manager' | 'member' | 'viewer';
+  role?: 'manager' | 'member' | 'viewer';
+  /** IT job-title role (e.g. senior_developer); maps to an access level */
+  title?: string | null;
   billRate?: number | null;
   costRate?: number | null;
   /** how they are paid for this project; hourly uses costRate, daily / monthly / fixed use payAmount, commission uses commissionPct */
@@ -196,15 +198,18 @@ export async function setMembers(ctx: RecordCtx, id: string, members: MemberInpu
   if (ids.length !== members.length) throw badRequest('Each person once');
   const users = await ctx.tx.query<{ id: string }>(`select id from users where tenant_id = $1 and id = any($2::uuid[]) and status in ('active', 'invited', 'profile')`, [ctx.tenantId, ids]);
   if (users.length !== ids.length) throw badRequest('Add people from this workspace (active or invited)');
+  const custom = await ctx.tx.query<{ key: string; level: ProjectRoleLevel }>(`select key, level from project_role_catalog where tenant_id = $1`, [ctx.tenantId]);
   const before = await ctx.tx.query<{ user_id: string }>(`select user_id from project_members where tenant_id = $1 and project_id = $2`, [ctx.tenantId, id]);
   await ctx.tx.query(`delete from project_members where tenant_id = $1 and project_id = $2`, [ctx.tenantId, id]);
   for (const m of members) {
     const basis = m.payBasis ?? 'hourly';
     if (['daily', 'monthly', 'fixed'].includes(basis) && m.payAmount == null) throw badRequest(`Enter the ${basis === 'daily' ? 'day rate' : basis === 'monthly' ? 'monthly salary' : 'fixed amount'} for each person paid that way`);
     if (basis === 'commission' && m.commissionPct == null) throw badRequest('Enter the commission % for each person paid on commission');
+    const title = m.title ?? m.role ?? 'member';
+    const level = m.role ?? projectRoleLevel(title, custom);
     await ctx.tx.query(
-      `insert into project_members (tenant_id, project_id, user_id, role, bill_rate, cost_rate, pay_basis, pay_amount, commission_pct, commission_on) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [ctx.tenantId, id, m.userId, m.role, m.billRate ?? null, basis === 'hourly' ? (m.costRate ?? null) : null, basis, ['daily', 'monthly', 'fixed'].includes(basis) ? m.payAmount : null, basis === 'commission' ? m.commissionPct : null, m.commissionOn ?? 'invoiced'],
+      `insert into project_members (tenant_id, project_id, user_id, role, title, bill_rate, cost_rate, pay_basis, pay_amount, commission_pct, commission_on) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [ctx.tenantId, id, m.userId, level, title, m.billRate ?? null, basis === 'hourly' ? (m.costRate ?? null) : null, basis, ['daily', 'monthly', 'fixed'].includes(basis) ? m.payAmount : null, basis === 'commission' ? m.commissionPct : null, m.commissionOn ?? 'invoiced'],
     );
   }
   const added = ids.filter((u) => !before.some((b) => b.user_id === u));
@@ -1549,4 +1554,34 @@ export async function projectCosts(ctx: RecordCtx, projectId: string) {
     : [];
   const eco = manage ? await projectEconomics(ctx.tx, ctx.tenantId, projectId) : null;
   return { level, expenses, bills, economics: eco ? { ...eco, byMember: undefined } : null };
+}
+
+
+/* ───────────────────────── project role catalogue (IT roles) ───────────────────────── */
+export async function roleCatalogue(ctx: RecordCtx) {
+  const custom = await ctx.tx.query<{ key: string; label: string; level: string; position: number }>(
+    `select key, label, level, position from project_role_catalog where tenant_id = $1 order by position, label`, [ctx.tenantId],
+  );
+  return {
+    builtin: PROJECT_ROLE_CATALOG,
+    custom: custom.map((c) => ({ key: c.key, label: c.label, level: c.level, group: 'Custom' })),
+  };
+}
+
+export async function upsertRole(ctx: RecordCtx, input: { key?: string; label: string; level: ProjectRoleLevel; position?: number }) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can manage project roles.');
+  const key = (input.key || input.label).toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  if (!key) throw badRequest('Give the role a name');
+  await ctx.tx.query(
+    `insert into project_role_catalog (tenant_id, key, label, level, position) values ($1,$2,$3,$4,$5)
+     on conflict (tenant_id, key) do update set label = $3, level = $4, position = coalesce($5, project_role_catalog.position)`,
+    [ctx.tenantId, key, input.label.trim().slice(0, 80), input.level, input.position ?? 100],
+  );
+  return { key };
+}
+
+export async function deleteRole(ctx: RecordCtx, key: string) {
+  if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can manage project roles.');
+  await ctx.tx.query(`delete from project_role_catalog where tenant_id = $1 and key = $2`, [ctx.tenantId, key]);
+  return { ok: true };
 }

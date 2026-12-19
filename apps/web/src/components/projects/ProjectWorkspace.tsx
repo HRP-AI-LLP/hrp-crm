@@ -2148,6 +2148,11 @@ function Team({ id, data, manage }: { id: string; data: Json; manage: boolean })
   const info = (userId: string) => (adminUsers.data?.items ?? []).find((u) => u.id === userId);
   const [editUser, setEditUser] = useState<Json | null>(null);
   const [link, setLink] = useState<{ title: string; intro: string; url: string } | null>(null);
+  const roleCat = useQuery({ queryKey: ['project-roles'], queryFn: () => get<{ builtin: Json[]; custom: Json[] }>('/api/v1/projects/role-catalog') });
+  const roleList = [...(roleCat.data?.builtin ?? []), ...(roleCat.data?.custom ?? [])];
+  const roleGroups = [...new Set(roleList.map((r) => String(r.group)))];
+  const levelOf = (key: string) => String(roleList.find((r) => r.key === key)?.level ?? (key === 'manager' || key === 'viewer' ? key : 'member'));
+  const [newRole, setNewRole] = useState<{ label: string; level: string }>({ label: '', level: 'member' });
   const reinvite = async (userId: string, name: string) => {
     const r = (await act(() => post<{ inviteUrl: string; emailed: boolean }>(`/api/admin/users/${userId}/invite-link`), 'Invitation created')) as { inviteUrl: string; emailed: boolean } | null;
     if (r && !r.emailed) setLink({ title: 'Invitation link', intro: `Send this link to ${name}. It is valid for 7 days.`, url: r.inviteUrl });
@@ -2188,6 +2193,18 @@ function Team({ id, data, manage }: { id: string; data: Json; manage: boolean })
       <p className="small muted" style={{ margin: 0 }}>
         Project manager: <b>{data.project.manager ?? '—'}</b> (the record owner). Managers plan the work and approve time; members work on tasks and log time; viewers only look.
       </p>
+      {manage && userAdmin && (
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+          <span className="small muted">Add a custom role:</span>
+          <input placeholder="Role name (e.g. Release manager)" value={newRole.label} onChange={(e) => setNewRole({ ...newRole, label: e.target.value })} style={{ width: 220 }} />
+          <select value={newRole.level} onChange={(e) => setNewRole({ ...newRole, level: e.target.value })} aria-label="Access level">
+            <option value="manager">Manage (add / edit / delete)</option>
+            <option value="member">Member (add / edit)</option>
+            <option value="viewer">Viewer (read only)</option>
+          </select>
+          <button type="button" className="btn sm" disabled={!newRole.label.trim()} onClick={async () => { await act(() => post('/api/v1/projects/roles', { label: newRole.label.trim(), level: newRole.level })); setNewRole({ label: '', level: 'member' }); roleCat.refetch(); }}>Add role</button>
+        </div>
+      )}
       <table className="data">
         <thead>
           <tr>
