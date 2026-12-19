@@ -14,7 +14,7 @@ import { getRecord } from '../services/records';
 import { safeCtx } from './public';
 
 function aiCtx(c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): AiCtx {
-  return { env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, requestId: c.var.requestId, meta: c.var.meta, builtinAi: aiAllowed(c.var.principal), builtinAiProviders: chatProvidersGrant(c.var.principal) };
+  return { env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, requestId: c.var.requestId, meta: c.var.meta, builtinAi: aiAllowed(c.var.principal), builtinAiProviders: chatProvidersGrant(c.var.principal), sessionId: c.var.principal.sessionId };
 }
 
 /** Confirms the caller may read the record before any AI feature touches it. */

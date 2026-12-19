@@ -25,6 +25,8 @@ export interface AiCtx {
   builtinAi?: boolean;
   /** When set, restricts built-in chat to specific tenant provider ids ('all' = no restriction). */
   builtinAiProviders?: 'all' | string[];
+  /** the caller's sign-in session id, for per-session token budgets */
+  sessionId?: string;
   /** Background/automated runs (e.g. AI delivery) are metered but exempt from the per-person daily cap,
    *  which is meant for interactive chat — a single multi-step run can legitimately far exceed it. */
   uncapped?: boolean;
@@ -58,18 +60,31 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
     settings: await tenantAiSettings(tx, ctx.tenantId),
     // today's token use and the per-person daily cap for the person making this call (admin-set, else the org default)
     userCap: ctx.userId
-      ? await tx.one<{ usedtok: string; lim: number | null; owner: boolean }>(
-          `select coalesce((select sum(input_tokens + output_tokens) from ai_usage where tenant_id = $1 and actor_id = $2 and ok and created_at > now() - interval '1 day'), 0)::bigint as usedtok,
-                  (select (attributes->>'aiDailyTokens')::int from users where tenant_id = $1 and id = $2) as lim,
-                  coalesce((select is_owner from users where tenant_id = $1 and id = $2), false) as owner`,
-          [ctx.tenantId, ctx.userId],
+      ? await tx.one<{ owner: boolean; limits: Record<string, unknown> | null; legacy_day: number | null; d: string; w: string; m: string; s: string }>(
+          `select coalesce((select is_owner from users where tenant_id = $1 and id = $2), false) as owner,
+                  (select attributes->'aiLimits' from users where tenant_id = $1 and id = $2) as limits,
+                  (select (attributes->>'aiDailyTokens')::int from users where tenant_id = $1 and id = $2) as legacy_day,
+                  coalesce((select sum(input_tokens + output_tokens) from ai_usage where tenant_id = $1 and actor_id = $2 and ok and created_at > now() - interval '1 day'), 0)::bigint as d,
+                  coalesce((select sum(input_tokens + output_tokens) from ai_usage where tenant_id = $1 and actor_id = $2 and ok and created_at > now() - interval '7 days'), 0)::bigint as w,
+                  coalesce((select sum(input_tokens + output_tokens) from ai_usage where tenant_id = $1 and actor_id = $2 and ok and created_at > now() - interval '30 days'), 0)::bigint as m,
+                  coalesce((select sum(input_tokens + output_tokens) from ai_usage where tenant_id = $1 and actor_id = $2 and ok and session_id = $3), 0)::bigint as s`,
+          [ctx.tenantId, ctx.userId, ctx.sessionId ?? ''],
         )
       : null,
   }));
-  // owners and background runs are never capped; otherwise a person's own cap, or the org default
-  const cap = userCap?.owner || ctx.uncapped ? 0 : Number(userCap?.lim ?? ctx.env.AI_DAILY_TOKENS_PER_USER ?? 0);
-  if (cap > 0 && Number(userCap?.usedtok ?? 0) >= cap)
-    throw tooMany(`You have reached your daily AI limit of ${cap.toLocaleString()} tokens. It resets in 24 hours; an admin can change it in Settings → AI models.`);
+  // owners and background runs are never capped; otherwise enforce day / week / month / session budgets
+  if (userCap && !userCap.owner && !ctx.uncapped) {
+    const lim = (userCap.limits ?? {}) as { day?: number; week?: number; month?: number; session?: number };
+    const day = Number(lim.day ?? userCap.legacy_day ?? ctx.env.AI_DAILY_TOKENS_PER_USER ?? 0);
+    const checks: [string, number, number][] = [
+      ['daily', Number(userCap.d), day],
+      ['weekly', Number(userCap.w), Number(lim.week ?? 0)],
+      ['monthly', Number(userCap.m), Number(lim.month ?? 0)],
+      ['per-session', Number(userCap.s), Number(lim.session ?? 0)],
+    ];
+    for (const [label, usedT, cap] of checks)
+      if (cap > 0 && usedT >= cap) throw tooMany(`You have reached your ${label} AI token limit of ${cap.toLocaleString()} tokens. Ask an admin to raise it.`);
+  }
   const platformQuotaLeft = Number(used?.n ?? 0) < limit;
   // Model routing: an admin can pin a task (or a finer route like "agent:qa") to one of their own
   // models. The pinned model is tried first; the rest stay as fallback so a down provider still works.
@@ -113,8 +128,8 @@ export async function guardedChat(ctx: AiCtx, req: ChatRequest) {
             if (a.inputTokens) meter(svc, 'input_tokens', { calls: 0, units: a.inputTokens });
             if (a.outputTokens) meter(svc, 'output_tokens', { calls: 0, units: a.outputTokens });
             await tx.query(
-              `insert into ai_usage (tenant_id, actor_id, task, provider, model, input_tokens, output_tokens, latency_ms, ok) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-              [ctx.tenantId, ctx.userId, req.task, a.tenantOwned ? `tenant:${a.kind}` : a.provider, a.model, a.inputTokens ?? null, a.outputTokens ?? null, a.latencyMs, a.ok],
+              `insert into ai_usage (tenant_id, actor_id, task, provider, model, input_tokens, output_tokens, latency_ms, ok, session_id) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+              [ctx.tenantId, ctx.userId, req.task, a.tenantOwned ? `tenant:${a.kind}` : a.provider, a.model, a.inputTokens ?? null, a.outputTokens ?? null, a.latencyMs, a.ok, ctx.sessionId ?? null],
             );
             if (a.tenantOwned) {
               await tx.query(

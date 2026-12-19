@@ -114,12 +114,15 @@ function AiAccessModal({ user, onClose }: { user: Json; onClose: () => void }) {
   const [scope, setScope] = useState<'none' | 'all' | 'specific'>(g0.chat === 'all' ? 'all' : Array.isArray(g0.chat) && g0.chat.length ? 'specific' : 'none');
   const [ids, setIds] = useState<string[]>(Array.isArray(g0.chat) ? (g0.chat as string[]) : []);
   const [caps, setCaps] = useState<AiCaps>({ tts: !!g0.tts, stt: !!g0.stt, image: !!g0.image, audio: !!g0.audio, video: !!g0.video });
+  const l0 = (a.aiLimits as Record<string, number> | undefined) ?? (a.aiDailyTokens ? { day: Number(a.aiDailyTokens) } : {});
+  const [lim, setLim] = useState<Record<string, string>>({ day: String(l0.day ?? ''), week: String(l0.week ?? ''), month: String(l0.month ?? ''), session: String(l0.session ?? '') });
   const [busy, setBusy] = useState(false);
   const save = async () => {
     const chat = scope === 'all' ? 'all' : scope === 'specific' ? ids : [];
     const attrs: Record<string, unknown> = { ...a };
     delete attrs.aiAccess;
     attrs.aiGrant = { chat, ...caps };
+    attrs.aiLimits = { day: Number(lim.day) || 0, week: Number(lim.week) || 0, month: Number(lim.month) || 0, session: Number(lim.session) || 0 };
     setBusy(true);
     try {
       await patch(`/api/admin/users/${user.id}`, { attributes: attrs });
@@ -154,6 +157,18 @@ function AiAccessModal({ user, onClose }: { user: Json; onClose: () => void }) {
           {AI_CAPS.map(([k, lbl]) => (
             <label key={k} className="row" style={{ gap: 6 }}><input type="checkbox" checked={caps[k]} onChange={(e) => setCaps({ ...caps, [k]: e.target.checked })} /> {lbl}</label>
           ))}
+        </div>
+        <div className="stack" style={{ gap: 6 }}>
+          <b>Token budgets</b>
+          <span className="small muted">Caps on how many AI tokens this person may use, so granted access can't be misused. Leave blank or 0 for no limit.</span>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {([['day', 'Per day'], ['week', 'Per week'], ['month', 'Per month'], ['session', 'Per session']] as [string, string][]).map(([k, lbl]) => (
+              <label key={k} className="stack" style={{ gap: 2 }}>
+                <span className="small muted">{lbl}</span>
+                <input type="number" min={0} style={{ width: 120 }} placeholder="no limit" value={lim[k]} onChange={(e) => setLim({ ...lim, [k]: e.target.value })} />
+              </label>
+            ))}
+          </div>
         </div>
       </div>
     </Modal>
