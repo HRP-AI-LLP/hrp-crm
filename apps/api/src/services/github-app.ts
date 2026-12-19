@@ -14,7 +14,7 @@ import { hmacSha256Hex, timingSafeEqual } from '../lib/crypto';
 import type { Db, Tx } from '../lib/db';
 import { badRequest, notFound } from '../lib/errors';
 import { signState, verifyState, type OAuthProvider } from './integrations';
-import { projectAccess } from './projects';
+import { assertCap, projectAccess } from './projects';
 import type { RecordCtx } from './records';
 
 const API = 'https://api.github.com';

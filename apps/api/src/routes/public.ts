@@ -96,6 +96,7 @@ export const publicRoutes = new Hono<AppEnv>()
   // scanner webhook (server-to-server): SonarQube/Snyk/etc. POST their result here
   .post('/scan/:slug/:token', async (c) => {
     const t = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.param('slug'));
+    if (!t) return c.json({ ok: false, error: 'unknown tenant' }, 404);
     const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     const r = await c.var.db.tx({ tenantId: t.id }, (tx) => cq.ingestScan(tx, t.id, c.req.param('token'), body));
     return c.json(r, r.ok ? 200 : 404);
