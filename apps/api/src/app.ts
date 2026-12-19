@@ -32,6 +32,7 @@ import { mobileRoutes } from './routes/mobile';
 import { integrationAdminRoutes, integrationPublicRoutes, integrationRoutes } from './routes/integrations';
 import { publicRoutes } from './routes/public';
 import { showcaseRoutes } from './routes/showcase';
+import { websiteRoutes } from './routes/website';
 import { whatsappAdminRoutes, whatsappPublicRoutes, whatsappRoutes } from './routes/whatsapp';
 import { digestRoutes, insightsAdminRoutes, insightsRoutes, sharePublicRoutes } from './routes/insights';
 import { tallyAdminRoutes, tallyPublicRoutes } from './routes/tally';
@@ -127,6 +128,7 @@ export function createApp() {
   app.route('/api/v1', salesRoutes);
   app.route('/api/v1', flowRoutes);
   app.route('/api/v1', showcaseRoutes);
+  app.route('/api/v1', websiteRoutes);
   app.route('/api/v1', opsRoutes);
   app.route('/api/v1', fieldRoutes);
   app.route('/api/v1', billingRoutes);
