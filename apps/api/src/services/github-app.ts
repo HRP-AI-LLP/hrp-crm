@@ -317,7 +317,7 @@ async function githubRepoOf(tx: Tx, tenantId: string, projectId: string, repoId?
 }
 
 /** Download the repo as a zip (private repos too) via the installation token. No access check. */
-export async function fetchRepoZip(env: Env, tx: Tx, tenantId: string, projectId: string, opts: { repoId?: string; ref?: string } = {}): Promise<{ bytes: ArrayBuffer; filename: string }> {
+export async function fetchRepoZip(env: Env, tx: Tx, tenantId: string, projectId: string, opts: { repoId?: string; ref?: string } = {}): Promise<{ stream: ReadableStream<Uint8Array> | null; filename: string }> {
   const r = await githubRepoOf(tx, tenantId, projectId, opts.repoId);
   const ref = opts.ref && SAFE_REF(opts.ref) ? opts.ref : r.default_branch;
   const token = await installationToken(env, r.installation_id);
@@ -326,9 +326,9 @@ export async function fetchRepoZip(env: Env, tx: Tx, tenantId: string, projectId
     redirect: 'follow',
   });
   if (!res.ok) throw badRequest(`Could not fetch the code archive from GitHub (HTTP ${res.status}).`);
-  const bytes = await res.arrayBuffer();
   const clean = (x: string) => x.replace(/[^a-zA-Z0-9._-]+/g, '-');
-  return { bytes, filename: `${clean(r.repo)}-${clean(ref)}.zip` };
+  // stream the archive straight through — never buffer a whole repo in the Worker
+  return { stream: res.body, filename: `${clean(r.repo)}-${clean(ref)}.zip` };
 }
 
 /** Team member download: requires the repo.download capability. */
@@ -374,7 +374,7 @@ export async function repoGit(env: Env, installationId: number | string) {
     blob: (repo: string, content: string) =>
       gh<{ sha: string }>(token, `/repos/${repo}/git/blobs`, { method: 'POST', body: JSON.stringify({ content, encoding: 'utf-8' }) }).then((r) => r.sha),
     /** Build a new tree from a base tree; entries with sha:null delete that path. */
-    mkTree: (repo: string, baseTree: string, entries: { path: string; mode: string; type: 'blob'; sha: string | null }[]) =>
+    mkTree: (repo: string, baseTree: string, entries: { path: string; mode: string; type: 'blob'; sha?: string | null; content?: string }[]) =>
       gh<{ sha: string }>(token, `/repos/${repo}/git/trees`, { method: 'POST', body: JSON.stringify({ base_tree: baseTree, tree: entries }) }).then((r) => r.sha),
     commit: (repo: string, message: string, tree: string, parents: string[]) =>
       gh<{ sha: string }>(token, `/repos/${repo}/git/commits`, { method: 'POST', body: JSON.stringify({ message, tree, parents }) }).then((r) => r.sha),

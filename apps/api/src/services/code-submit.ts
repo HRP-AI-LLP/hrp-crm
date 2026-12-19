@@ -28,6 +28,7 @@ export const submitSchema = z.object({
   message: z.string().trim().max(8000).nullish(),
   baseRef: z.string().trim().max(200).nullish(),
   branch: z.string().trim().max(200).regex(/^[A-Za-z0-9._/-]*$/).nullish(),
+  baseSha: z.string().trim().max(60).nullish(),
   files: z.array(fileSchema).min(1).max(300),
 });
 export type SubmitInput = z.infer<typeof submitSchema>;
@@ -73,6 +74,11 @@ export async function submitChanges(ctx: CodeCtx, projectId: string, input: Subm
     const gate = await getGate(tx, ctx.tenantId, projectId);
     return { repo, item, standards: gate.standards ?? null };
   });
+  // record the base commit this was built on, so apply can detect base drift
+  let baseSha = input.baseSha ?? null;
+  if (!baseSha && prep.repo.installation_id) {
+    try { baseSha = await (await repoGit(ctx.env, prep.repo.installation_id)).headSha(prep.repo.repo, input.baseRef || prep.repo.default_branch); } catch { baseSha = null; }
+  }
 
   // AI review against the item's acceptance criteria
   const changed = input.files.map((f) => ({ path: f.path, deleted: !!f.deleted, preview: f.deleted ? null : (f.content ?? '').slice(0, 6000) }));
@@ -105,11 +111,11 @@ export async function submitChanges(ctx: CodeCtx, projectId: string, input: Subm
 
   const saved = await ctx.db.tx(sc(ctx), async (tx) => {
     const row = await tx.one<{ id: string }>(
-      `insert into code_submissions (tenant_id, project_id, repo_id, item_id, user_id, title, message, base_ref, branch, files, status, ai_verdict, ai_review)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) returning id`,
+      `insert into code_submissions (tenant_id, project_id, repo_id, item_id, user_id, title, message, base_ref, branch, files, status, ai_verdict, ai_review, base_sha)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
       [
         ctx.tenantId, projectId, prep.repo.id, prep.item?.id ?? null, ctx.userId, input.title.slice(0, 300), input.message ?? null,
-        (input.baseRef || prep.repo.default_branch).slice(0, 200), input.branch || null, JSON.stringify(input.files), status, verdict, JSON.stringify(review),
+        (input.baseRef || prep.repo.default_branch).slice(0, 200), input.branch || null, JSON.stringify(input.files), status, verdict, JSON.stringify(review), baseSha,
       ],
     );
     await tx.query(`insert into audit_logs (tenant_id, actor_id, action, object_key, record_id, changes) values ($1,$2,'code_submitted','code_submission',$3,$4)`, [ctx.tenantId, ctx.userId, row!.id, JSON.stringify({ project: projectId, item: input.itemKey ?? null, files: input.files.length, verdict })]);
@@ -165,8 +171,8 @@ export const reviewSchema = z.object({ decision: z.enum(['approve', 'changes', '
 export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: string, input: z.infer<typeof reviewSchema>) {
   const sub = await ctx.db.tx(sc(ctx, true), async (tx) => {
     await assertCap(rc(ctx, tx), projectId, 'review.approve');
-    const s = await tx.one<{ id: string; status: string; title: string; message: string | null; base_ref: string; branch: string | null; files: { path: string; content?: string; deleted?: boolean }[]; repo_id: string | null; item_id: string | null; user_id: string; ai_verdict: string | null; ai_review: { score?: number; gaps?: { severity?: string }[] } | null }>(
-      `select id, status, title, message, base_ref, branch, files, repo_id::text, item_id::text, user_id::text, ai_verdict, ai_review from code_submissions where tenant_id = $1 and project_id = $2 and id = $3 for update`,
+    const s = await tx.one<{ id: string; status: string; title: string; message: string | null; base_ref: string; branch: string | null; files: { path: string; content?: string; deleted?: boolean }[]; repo_id: string | null; item_id: string | null; user_id: string; ai_verdict: string | null; ai_review: { score?: number; gaps?: { severity?: string }[] } | null; base_sha: string | null }>(
+      `select id, status, title, message, base_ref, branch, files, repo_id::text, item_id::text, user_id::text, ai_verdict, ai_review, base_sha from code_submissions where tenant_id = $1 and project_id = $2 and id = $3 for update`,
       [ctx.tenantId, projectId, id],
     );
     if (!s) throw notFound('Submission not found');
@@ -199,12 +205,13 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
   try {
     const git = await repoGit(ctx.env, repo.installation_id);
     const baseSha = await git.headSha(repo.repo, sub.base_ref);
-    const baseTree = await git.treeShaOf(repo.repo, baseSha);
-    const entries: { path: string; mode: string; type: 'blob'; sha: string | null }[] = [];
-    for (const f of sub.files) {
-      if (f.deleted) entries.push({ path: f.path, mode: '100644', type: 'blob', sha: null });
-      else entries.push({ path: f.path, mode: '100644', type: 'blob', sha: await git.blob(repo.repo, f.content ?? '') });
+    // base drift: if the branch moved since the developer submitted, don't silently clobber it
+    if (sub.base_sha && sub.base_sha !== baseSha && !input.force) {
+      throw badRequest(`The ${sub.base_ref} branch has moved since this was submitted. Ask the developer to rebase and resubmit, or approve again with override.`);
     }
+    const baseTree = await git.treeShaOf(repo.repo, baseSha);
+    // inline the file content in the tree — one request, instead of a blob request per file
+    const entries = sub.files.map((f) => (f.deleted ? { path: f.path, mode: '100644', type: 'blob' as const, sha: null } : { path: f.path, mode: '100644', type: 'blob' as const, content: f.content ?? '' }));
     const tree = await git.mkTree(repo.repo, baseTree, entries);
     const submitter = await ctx.db.tx(sc(ctx, true), (tx) => tx.one<{ full_name: string }>(`select full_name from users where tenant_id = $1 and id = $2`, [ctx.tenantId, sub.user_id]));
     const message = `${sub.title}\n\n${sub.message ?? ''}\n\n${itemKey ? `Item: #${itemKey.n}\n` : ''}Submitted-by: ${submitter?.full_name ?? 'developer'}\nReviewed-by: ${ctx.principal.user.fullName ?? 'reviewer'}\nApplied via SanchalanOS`.trim();

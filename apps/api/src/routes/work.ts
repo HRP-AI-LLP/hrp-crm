@@ -306,7 +306,7 @@ export const workRoutes = new Hono<AppEnv>()
   .get('/projects/:id/repo/refs', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => ghapp.repoRefs(rctx(c, tx), c.env, id(c), c.req.query('repoId') || undefined))))
   .get('/projects/:id/repo/archive', async (c) => {
     const out = await c.var.db.tx(scope(c, true), (tx) => ghapp.repoArchive(rctx(c, tx), c.env, id(c), { repoId: c.req.query('repoId') || undefined, ref: c.req.query('ref') || undefined }));
-    return new Response(out.bytes, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${out.filename}"` } });
+    return new Response(out.stream, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${out.filename}"` } });
   })
   .put('/projects/:id/repo/client-download', async (c) => {
     const b = z.object({ enabled: z.boolean() }).parse(await c.req.json());

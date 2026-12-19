@@ -13,6 +13,7 @@ import type { Tx } from '../lib/db';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
 import type { RecordCtx } from './records';
 import { projectAccess } from './projects';
+import { assertSafeBaseUrl } from './ai/tenant-providers';
 
 export const SEVERITY = ['low', 'medium', 'high', 'critical'] as const;
 export type Severity = (typeof SEVERITY)[number];
@@ -127,7 +128,8 @@ export async function refreshScanner(ctx: RecordCtx, env: Env, projectId: string
   try {
     if (s.provider === 'sonarqube') {
       if (!s.base_url || !s.project_key) throw new Error('Set the SonarQube server URL and project key.');
-      const res = await fetch(`${s.base_url.replace(/\/$/, '')}/api/qualitygates/project_status?projectKey=${encodeURIComponent(s.project_key)}`, {
+      const safe = assertSafeBaseUrl(s.base_url, { allowLocal: true }); // blocks metadata/link-local; self-hosted LAN is allowed
+      const res = await fetch(`${safe}/api/qualitygates/project_status?projectKey=${encodeURIComponent(s.project_key)}`, {
         headers: token ? { authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error(`SonarQube returned HTTP ${res.status}`);

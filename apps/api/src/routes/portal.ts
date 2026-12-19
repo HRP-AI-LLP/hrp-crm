@@ -219,7 +219,7 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
       return ghapp.fetchRepoZip(c.env, tx, c.var.tenant.id, pid, { ref });
     });
     void c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => logClientActivity(tx, c.var.tenant.id, portalOf(c).portalUserId, 'download', 'code_zip', pid)).catch(() => {});
-    return new Response(out.bytes, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${out.filename}"` } });
+    return new Response(out.stream, { headers: { 'content-type': 'application/zip', 'content-disposition': `attachment; filename="${out.filename}"` } });
   })
   /* client posts a query / feedback / support request; staff get a nudge */
   .post('/portal/projects/:id/queries', async (c) => {

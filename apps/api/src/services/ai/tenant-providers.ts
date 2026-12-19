@@ -22,6 +22,8 @@ export function assertSafeBaseUrl(raw: string, opts: { allowLocal?: boolean } = 
   }
   const host = u.hostname.toLowerCase();
   if (u.username || u.password) throw badRequest('Base URL must not contain credentials');
+  // never allow cloud metadata / link-local endpoints, even for local providers (SSRF)
+  if (host === '169.254.169.254' || host === '169.254.170.2' || host.startsWith('169.254.') || host === '100.100.100.200' || host === 'metadata.google.internal' || host.endsWith('.metadata.google.internal')) throw badRequest('That address is not allowed');
   // Local inference endpoints (Ollama, self-hosted whisper, vLLM, LocalAI) may be http and on a
   // LAN / localhost address; cloud providers must be a public https host.
   if (opts.allowLocal) {
