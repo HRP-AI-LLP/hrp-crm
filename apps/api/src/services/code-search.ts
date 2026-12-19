@@ -14,14 +14,16 @@ const txo = (c: KbCtx, readOnly = false) => ({ tenantId: c.tenantId, userId: c.u
 const CODE_EXT = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'go', 'rs', 'java', 'kt', 'rb', 'php', 'cs', 'cpp', 'cc', 'h', 'hpp', 'c', 'swift', 'scala', 'sql', 'sh', 'css', 'scss', 'html', 'vue', 'svelte', 'json', 'yaml', 'yml', 'toml', 'md', 'proto', 'graphql', 'tf']);
 const SKIP_DIR = /(^|\/)(node_modules|dist|build|\.git|vendor|\.next|coverage|out|__pycache__)\//;
 
+/** Whether a repo path is an indexable source file within the size budget. */
+export const isIndexablePath = (path: string, size = 0): boolean =>
+  !SKIP_DIR.test('/' + path) && CODE_EXT.has((path.split('.').pop() ?? '').toLowerCase()) && size <= 200_000;
+
 /** (Re)index the source files of a project's repo into the knowledge base under kind 'code'. */
 export async function indexRepoCode(c: KbCtx, projectId: string, repoId?: string): Promise<{ indexed: number; skipped: number }> {
   const repo = await c.db.tx(txo(c, true), (t) => githubRepoOf(t, c.tenantId, projectId, repoId));
   const git = await repoGit(c.env, repo.installation_id);
   const files = await git.tree(repo.repo, repo.default_branch);
-  const pick = files
-    .filter((f) => f.type === 'blob' && !SKIP_DIR.test('/' + f.path) && CODE_EXT.has((f.path.split('.').pop() ?? '').toLowerCase()) && (f.size ?? 0) <= 200_000)
-    .slice(0, 500);
+  const pick = files.filter((f) => f.type === 'blob' && isIndexablePath(f.path, f.size ?? 0)).slice(0, 500);
   let indexed = 0;
   let skipped = 0;
   for (const f of pick) {
