@@ -80,8 +80,20 @@ export async function submitChanges(ctx: CodeCtx, projectId: string, input: Subm
     try { baseSha = await (await repoGit(ctx.env, prep.repo.installation_id)).headSha(prep.repo.repo, input.baseRef || prep.repo.default_branch); } catch { baseSha = null; }
   }
 
-  // AI review against the item's acceptance criteria
-  const changed = input.files.map((f) => ({ path: f.path, deleted: !!f.deleted, preview: f.deleted ? null : (f.content ?? '').slice(0, 6000) }));
+  // AI review against the item's acceptance criteria — enriched with the base ("before") version
+  // of each changed file so the reviewer judges the diff, not just the new content.
+  const changed: { path: string; deleted: boolean; preview: string | null; before?: string }[] = input.files.map((f) => ({ path: f.path, deleted: !!f.deleted, preview: f.deleted ? null : (f.content ?? '').slice(0, 6000) }));
+  if (prep.repo.installation_id) {
+    try {
+      const git = await repoGit(ctx.env, prep.repo.installation_id);
+      const ref = input.baseRef || prep.repo.default_branch;
+      for (const f of changed.slice(0, 8)) {
+        if (f.deleted) continue;
+        const before = await git.file(prep.repo.repo, f.path, ref).catch(() => null);
+        if (before != null) f.before = before.slice(0, 4000);
+      }
+    } catch { /* best effort — review still runs on the new content */ }
+  }
   const sys =
     'You are a senior code reviewer for SanchalanOS. Review a developer submission against the board work item it implements. Judge correctness, whether it actually satisfies the acceptance criteria, obvious bugs, security issues, and missing pieces (tests, error handling). ' +
     'Return STRICT JSON only: {"verdict":"pass|changes|fail","score":0-100,"summary":string,"gaps":[{"severity":"low|medium|high|critical","note":string,"path":string|null}]}. ' +
@@ -218,7 +230,20 @@ export async function reviewSubmission(ctx: CodeCtx, projectId: string, id: stri
     commitSha = await git.commit(repo.repo, message, tree, [baseSha]);
     let branch = (sub.branch || `sanchalan/sub-${id.slice(0, 8)}`).replace(/[^A-Za-z0-9._/-]/g, '-');
     try { await git.newBranch(repo.repo, branch, commitSha); } catch { branch = `${branch}-${Date.now().toString(36)}`; await git.newBranch(repo.repo, branch, commitSha); }
-    const pr = await git.openPr(repo.repo, sub.title, branch, sub.base_ref, `${sub.message ?? ''}\n\nReviewed and applied through SanchalanOS.`);
+    let prBody = `${sub.message ?? ''}\n\nReviewed and applied through SanchalanOS.`;
+    try {
+      const gen = await guardedChat(ctx, {
+        task: 'sdlc_document',
+        containsPii: false,
+        maxTokens: 500,
+        messages: [
+          { role: 'system', content: 'Write a concise GitHub pull-request description in markdown: a one-line summary, a "## What changed" bullet list, and a "## Why" line. No preamble, no code fences around the whole thing.' },
+          { role: 'user', content: JSON.stringify({ title: sub.title, message: sub.message, item: itemKey ? `#${itemKey.n}` : null, files: sub.files.map((f) => ({ path: f.path, deleted: !!f.deleted })) }) },
+        ],
+      });
+      if (gen.text.trim()) prBody = `${gen.text.trim()}\n\n---\n_Reviewed and applied through SanchalanOS._`;
+    } catch { /* keep the plain body */ }
+    const pr = await git.openPr(repo.repo, sub.title, branch, sub.base_ref, prBody);
     prUrl = pr.html_url;
     if (autoMerge) { try { const m = await git.mergePr(repo.repo, pr.number); merged = !!m.merged; } catch { merged = false; } }
   } catch (e) {
