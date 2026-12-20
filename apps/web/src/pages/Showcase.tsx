@@ -5,7 +5,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { del, get, patch, post, upload } from '../lib/api';
+import { del, get, patch, post, put, upload } from '../lib/api';
 import { Empty, Modal, Spinner, useToast } from '../components/ui';
 
 type Json = Record<string, any>;
@@ -189,6 +189,8 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           </div>
         )}
 
+        <DemoLogin it={it} canManage={canManage} />
+
         {canManage && (
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
             <button className="btn sm" disabled={busy} onClick={() => save({ status: it.status === 'published' ? 'draft' : 'published' })}>{it.status === 'published' ? 'Unpublish' : 'Publish'}</button>
@@ -207,3 +209,70 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
 }
 
 const camel = (snake: string) => snake.replace(/_([a-z])/g, (_, c) => c.toUpperCase());
+
+/** Demo login: admins set a shared demo account (password encrypted server-side); anyone with
+ *  showcase access can launch the demo and get the credentials to sign in. */
+function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
+  const toast = useToast();
+  const [u, setU] = useState<string>(it.demo_username ?? '');
+  const [pw, setPw] = useState('');
+  const [lu, setLu] = useState<string>(it.demo_login_url ?? '');
+  const [has, setHas] = useState<boolean>(!!it.has_demo_credentials || !!it.demo_username);
+  const [busy, setBusy] = useState(false);
+  const [creds, setCreds] = useState<{ username: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null } | null>(null);
+
+  const saveDemo = async () => {
+    setBusy(true);
+    try {
+      const body: Json = { username: u || null, loginUrl: lu || null };
+      if (pw) body.password = pw;
+      await put<Json>(`/api/v1/showcase/${it.id}/demo`, body);
+      setPw('');
+      setHas(!!u || has);
+      toast('Demo login saved');
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const clearDemo = async () => {
+    if (!window.confirm('Remove the demo login for this item?')) return;
+    setBusy(true);
+    try { await put<Json>(`/api/v1/showcase/${it.id}/demo`, { username: null, loginUrl: null, password: '' }); setU(''); setLu(''); setPw(''); setCreds(null); setHas(false); toast('Demo login removed'); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const launch = async () => {
+    setBusy(true);
+    try {
+      const r = await get<{ username: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null }>(`/api/v1/showcase/${it.id}/demo-login`);
+      setCreds(r);
+      const url = r.loginUrl || r.demoUrl;
+      if (url) window.open(url, '_blank', 'noopener');
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const copy = (v: string | null, what: string) => { if (v) { navigator.clipboard.writeText(v); toast(`${what} copied`); } };
+
+  if (!canManage && !has) return null;
+  return (
+    <div className="stack" style={{ gap: 6, borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+      <span className="small muted">Demo login{canManage ? ' (admin-managed; password stored encrypted)' : ''}</span>
+      {canManage && (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input placeholder="Demo username" value={u} onChange={(e) => setU(e.target.value)} />
+          <input type="password" autoComplete="new-password" placeholder={has ? 'Password (blank = keep)' : 'Demo password'} value={pw} onChange={(e) => setPw(e.target.value)} />
+          <input placeholder="Login URL (optional; defaults to demo URL)" value={lu} onChange={(e) => setLu(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
+          <button className="btn sm primary" disabled={busy} onClick={saveDemo}>Save login</button>
+          {has && <button className="btn ghost sm" disabled={busy} onClick={clearDemo}>Remove</button>}
+        </div>
+      )}
+      {has && (
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className="btn sm" disabled={busy} onClick={launch}>Launch demo &amp; show login ↗</button>
+          {creds && (
+            <span className="small" style={{ display: 'inline-flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <span><b>User:</b> {creds.username ?? '—'} {creds.username && <button className="btn ghost sm" onClick={() => copy(creds.username, 'Username')}>copy</button>}</span>
+              <span><b>Password:</b> {creds.password ?? '—'} {creds.password && <button className="btn ghost sm" onClick={() => copy(creds.password, 'Password')}>copy</button>}</span>
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

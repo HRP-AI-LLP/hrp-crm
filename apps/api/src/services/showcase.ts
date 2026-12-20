@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { hasAdmin } from '@synapse/shared';
 import type { Env } from '../env';
 import type { Tx } from '../lib/db';
-import { forbidden, notFound } from '../lib/errors';
+import { ApiError, forbidden, notFound } from '../lib/errors';
+import { decryptSecret, encryptSecret } from '../lib/crypto';
 import { saveFile } from './files';
 import type { RecordCtx } from './records';
 
@@ -44,7 +45,7 @@ const canManage = (ctx: RecordCtx) =>
   ctx.principal.user.isOwner || ['crm', 'projects', 'insights', 'marketing'].some((a) => hasAdmin(ctx.principal.permissions, a));
 const requireManage = (ctx: RecordCtx) => { if (!canManage(ctx)) throw forbidden('Only a manager can edit the showcase.'); };
 
-const COLS = `id, kind, name, tagline, summary, category, industry, client_name, outcome, status, featured, demo_url, prod_url, repo_url, tech_stack, docs, screenshots, hero_file_id, hero_url, project_id, is_public, public_slug, position, created_at, updated_at`;
+const COLS = `id, kind, name, tagline, summary, category, industry, client_name, outcome, status, featured, demo_url, prod_url, repo_url, tech_stack, docs, screenshots, hero_file_id, hero_url, project_id, is_public, public_slug, position, created_at, updated_at, demo_username, demo_login_url, (demo_password_enc is not null) as has_demo_credentials`;
 
 export async function list(ctx: RecordCtx, kind?: string) {
   const manager = canManage(ctx);
@@ -127,6 +128,56 @@ export async function uploadAsset(ctx: RecordCtx, env: Env, id: string, name: st
   if (!item) throw notFound('Showcase item not found');
   const saved = await saveFile(ctx, env, { objectKey: 'showcase', recordId: id, name, bytes }, { system: true });
   return { fileId: saved.id, name: saved.name };
+}
+
+/* ───────────── demo credentials (admin-managed; login for any showcase user) ───────────── */
+
+export const demoSchema = z.object({
+  username: z.string().trim().max(200).nullish(),
+  password: z.string().max(400).optional(), // undefined = keep existing, '' / null = clear, else set
+  loginUrl: z.string().trim().max(2000).nullish(),
+});
+
+/** Set/clear a showcase item's demo login (admin only). Password is encrypted at rest. */
+export async function setDemo(ctx: RecordCtx, env: Env, id: string, input: z.infer<typeof demoSchema>) {
+  requireManage(ctx);
+  const item = await ctx.tx.one<{ id: string }>(`select id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
+  if (!item) throw notFound('Showcase item not found');
+  const sets: string[] = ['demo_username = $3', 'demo_login_url = $4'];
+  const vals: unknown[] = [ctx.tenantId, id, input.username ?? null, input.loginUrl ?? null];
+  if (input.password !== undefined) {
+    if (!input.password) {
+      sets.push('demo_password_enc = null');
+    } else {
+      if (!env.DATA_ENCRYPTION_KEY) throw new ApiError(500, 'not_configured', 'Demo passwords cannot be stored: DATA_ENCRYPTION_KEY is not configured on this deployment.');
+      const encd = await encryptSecret(env.DATA_ENCRYPTION_KEY, input.password, ctx.tenantId);
+      sets.push(`demo_password_enc = $${vals.length + 1}`);
+      vals.push(encd);
+    }
+  }
+  sets.push('updated_at = now()');
+  await ctx.tx.query(`update showcase_items set ${sets.join(', ')} where tenant_id = $1 and id = $2`, vals);
+  return getOne(ctx, id);
+}
+
+/** Return the demo login for a published item (any signed-in showcase user), decrypting the password. */
+export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
+  const row = await ctx.tx.one<{ status: string; demo_username: string | null; demo_password_enc: string | null; demo_login_url: string | null; demo_url: string | null }>(
+    `select status, demo_username, demo_password_enc, demo_login_url, demo_url from showcase_items where tenant_id = $1 and id = $2`,
+    [ctx.tenantId, id],
+  );
+  if (!row) throw notFound('Showcase item not found');
+  if (row.status !== 'published' && !canManage(ctx)) throw notFound('Showcase item not found');
+  if (!row.demo_username && !row.demo_password_enc) throw notFound('No demo login is set for this item');
+  let password: string | null = null;
+  if (row.demo_password_enc && env.DATA_ENCRYPTION_KEY) {
+    try {
+      password = await decryptSecret(env.DATA_ENCRYPTION_KEY, row.demo_password_enc, ctx.tenantId);
+    } catch {
+      password = null;
+    }
+  }
+  return { username: row.demo_username, password, loginUrl: row.demo_login_url || row.demo_url || null, demoUrl: row.demo_url || null };
 }
 
 /* ───────────── public (no auth; tenant resolved by host) ───────────── */
