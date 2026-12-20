@@ -189,8 +189,9 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
         {/* Live demo */}
         {(it.demo_url || it.prod_url) && (
           <div className="stack" style={{ gap: 4 }}>
-            <span className="small muted">Live preview</span>
+            <div className="row between center"><span className="small muted">Live preview</span><a className="small" href={it.demo_url || it.prod_url} target="_blank" rel="noreferrer">Open live site ↗</a></div>
             <iframe title="demo" src={it.demo_url || it.prod_url} style={{ width: '100%', height: 320, border: '1px solid var(--line)', borderRadius: 8 }} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" />
+            <span className="small muted">If the preview stays blank, the site blocks embedding — use “Open live site”.</span>
           </div>
         )}
 

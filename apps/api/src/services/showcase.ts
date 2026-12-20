@@ -293,10 +293,9 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
 
   if (doHero && !captured) {
     const svg = heroSvg(item.name, item.tagline, item.category);
-    await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
-      const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-hero.svg`, bytes: new TextEncoder().encode(svg) }, { system: true, allowBinary: true });
-      await tx.query(`update showcase_items set hero_file_id = $3, hero_url = null, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, saved.id]);
-    });
+    const dataUrl = `data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(svg)))}`;
+    await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, (tx) =>
+      tx.query(`update showcase_items set hero_url = $3, hero_file_id = null, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, dataUrl]));
   }
 
   if (doDocs) {
@@ -321,7 +320,8 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
       const newDocs: { label: string; kind: string; fileId: string }[] = [];
       await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
         for (const d of generated) {
-          const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-${slugify(d.label)}.md`, bytes: new TextEncoder().encode(d.markdown) }, { system: true });
+          const safe = d.markdown.replace(/<(script|iframe|svg|html)/gi, '< $1');
+          const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-${slugify(d.label)}.txt`, bytes: new TextEncoder().encode(safe) }, { system: true });
           newDocs.push({ label: d.label, kind: 'file', fileId: saved.id });
         }
         const existing = Array.isArray(item.docs) ? (item.docs as unknown[]) : [];
