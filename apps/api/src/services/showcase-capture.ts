@@ -148,7 +148,7 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
           if (/(logout|sign[- ]?out|password)/i.test(label)) continue;
           seen.add(path);
           out.push({ href, text: label });
-          if (out.length >= 12) break;
+          if (out.length >= 20) break;
         }
         return out;
       })
@@ -158,13 +158,39 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
       shots.push({ buf: await shot(page, true), caption: 'Dashboard' });
       frames.push(await shot(page, false));
       texts.push(String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')));
-      for (const link of links.slice(0, 8)) {
+      const MAX_PAGES = 10;
+      const MAX_SHOTS = 22;
+      let visited = 0;
+      for (const link of links.slice(0, MAX_PAGES)) {
+        if (shots.length >= MAX_SHOTS) break;
         try {
           await page.goto(link.href, { waitUntil: 'networkidle0', timeout: 20000 });
-          await settle(1200);
+          await settle(1100);
           shots.push({ buf: await shot(page, true), caption: link.text });
           frames.push(await shot(page, false));
-          if (texts.length < 4) texts.push(`## ${link.text}\n` + String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')));
+          if (texts.length < 6) texts.push(`## ${link.text}\n` + String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')));
+          // On the first several sections, open one primary action (New / Create / Compose …) to
+          // capture a composer/modal — deeper functionality than the list page alone — then close it.
+          if (visited < 5 && shots.length < MAX_SHOTS) {
+            const opened: string | null = await page
+              .evaluate(() => {
+                const re = /\b(new|create|add|compose|write|generate|schedule|connect)\b/i;
+                const els = Array.from(document.querySelectorAll('button, a[role="button"], [role="button"]')) as HTMLElement[];
+                const el = els.find((b) => re.test((b.textContent || '').trim()) && b.offsetParent !== null && (b.textContent || '').trim().length < 32);
+                if (!el) return null;
+                el.click();
+                return (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+              })
+              .catch(() => null);
+            if (opened) {
+              await settle(1300);
+              shots.push({ buf: await shot(page, true), caption: `${link.text} · ${opened}` });
+              frames.push(await shot(page, false));
+              await page.keyboard.press('Escape').catch(() => {});
+              await settle(400);
+            }
+          }
+          visited++;
         } catch {
           /* skip a page that won't load */
         }
@@ -179,7 +205,7 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
   }
 
   let gifBytes: Uint8Array | null = null;
-  try { gifBytes = frames.length >= 3 ? encodeGif(frames.slice(0, 8)) : null; } catch { gifBytes = null; }
+  try { gifBytes = frames.length >= 3 ? encodeGif(frames.slice(0, 12)) : null; } catch { gifBytes = null; }
 
   const saved: { fileId: string; caption: string }[] = [];
   await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
