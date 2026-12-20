@@ -221,7 +221,8 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
       gifId = f.id;
     }
     const cur = await tx.one<{ screenshots: unknown; hero_file_id: string | null }>(`select screenshots, hero_file_id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
-    const existing = (Array.isArray(cur?.screenshots) ? (cur!.screenshots as Record<string, unknown>[]) : []).filter((x) => !(x && x.auto));
+    const AUTO_CAPS = new Set(['Landing', 'Signed in', 'Dashboard', 'Overview', 'Landing (not signed in)', 'Walkthrough (GIF)']);
+    const existing = (Array.isArray(cur?.screenshots) ? (cur!.screenshots as Record<string, unknown>[]) : []).filter((x) => !(x && (x.auto || AUTO_CAPS.has(String(x.caption)) || String(x.caption ?? '').includes(' \u00b7 '))));
     const newShots = [...saved.map((s) => ({ fileId: s.fileId, caption: s.caption, auto: true })), ...(gifId ? [{ fileId: gifId, caption: 'Walkthrough (GIF)', auto: true }] : [])];
     const hero = saved[0]?.fileId ?? cur?.hero_file_id ?? null;
     await tx.query(`update showcase_items set screenshots = $3, hero_file_id = coalesce($4, hero_file_id), updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, JSON.stringify([...existing, ...newShots]), hero]);

@@ -334,14 +334,16 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
       /* leave generated empty — hero/other parts still apply */
     }
     if (generated.length) {
-      const newDocs: { label: string; kind: string; fileId: string }[] = [];
+      const genLabels = new Set(generated.map((d) => d.label));
+      const newDocs: { label: string; kind: string; fileId: string; auto: boolean }[] = [];
       await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
         for (const d of generated) {
           const safe = d.markdown.replace(/<(script|iframe|svg|html)/gi, '< $1');
           const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-${slugify(d.label)}.txt`, bytes: new TextEncoder().encode(safe) }, { system: true });
-          newDocs.push({ label: d.label, kind: 'file', fileId: saved.id });
+          newDocs.push({ label: d.label, kind: 'file', fileId: saved.id, auto: true });
         }
-        const existing = Array.isArray(item.docs) ? (item.docs as unknown[]) : [];
+        // drop previously auto-generated docs (and any with the same generated labels) so re-runs replace, not pile up
+        const existing = (Array.isArray(item.docs) ? (item.docs as Record<string, unknown>[]) : []).filter((d) => !(d && (d.auto || genLabels.has(String(d.label)))));
         await tx.query(`update showcase_items set docs = $3, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, JSON.stringify([...existing, ...newDocs])]);
       });
     }
