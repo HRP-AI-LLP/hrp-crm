@@ -247,12 +247,14 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
   // returns the rendered page text for richer analysis. Best-effort; falls back to the free path.
   let liveText = '';
   let captured = false;
+  let capture: { screenshots: number; gif: boolean; loggedIn: boolean } | null = null;
   if (ctx.env.BROWSER && opts.analyze !== false && (item.demo_url || item.prod_url)) {
     try {
       const mod = await import('./showcase-capture');
       const r = await mod.captureLive(ctx, id);
       liveText = r.text || '';
       captured = r.screenshots > 0;
+      capture = { screenshots: r.screenshots, gif: r.gif, loggedIn: r.loggedIn };
     } catch {
       /* Browser Rendering unavailable or the site blocked it — fall back to the free path */
     }
@@ -345,7 +347,8 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
     }
   }
 
-  return ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) => getOne(rctx(tx), id));
+  const finalItem = await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) => getOne(rctx(tx), id));
+  return capture ? { ...finalItem, _capture: capture } : finalItem;
 }
 
 /* ───────────── public (no auth; tenant resolved by host) ───────────── */

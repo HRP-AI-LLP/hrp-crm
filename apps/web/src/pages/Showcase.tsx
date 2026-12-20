@@ -109,7 +109,13 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
   };
   const generate = async () => {
     setBusy(true);
-    try { const next = await post<Json>(`/api/v1/showcase/${it.id}/generate`, {}); setIt(next); onChange(); toast('Generated a hero image and documents'); }
+    try {
+      const next = await post<Json>(`/api/v1/showcase/${it.id}/generate`, {});
+      setIt(next); onChange();
+      const cap = next._capture as { screenshots?: number; gif?: boolean; loggedIn?: boolean } | undefined;
+      if (cap) toast(cap.loggedIn ? `Captured ${cap.screenshots ?? 0} screens${cap.gif ? ' + GIF' : ''} and wrote the documents` : 'Built docs + hero, but could not sign in (check the demo login / 2FA) — no app screenshots', !cap.loggedIn);
+      else toast('Generated a hero image and documents');
+    }
     catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const field = (k: string, label: string, area = false) => (

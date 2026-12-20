@@ -120,29 +120,60 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
   let text = '';
 
   const browser = await puppeteer.launch(ctx.env.BROWSER as any);
+  const texts: string[] = [];
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: 1280, height: 800 });
+    await page.setViewport({ width: 1366, height: 900 });
     await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 }).catch(() => {});
     await settle(1500);
-    shots.push({ buf: await shot(page, true), caption: 'Landing' });
-    frames.push(await shot(page, false));
+    const landing = await shot(page, true);
     if (item.demo_username && password) {
-      loggedIn = await tryLogin(page, item.demo_username, password).catch(() => false);
-      await settle(2500);
-      // a password box still on the page means we never cleared the login / 2FA wall
-      const stillLogin = !!(await page.$('input[type=password]').catch(() => null));
-      loggedIn = loggedIn && !stillLogin;
+      await tryLogin(page, item.demo_username, password).catch(() => {});
+      await settle(3000);
     }
+    // Discover the app's own navigation. Finding real in-app links is our signal that login
+    // actually cleared (a login or 2FA screen has none) and gives us one page per functionality.
+    const links: { href: string; text: string }[] = await page
+      .evaluate(() => {
+        const origin = location.origin;
+        const seen = new Set<string>();
+        const out: { href: string; text: string }[] = [];
+        for (const a of Array.from(document.querySelectorAll('a[href]')) as HTMLAnchorElement[]) {
+          let href = '';
+          try { href = a.href; } catch { continue; }
+          if (!href.startsWith(origin)) continue;
+          const path = new URL(href).pathname;
+          const label = (a.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+          if (!label || path === location.pathname || seen.has(path)) continue;
+          if (/(logout|sign[- ]?out|password)/i.test(label)) continue;
+          seen.add(path);
+          out.push({ href, text: label });
+          if (out.length >= 12) break;
+        }
+        return out;
+      })
+      .catch(() => [] as { href: string; text: string }[]);
+    loggedIn = links.length >= 2;
     if (loggedIn) {
-      shots.push({ buf: await shot(page, true), caption: 'Signed in' });
-      for (let i = 0; i < 5; i++) {
-        await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.85))).catch(() => {});
-        await settle(500);
-        frames.push(await shot(page, false));
+      shots.push({ buf: await shot(page, true), caption: 'Dashboard' });
+      frames.push(await shot(page, false));
+      texts.push(String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')));
+      for (const link of links.slice(0, 8)) {
+        try {
+          await page.goto(link.href, { waitUntil: 'networkidle0', timeout: 20000 });
+          await settle(1200);
+          shots.push({ buf: await shot(page, true), caption: link.text });
+          frames.push(await shot(page, false));
+          if (texts.length < 4) texts.push(`## ${link.text}\n` + String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')));
+        } catch {
+          /* skip a page that won't load */
+        }
       }
+    } else {
+      // login never cleared (e.g. 2FA) — keep just the public landing, not a pile of login shots
+      shots.push({ buf: landing, caption: 'Landing (not signed in)' });
     }
-    text = String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')).slice(0, 8000);
+    text = texts.join('\n\n').slice(0, 8000);
   } finally {
     await browser.close().catch(() => {});
   }
