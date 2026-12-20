@@ -11,7 +11,7 @@ import type { Env, Principal } from '../env';
 import type { Tx } from '../lib/db';
 import { ApiError, forbidden, notFound } from '../lib/errors';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
-import { saveFile } from './files';
+import { saveFile, signedFileUrl } from './files';
 import { type AiCtx, guardedChat } from './ai/features';
 import type { RecordCtx } from './records';
 
@@ -183,6 +183,20 @@ export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
     }
   }
   return { username: row.demo_username, password, loginUrl: row.demo_login_url || row.demo_url || null, demoUrl: row.demo_url || null };
+}
+
+/** Add signed, no-auth URLs for an item's file-backed assets so <img>/<a> work without a bearer
+ *  token: hero_src for the hero, src on each screenshot, href on each document. External/data URLs
+ *  pass through unchanged. */
+export async function withAssetLinks(env: Env, tenantId: string, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = { ...row };
+  if (row.hero_file_id) out.hero_src = await signedFileUrl(env, tenantId, String(row.hero_file_id), true);
+  else if (row.hero_url) out.hero_src = row.hero_url;
+  const shots = Array.isArray(row.screenshots) ? (row.screenshots as Record<string, unknown>[]) : [];
+  out.screenshots = await Promise.all(shots.map(async (sh) => ({ ...sh, src: sh.fileId ? await signedFileUrl(env, tenantId, String(sh.fileId), true) : sh.url })));
+  const docs = Array.isArray(row.docs) ? (row.docs as Record<string, unknown>[]) : [];
+  out.docs = await Promise.all(docs.map(async (d) => ({ ...d, href: d.fileId ? await signedFileUrl(env, tenantId, String(d.fileId), true) : d.url })));
+  return out;
 }
 
 /* ───────────── AI enrichment: branded hero + auto-generated documents ───────────── */

@@ -4,15 +4,44 @@
  * shareable links. Any signed-in user can browse published items.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { del, get, patch, post, put, upload } from '../lib/api';
 import { Empty, Modal, Spinner, useToast } from '../components/ui';
 
 type Json = Record<string, any>;
 type Kind = 'product' | 'client_project';
-const fileUrl = (id: string) => `/api/v1/files/${id}/content?inline=1`;
-const heroOf = (it: Json) => (it.hero_file_id ? fileUrl(it.hero_file_id) : it.hero_url || '');
+const heroOf = (it: Json) => (it.hero_src || it.hero_url || '');
+// All media for an item (hero + screenshots + gifs), de-duped, for the rotating tile.
+const mediaOf = (it: Json): string[] => {
+  const shots = (it.screenshots ?? []).map((s: Json) => s.src || s.url).filter(Boolean);
+  const all = [heroOf(it), ...shots].filter(Boolean) as string[];
+  return [...new Set(all)];
+};
 const publicLink = (slug: string) => `${location.origin}/s/${slug}`;
+
+/** Auto-rotating media for a showcase tile: cycles hero + screenshots + gifs with a soft fade. */
+function RotatingMedia({ items, name }: { items: string[]; name?: string }) {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (items.length < 2) return;
+    const t = setInterval(() => setI((p) => (p + 1) % items.length), 2800);
+    return () => clearInterval(t);
+  }, [items.length]);
+  if (!items.length) return <span className="sc-card-ph">{name?.[0] ?? '\u2605'}</span>;
+  const idx = Math.min(i, items.length - 1);
+  return (
+    <>
+      <img src={items[idx]} alt="" style={{ transition: 'opacity .4s' }} />
+      {items.length > 1 && (
+        <span className="sc-dots" style={{ position: 'absolute', bottom: 6, left: 0, right: 0, display: 'flex', gap: 4, justifyContent: 'center' }}>
+          {items.map((_, k) => (
+            <span key={k} style={{ width: 5, height: 5, borderRadius: '50%', background: k === idx ? 'var(--accent, #0891b2)' : 'rgba(0,0,0,0.25)' }} />
+          ))}
+        </span>
+      )}
+    </>
+  );
+}
 
 export default function ShowcasePage() {
   const [kind, setKind] = useState<Kind>('product');
@@ -47,7 +76,7 @@ export default function ShowcasePage() {
         <div className="sc-grid">
           {q.data.items.map((it) => (
             <button key={it.id} className="sc-card" onClick={() => setEdit(it)}>
-              <div className="sc-card-hero">{heroOf(it) ? <img src={heroOf(it)} alt="" /> : <span className="sc-card-ph">{it.name?.[0] ?? '★'}</span>}</div>
+              <div className="sc-card-hero" style={{ position: 'relative' }}><RotatingMedia items={mediaOf(it)} name={it.name} /></div>
               <div className="sc-card-body">
                 <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
                   <b>{it.name}</b>
@@ -159,8 +188,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           {(it.docs ?? []).map((d: Json, i: number) => (
             <div key={i} className="row" style={{ gap: 6, alignItems: 'center' }}>
               <span>📄 {d.label}</span>
-              {d.url && <a className="small" href={d.url} target="_blank" rel="noreferrer">open ↗</a>}
-              {d.fileId && <a className="small" href={fileUrl(d.fileId)} target="_blank" rel="noreferrer">open ↗</a>}
+              {(d.href || d.url) && <a className="small" href={d.href || d.url} target="_blank" rel="noreferrer">open ↗</a>}
               {canManage && <button className="btn ghost sm" onClick={() => rmDoc(i)}>✕</button>}
             </div>
           ))}
@@ -178,7 +206,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             {(it.screenshots ?? []).map((sh: Json, i: number) => (
               <div key={i} style={{ position: 'relative' }}>
-                <img src={sh.fileId ? fileUrl(sh.fileId) : sh.url} alt="" style={{ height: 64, borderRadius: 6 }} />
+                <img src={sh.src || sh.url} alt="" style={{ height: 64, borderRadius: 6 }} />
                 {canManage && <button className="btn ghost sm" style={{ position: 'absolute', top: 0, right: 0 }} onClick={() => rmShot(i)}>✕</button>}
               </div>
             ))}
