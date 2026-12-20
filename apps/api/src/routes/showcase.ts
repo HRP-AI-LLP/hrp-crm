@@ -19,7 +19,7 @@ export const showcaseRoutes = new Hono<AppEnv>()
   .delete('/showcase/:id', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => sc.remove(rctx(c, tx), uuid.parse(c.req.param('id'))))))
   .post('/showcase/:id/public', async (c) => { const b = z.object({ on: z.boolean() }).parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => sc.setPublic(rctx(c, tx), uuid.parse(c.req.param('id')), b.on))); })
   .put('/showcase/:id/demo', async (c) => { const b = sc.demoSchema.parse(await c.req.json()); return c.json(await c.var.db.tx(scope(c), (tx) => sc.setDemo(rctx(c, tx), c.env, uuid.parse(c.req.param('id')), b))); })
-  .post('/showcase/:id/generate', async (c) => { const b = z.object({ hero: z.boolean().optional(), docs: z.boolean().optional() }).parse(await c.req.json().catch(() => ({}))); return c.json(await sc.generate(sctx(c), uuid.parse(c.req.param('id')), b)); })
+  .post('/showcase/:id/generate', async (c) => { const b = z.object({ hero: z.boolean().optional(), docs: z.boolean().optional(), analyze: z.boolean().optional() }).parse(await c.req.json().catch(() => ({}))); return c.json(await sc.generate(sctx(c), uuid.parse(c.req.param('id')), b)); })
   .get('/showcase/:id/demo-login', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => sc.demoLogin(rctx(c, tx), c.env, uuid.parse(c.req.param('id'))))))
   .post('/showcase/:id/files', async (c) => {
     const name = z.string().trim().min(1).max(255).parse(c.req.query('name'));

@@ -200,7 +200,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
             <button className="btn sm" disabled={busy} onClick={() => save({ status: it.status === 'published' ? 'draft' : 'published' })}>{it.status === 'published' ? 'Unpublish' : 'Publish'}</button>
             <button className="btn sm" disabled={busy} onClick={() => save({ featured: !it.featured })}>{it.featured ? 'Unfeature' : 'Feature'}</button>
-            <button className="btn sm" disabled={busy} onClick={generate} title="Generate a branded hero image and AI marketing documents, mapped to this item">✨ Auto-generate hero &amp; docs</button>
+            <button className="btn sm" disabled={busy} onClick={generate} title="Analyse the demo/production URL and generate a hero image and marketing documents (One-pager, Feature overview, FAQ), mapped to this item">✨ Build showcase with AI</button>
             <button className={`btn sm ${it.is_public ? '' : 'primary'}`} disabled={busy} onClick={togglePublic}>{it.is_public ? 'Make private' : 'Make public (shareable link)'}</button>
             {it.is_public && it.public_slug && (
               <button className="btn sm" onClick={() => { navigator.clipboard.writeText(publicLink(it.public_slug)); toast('Public link copied'); }}>Copy link</button>

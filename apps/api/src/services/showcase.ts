@@ -210,7 +210,7 @@ function heroSvg(name: string, tagline: string | null, category: string | null):
 </svg>`;
 }
 
-const genSchema = z.object({ hero: z.boolean().optional(), docs: z.boolean().optional() });
+const genSchema = z.object({ hero: z.boolean().optional(), docs: z.boolean().optional(), analyze: z.boolean().optional() });
 
 /** Auto-enrich a showcase item: generate a branded hero image and AI marketing documents, and map
  *  them to the item. Manager only. Best-effort per part; returns the refreshed item. */
@@ -219,13 +219,58 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
   const doHero = opts.hero !== false;
   const doDocs = opts.docs !== false;
   const item = await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) =>
-    tx.one<{ id: string; name: string; tagline: string | null; summary: string | null; category: string | null; industry: string | null; docs: unknown }>(
-      `select id, name, tagline, summary, category, industry, docs from showcase_items where tenant_id = $1 and id = $2`,
+    tx.one<{ id: string; name: string; tagline: string | null; summary: string | null; category: string | null; industry: string | null; docs: unknown; demo_url: string | null; prod_url: string | null }>(
+      `select id, name, tagline, summary, category, industry, docs, demo_url, prod_url from showcase_items where tenant_id = $1 and id = $2`,
       [ctx.tenantId, id],
     ),
   );
   if (!item) throw notFound('Showcase item not found');
   const rctx = (tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: ctx.meta, principal: ctx.principal, tenantId: ctx.tenantId });
+
+  // Analyse the live URL (best-effort, no browser): fetch the page shell + meta and let the LLM fill
+  // any BLANK fields. SPAs behind a login expose only title/meta here — screenshots/credentialed
+  // analysis need a headless browser (see buildShowcase docs), so we never overwrite what's set.
+  if (opts.analyze !== false) {
+    const url = item.demo_url || item.prod_url;
+    const blanks = !item.tagline || !item.summary || !item.category || !item.industry;
+    if (url && blanks) {
+      try {
+        const res = await fetch(url, { headers: { 'user-agent': 'SanchalanOS-Showcase/1.0' }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+        const html = (await res.text()).slice(0, 12000);
+        const pick = (re: RegExp) => (html.match(re)?.[1] ?? '').trim();
+        const meta = {
+          title: pick(/<title[^>]*>([^<]+)<\/title>/i),
+          description: pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) || pick(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i),
+          ogTitle: pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i),
+          keywords: pick(/<meta[^>]+name=["']keywords["'][^>]+content=["']([^"']+)["']/i),
+        };
+        const gen = await guardedChat(ctx, {
+          task: 'sdlc_document', containsPii: false, maxTokens: 700, json: true,
+          messages: [
+            { role: 'system', content: 'From a product name and whatever page metadata is available, infer concise showcase fields. Return STRICT JSON {"tagline":string,"summary":string,"category":string,"industry":string}. tagline <= 160 chars; summary a short paragraph; category and industry a few words. Be factual and generic — do not invent features, metrics or integrations you cannot see.' },
+            { role: 'user', content: JSON.stringify({ name: item.name, url, meta }) },
+          ],
+        });
+        const j = JSON.parse(gen.text.slice(gen.text.indexOf('{'), gen.text.lastIndexOf('}') + 1)) as Record<string, string>;
+        const sets: string[] = [];
+        const vals: unknown[] = [ctx.tenantId, id];
+        const fill = (col: string, cur: string | null, v: unknown) => { if (!cur && typeof v === 'string' && v.trim()) { sets.push(`${col} = $${vals.length + 1}`); vals.push(v.trim().slice(0, col === 'summary' ? 20000 : col === 'tagline' ? 300 : 80)); } };
+        fill('tagline', item.tagline, j.tagline);
+        fill('summary', item.summary, j.summary);
+        fill('category', item.category, j.category);
+        fill('industry', item.industry, j.industry);
+        if (sets.length) {
+          sets.push('updated_at = now()');
+          await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, (tx) => tx.query(`update showcase_items set ${sets.join(', ')} where tenant_id = $1 and id = $2`, vals));
+          // reflect for the hero below
+          if (!item.tagline && j.tagline) item.tagline = j.tagline;
+          if (!item.category && j.category) item.category = j.category;
+        }
+      } catch {
+        /* URL unreachable or blocked — skip analysis, keep generating the rest */
+      }
+    }
+  }
 
   if (doHero) {
     const svg = heroSvg(item.name, item.tagline, item.category);
