@@ -142,6 +142,54 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
   };
   const remove = async () => { if (!confirm(`Delete "${it.name}"?`)) return; try { await del(`/api/v1/showcase/${it.id}`); onChange(); onClose(); } catch (e) { toast((e as Error).message, true); } };
 
+  if (!canManage) {
+    const media = mediaOf(it);
+    return (
+      <Modal title={it.name} onClose={onClose} wide>
+        <div className="stack" style={{ gap: 14 }}>
+          {media.length > 0 && (
+            <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: '1px solid var(--line)' }}>
+              <RotatingMedia items={media} name={it.name} />
+            </div>
+          )}
+          <div>
+            <h2 style={{ margin: 0 }}>{it.name}</h2>
+            {it.tagline && <p className="muted" style={{ marginTop: 4 }}>{it.tagline}</p>}
+          </div>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            {it.category && <span className="chip">{it.category}</span>}
+            {it.industry && <span className="chip">{it.industry}</span>}
+            {(it.tech_stack ?? []).map((t: string, i: number) => <span key={i} className="chip">{t}</span>)}
+          </div>
+          {it.summary && <p style={{ whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{it.summary}</p>}
+          {(it.docs ?? []).length > 0 && (
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="small muted">Documents</span>
+              {(it.docs ?? []).map((d: Json, i: number) => (
+                <div key={i} className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <span>📄 {d.label}</span>
+                  {(d.href || d.url) && <a className="small" href={d.href || d.url} target="_blank" rel="noreferrer">open ↗</a>}
+                </div>
+              ))}
+            </div>
+          )}
+          {(it.screenshots ?? []).length > 0 && (
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="small muted">Screenshots</span>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {(it.screenshots ?? []).map((sh: Json, i: number) => <img key={i} src={sh.src || sh.url} alt="" style={{ height: 90, borderRadius: 6 }} />)}
+              </div>
+            </div>
+          )}
+          <div className="row" style={{ gap: 10, flexWrap: 'wrap', alignItems: 'center', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
+            {it.demo_url && <a className="btn sm primary" href={it.demo_url} target="_blank" rel="noreferrer">Open demo ↗</a>}
+          </div>
+          <DemoLogin it={it} canManage={false} />
+        </div>
+      </Modal>
+    );
+  }
+
   return (
     <Modal title={isProduct ? 'Product' : 'Client project'} onClose={onClose} wide>
       <div className="stack" style={{ gap: 12, minWidth: 'min(640px, 92vw)' }}>
@@ -217,9 +265,13 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
         {/* Live demo */}
         {(it.demo_url || it.prod_url) && (
           <div className="stack" style={{ gap: 4 }}>
-            <div className="row between center"><span className="small muted">Live preview</span><a className="small" href={it.demo_url || it.prod_url} target="_blank" rel="noreferrer">Open live site ↗</a></div>
-            <iframe title="demo" src={it.demo_url || it.prod_url} style={{ width: '100%', height: 320, border: '1px solid var(--line)', borderRadius: 8 }} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" />
-            <span className="small muted">If the preview stays blank, the site blocks embedding — use “Open live site”.</span>
+            <div className="row between center"><span className="small muted">Preview</span><a className="small" href={it.demo_url || it.prod_url} target="_blank" rel="noreferrer">Open live site ↗</a></div>
+            {mediaOf(it).length > 0 ? (
+              <div style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', border: '1px solid var(--line)' }}><RotatingMedia items={mediaOf(it)} name={it.name} /></div>
+            ) : (
+              <iframe title="demo" src={it.demo_url || it.prod_url} style={{ width: '100%', height: 320, border: '1px solid var(--line)', borderRadius: 8 }} sandbox="allow-scripts allow-forms allow-same-origin allow-popups" />
+            )}
+            <span className="small muted">Captured screenshots rotate here. The live site often can’t be embedded — use “Open live site”.</span>
           </div>
         )}
 

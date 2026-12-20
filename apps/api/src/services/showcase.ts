@@ -43,7 +43,7 @@ export const updateSchema = createSchema.partial().extend({
   position: z.number().int().optional(),
 });
 
-const canManage = (p: Principal) =>
+export const canManage = (p: Principal) =>
   p.user.isOwner || ['crm', 'projects', 'insights', 'marketing'].some((a) => hasAdmin(p.permissions, a));
 const requireManage = (p: Principal) => { if (!canManage(p)) throw forbidden('Only a manager can edit the showcase.'); };
 
@@ -188,8 +188,9 @@ export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
 /** Add signed, no-auth URLs for an item's file-backed assets so <img>/<a> work without a bearer
  *  token: hero_src for the hero, src on each screenshot, href on each document. External/data URLs
  *  pass through unchanged. */
-export async function withAssetLinks(env: Env, tenantId: string, row: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function withAssetLinks(env: Env, tenantId: string, row: Record<string, unknown>, manager = true): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = { ...row };
+  if (!manager) { delete out.repo_url; delete out.demo_username; }
   if (row.hero_file_id) out.hero_src = await signedFileUrl(env, tenantId, String(row.hero_file_id), true);
   else if (row.hero_url) out.hero_src = row.hero_url;
   const shots = Array.isArray(row.screenshots) ? (row.screenshots as Record<string, unknown>[]) : [];

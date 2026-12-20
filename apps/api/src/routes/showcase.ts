@@ -12,8 +12,8 @@ const sctx = (c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): sc.Show
 const uuid = z.string().uuid();
 
 export const showcaseRoutes = new Hono<AppEnv>()
-  .get('/showcase', async (c) => { const r = await c.var.db.tx(scope(c, true), (tx) => sc.list(rctx(c, tx), c.req.query('kind') || undefined)); return c.json({ ...r, items: await Promise.all(r.items.map((i) => sc.withAssetLinks(c.env, c.var.tenant.id, i))) }); })
-  .get('/showcase/:id', async (c) => c.json(await sc.withAssetLinks(c.env, c.var.tenant.id, await c.var.db.tx(scope(c, true), (tx) => sc.getOne(rctx(c, tx), uuid.parse(c.req.param('id')))))))
+  .get('/showcase', async (c) => { const r = await c.var.db.tx(scope(c, true), (tx) => sc.list(rctx(c, tx), c.req.query('kind') || undefined)); return c.json({ ...r, items: await Promise.all(r.items.map((i) => sc.withAssetLinks(c.env, c.var.tenant.id, i, r.canManage))) }); })
+  .get('/showcase/:id', async (c) => c.json(await sc.withAssetLinks(c.env, c.var.tenant.id, await c.var.db.tx(scope(c, true), (tx) => sc.getOne(rctx(c, tx), uuid.parse(c.req.param('id')))), sc.canManage(c.var.principal))))
   .post('/showcase', async (c) => { const b = sc.createSchema.parse(await c.req.json()); return c.json(await sc.withAssetLinks(c.env, c.var.tenant.id, await c.var.db.tx(scope(c), (tx) => sc.create(rctx(c, tx), b))), 201); })
   .patch('/showcase/:id', async (c) => { const b = sc.updateSchema.parse(await c.req.json()); return c.json(await sc.withAssetLinks(c.env, c.var.tenant.id, await c.var.db.tx(scope(c), (tx) => sc.update(rctx(c, tx), uuid.parse(c.req.param('id')), b)))); })
   .delete('/showcase/:id', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => sc.remove(rctx(c, tx), uuid.parse(c.req.param('id'))))))

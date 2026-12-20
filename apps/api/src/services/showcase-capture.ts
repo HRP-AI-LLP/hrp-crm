@@ -130,12 +130,17 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
     if (item.demo_username && password) {
       loggedIn = await tryLogin(page, item.demo_username, password).catch(() => false);
       await settle(2500);
+      // a password box still on the page means we never cleared the login / 2FA wall
+      const stillLogin = !!(await page.$('input[type=password]').catch(() => null));
+      loggedIn = loggedIn && !stillLogin;
     }
-    shots.push({ buf: await shot(page, true), caption: loggedIn ? 'Signed in' : 'Overview' });
-    for (let i = 0; i < 5; i++) {
-      await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.85))).catch(() => {});
-      await settle(500);
-      frames.push(await shot(page, false));
+    if (loggedIn) {
+      shots.push({ buf: await shot(page, true), caption: 'Signed in' });
+      for (let i = 0; i < 5; i++) {
+        await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.85))).catch(() => {});
+        await settle(500);
+        frames.push(await shot(page, false));
+      }
     }
     text = String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')).slice(0, 8000);
   } finally {
@@ -143,7 +148,7 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
   }
 
   let gifBytes: Uint8Array | null = null;
-  try { gifBytes = encodeGif(frames.slice(0, 8)); } catch { gifBytes = null; }
+  try { gifBytes = frames.length >= 3 ? encodeGif(frames.slice(0, 8)) : null; } catch { gifBytes = null; }
 
   const saved: { fileId: string; caption: string }[] = [];
   await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
@@ -159,8 +164,8 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
       gifId = f.id;
     }
     const cur = await tx.one<{ screenshots: unknown; hero_file_id: string | null }>(`select screenshots, hero_file_id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
-    const existing = Array.isArray(cur?.screenshots) ? (cur!.screenshots as unknown[]) : [];
-    const newShots = [...saved.map((s) => ({ fileId: s.fileId, caption: s.caption })), ...(gifId ? [{ fileId: gifId, caption: 'Walkthrough (GIF)' }] : [])];
+    const existing = (Array.isArray(cur?.screenshots) ? (cur!.screenshots as Record<string, unknown>[]) : []).filter((x) => !(x && x.auto));
+    const newShots = [...saved.map((s) => ({ fileId: s.fileId, caption: s.caption, auto: true })), ...(gifId ? [{ fileId: gifId, caption: 'Walkthrough (GIF)', auto: true }] : [])];
     const hero = saved[0]?.fileId ?? cur?.hero_file_id ?? null;
     await tx.query(`update showcase_items set screenshots = $3, hero_file_id = coalesce($4, hero_file_id), updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, JSON.stringify([...existing, ...newShots]), hero]);
   });
