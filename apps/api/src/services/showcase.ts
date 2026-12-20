@@ -6,11 +6,13 @@
  */
 import { z } from 'zod';
 import { hasAdmin } from '@synapse/shared';
-import type { Env } from '../env';
+import type { TenantMeta } from '@synapse/shared';
+import type { Env, Principal } from '../env';
 import type { Tx } from '../lib/db';
 import { ApiError, forbidden, notFound } from '../lib/errors';
 import { decryptSecret, encryptSecret } from '../lib/crypto';
 import { saveFile } from './files';
+import { type AiCtx, guardedChat } from './ai/features';
 import type { RecordCtx } from './records';
 
 const docSchema = z.object({ label: z.string().trim().max(120), kind: z.string().trim().max(40).optional(), url: z.string().trim().max(2000).optional(), fileId: z.string().uuid().optional() });
@@ -41,14 +43,17 @@ export const updateSchema = createSchema.partial().extend({
   position: z.number().int().optional(),
 });
 
-const canManage = (ctx: RecordCtx) =>
-  ctx.principal.user.isOwner || ['crm', 'projects', 'insights', 'marketing'].some((a) => hasAdmin(ctx.principal.permissions, a));
-const requireManage = (ctx: RecordCtx) => { if (!canManage(ctx)) throw forbidden('Only a manager can edit the showcase.'); };
+const canManage = (p: Principal) =>
+  p.user.isOwner || ['crm', 'projects', 'insights', 'marketing'].some((a) => hasAdmin(p.permissions, a));
+const requireManage = (p: Principal) => { if (!canManage(p)) throw forbidden('Only a manager can edit the showcase.'); };
+
+/** Context for AI-assisted enrichment (doc generation) — the chat side plus a manager principal. */
+export type ShowcaseCtx = AiCtx & { principal: Principal; meta: TenantMeta };
 
 const COLS = `id, kind, name, tagline, summary, category, industry, client_name, outcome, status, featured, demo_url, prod_url, repo_url, tech_stack, docs, screenshots, hero_file_id, hero_url, project_id, is_public, public_slug, position, created_at, updated_at, demo_username, demo_login_url, (demo_password_enc is not null) as has_demo_credentials`;
 
 export async function list(ctx: RecordCtx, kind?: string) {
-  const manager = canManage(ctx);
+  const manager = canManage(ctx.principal);
   const rows = await ctx.tx.query<Record<string, unknown>>(
     `select ${COLS} from showcase_items where tenant_id = $1 ${kind ? 'and kind = $2' : ''} ${manager ? '' : "and status = 'published'"} order by featured desc, position, updated_at desc`,
     kind ? [ctx.tenantId, kind] : [ctx.tenantId],
@@ -59,12 +64,12 @@ export async function list(ctx: RecordCtx, kind?: string) {
 export async function getOne(ctx: RecordCtx, id: string) {
   const row = await ctx.tx.one<Record<string, unknown>>(`select ${COLS} from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!row) throw notFound('Showcase item not found');
-  if (row.status !== 'published' && !canManage(ctx)) throw notFound('Showcase item not found');
+  if (row.status !== 'published' && !canManage(ctx.principal)) throw notFound('Showcase item not found');
   return row;
 }
 
 export async function create(ctx: RecordCtx, input: z.infer<typeof createSchema>) {
-  requireManage(ctx);
+  requireManage(ctx.principal);
   const row = await ctx.tx.one<{ id: string }>(
     `insert into showcase_items (tenant_id, kind, name, tagline, summary, category, industry, client_name, outcome, demo_url, prod_url, repo_url, tech_stack, project_id)
      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
@@ -75,7 +80,7 @@ export async function create(ctx: RecordCtx, input: z.infer<typeof createSchema>
 }
 
 export async function update(ctx: RecordCtx, id: string, p: z.infer<typeof updateSchema>) {
-  requireManage(ctx);
+  requireManage(ctx.principal);
   const sets: string[] = [];
   const vals: unknown[] = [ctx.tenantId, id];
   const add = (col: string, v: unknown) => { sets.push(`${col} = $${vals.length + 1}`); vals.push(v); };
@@ -94,7 +99,7 @@ export async function update(ctx: RecordCtx, id: string, p: z.infer<typeof updat
 }
 
 export async function remove(ctx: RecordCtx, id: string) {
-  requireManage(ctx);
+  requireManage(ctx.principal);
   const r = await ctx.tx.query(`delete from showcase_items where tenant_id = $1 and id = $2 returning id`, [ctx.tenantId, id]);
   if (!r.length) throw notFound('Showcase item not found');
   return { ok: true };
@@ -103,7 +108,7 @@ export async function remove(ctx: RecordCtx, id: string) {
 const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'item';
 
 export async function setPublic(ctx: RecordCtx, id: string, on: boolean) {
-  requireManage(ctx);
+  requireManage(ctx.principal);
   const cur = await ctx.tx.one<{ name: string; public_slug: string | null; status: string }>(`select name, public_slug, status from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!cur) throw notFound('Showcase item not found');
   let slug = cur.public_slug;
@@ -123,7 +128,7 @@ export async function setPublic(ctx: RecordCtx, id: string, on: boolean) {
 
 /** Upload an asset (hero image, screenshot or document) attached to a showcase item. Returns the file id. */
 export async function uploadAsset(ctx: RecordCtx, env: Env, id: string, name: string, bytes: Uint8Array) {
-  requireManage(ctx);
+  requireManage(ctx.principal);
   const item = await ctx.tx.one<{ id: string }>(`select id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!item) throw notFound('Showcase item not found');
   const saved = await saveFile(ctx, env, { objectKey: 'showcase', recordId: id, name, bytes }, { system: true });
@@ -140,7 +145,7 @@ export const demoSchema = z.object({
 
 /** Set/clear a showcase item's demo login (admin only). Password is encrypted at rest. */
 export async function setDemo(ctx: RecordCtx, env: Env, id: string, input: z.infer<typeof demoSchema>) {
-  requireManage(ctx);
+  requireManage(ctx.principal);
   const item = await ctx.tx.one<{ id: string }>(`select id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!item) throw notFound('Showcase item not found');
   const sets: string[] = ['demo_username = $3', 'demo_login_url = $4'];
@@ -167,7 +172,7 @@ export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
     [ctx.tenantId, id],
   );
   if (!row) throw notFound('Showcase item not found');
-  if (row.status !== 'published' && !canManage(ctx)) throw notFound('Showcase item not found');
+  if (row.status !== 'published' && !canManage(ctx.principal)) throw notFound('Showcase item not found');
   if (!row.demo_username && !row.demo_password_enc) throw notFound('No demo login is set for this item');
   let password: string | null = null;
   if (row.demo_password_enc && env.DATA_ENCRYPTION_KEY) {
@@ -178,6 +183,90 @@ export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
     }
   }
   return { username: row.demo_username, password, loginUrl: row.demo_login_url || row.demo_url || null, demoUrl: row.demo_url || null };
+}
+
+/* ───────────── AI enrichment: branded hero + auto-generated documents ───────────── */
+
+const xml = (t: string) => String(t ?? '').replace(/[<>&"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c]!);
+
+/** A clean, original branded hero image (SVG) built from the item's own name/tagline — no external art. */
+function heroSvg(name: string, tagline: string | null, category: string | null): string {
+  const title = xml(name).slice(0, 60);
+  const sub = xml(tagline ?? category ?? '').slice(0, 110);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="${title}">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0a2540"/><stop offset="0.55" stop-color="#0e4a7b"/><stop offset="1" stop-color="#0891b2"/>
+    </linearGradient>
+    <pattern id="grid" width="48" height="48" patternUnits="userSpaceOnUse">
+      <path d="M48 0H0V48" fill="none" stroke="#ffffff" stroke-opacity="0.06"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="630" fill="url(#g)"/>
+  <rect width="1200" height="630" fill="url(#grid)"/>
+  <text x="80" y="300" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="74" font-weight="800" fill="#ffffff">${title}</text>
+  <text x="82" y="366" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="30" font-weight="400" fill="#cfe8f5">${sub}</text>
+  <text x="82" y="560" font-family="Inter, Segoe UI, Arial, sans-serif" font-size="22" font-weight="600" fill="#7fd4ec" letter-spacing="2">HRP AI LLP</text>
+</svg>`;
+}
+
+const genSchema = z.object({ hero: z.boolean().optional(), docs: z.boolean().optional() });
+
+/** Auto-enrich a showcase item: generate a branded hero image and AI marketing documents, and map
+ *  them to the item. Manager only. Best-effort per part; returns the refreshed item. */
+export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeof genSchema> = {}) {
+  requireManage(ctx.principal);
+  const doHero = opts.hero !== false;
+  const doDocs = opts.docs !== false;
+  const item = await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) =>
+    tx.one<{ id: string; name: string; tagline: string | null; summary: string | null; category: string | null; industry: string | null; docs: unknown }>(
+      `select id, name, tagline, summary, category, industry, docs from showcase_items where tenant_id = $1 and id = $2`,
+      [ctx.tenantId, id],
+    ),
+  );
+  if (!item) throw notFound('Showcase item not found');
+  const rctx = (tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: ctx.meta, principal: ctx.principal, tenantId: ctx.tenantId });
+
+  if (doHero) {
+    const svg = heroSvg(item.name, item.tagline, item.category);
+    await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
+      const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-hero.svg`, bytes: new TextEncoder().encode(svg) }, { system: true, allowBinary: true });
+      await tx.query(`update showcase_items set hero_file_id = $3, hero_url = null, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, saved.id]);
+    });
+  }
+
+  if (doDocs) {
+    let generated: { label: string; markdown: string }[] = [];
+    try {
+      const res = await guardedChat(ctx, {
+        task: 'sdlc_document',
+        containsPii: false,
+        maxTokens: 2600,
+        json: true,
+        messages: [
+          { role: 'system', content: 'You write concise, factual enablement documents for a software product showcase. Return STRICT JSON only: {"docs":[{"label":string,"markdown":string}]} with exactly three entries whose labels are "One-pager", "Feature overview" and "FAQ". Base every claim on the product details given — do not invent metrics, prices, customers or integrations. Keep each document under ~450 words.' },
+          { role: 'user', content: JSON.stringify({ name: item.name, tagline: item.tagline, category: item.category, industry: item.industry, summary: item.summary }) },
+        ],
+      });
+      const parsed = JSON.parse(res.text.slice(res.text.indexOf('{'), res.text.lastIndexOf('}') + 1)) as { docs?: { label?: string; markdown?: string }[] };
+      generated = (parsed.docs ?? []).filter((d) => d.label && d.markdown).map((d) => ({ label: String(d.label).slice(0, 120), markdown: String(d.markdown) })).slice(0, 5);
+    } catch {
+      /* leave generated empty — hero/other parts still apply */
+    }
+    if (generated.length) {
+      const newDocs: { label: string; kind: string; fileId: string }[] = [];
+      await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
+        for (const d of generated) {
+          const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-${slugify(d.label)}.md`, bytes: new TextEncoder().encode(d.markdown) }, { system: true });
+          newDocs.push({ label: d.label, kind: 'file', fileId: saved.id });
+        }
+        const existing = Array.isArray(item.docs) ? (item.docs as unknown[]) : [];
+        await tx.query(`update showcase_items set docs = $3, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, JSON.stringify([...existing, ...newDocs])]);
+      });
+    }
+  }
+
+  return ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) => getOne(rctx(tx), id));
 }
 
 /* ───────────── public (no auth; tenant resolved by host) ───────────── */

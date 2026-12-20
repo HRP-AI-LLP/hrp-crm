@@ -78,6 +78,11 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
     setBusy(true);
     try { const next = await patch<Json>(`/api/v1/showcase/${it.id}`, p); setIt(next); onChange(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
+  const generate = async () => {
+    setBusy(true);
+    try { const next = await post<Json>(`/api/v1/showcase/${it.id}/generate`, {}); setIt(next); onChange(); toast('Generated a hero image and documents'); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
   const field = (k: string, label: string, area = false) => (
     <label className="stack" style={{ gap: 2 }}>
       <span className="small muted">{label}</span>
@@ -195,6 +200,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           <div className="row" style={{ gap: 8, flexWrap: 'wrap', borderTop: '1px solid var(--line)', paddingTop: 10 }}>
             <button className="btn sm" disabled={busy} onClick={() => save({ status: it.status === 'published' ? 'draft' : 'published' })}>{it.status === 'published' ? 'Unpublish' : 'Publish'}</button>
             <button className="btn sm" disabled={busy} onClick={() => save({ featured: !it.featured })}>{it.featured ? 'Unfeature' : 'Feature'}</button>
+            <button className="btn sm" disabled={busy} onClick={generate} title="Generate a branded hero image and AI marketing documents, mapped to this item">✨ Auto-generate hero &amp; docs</button>
             <button className={`btn sm ${it.is_public ? '' : 'primary'}`} disabled={busy} onClick={togglePublic}>{it.is_public ? 'Make private' : 'Make public (shareable link)'}</button>
             {it.is_public && it.public_slug && (
               <button className="btn sm" onClick={() => { navigator.clipboard.writeText(publicLink(it.public_slug)); toast('Public link copied'); }}>Copy link</button>
@@ -218,6 +224,7 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
   const [pw, setPw] = useState('');
   const [lu, setLu] = useState<string>(it.demo_login_url ?? '');
   const [has, setHas] = useState<boolean>(!!it.has_demo_credentials || !!it.demo_username);
+  const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
   const [creds, setCreds] = useState<{ username: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null } | null>(null);
 
@@ -256,7 +263,9 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
       {canManage && (
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input placeholder="Demo username" value={u} onChange={(e) => setU(e.target.value)} />
-          <input type="password" autoComplete="new-password" placeholder={has ? 'Password (blank = keep)' : 'Demo password'} value={pw} onChange={(e) => setPw(e.target.value)} />
+          {showPw
+            ? <input type="password" autoComplete="new-password" placeholder={has ? 'Password (blank = keep)' : 'Demo password'} value={pw} onChange={(e) => setPw(e.target.value)} />
+            : <button type="button" className="btn ghost sm" onClick={() => setShowPw(true)}>{has ? 'Change password' : 'Set password'}</button>}
           <input placeholder="Login URL (optional; defaults to demo URL)" value={lu} onChange={(e) => setLu(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
           <button className="btn sm primary" disabled={busy} onClick={saveDemo}>Save login</button>
           {has && <button className="btn ghost sm" disabled={busy} onClick={clearDemo}>Remove</button>}
