@@ -12,7 +12,10 @@
     "catalogue": "node scripts/assistant-catalogue.mjs"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "^1.0.4",
     "@synapse/shared": "workspace:*",
+    "fast-png": "^6.2.0",
+    "gifenc": "^1.0.3",
     "@xmldom/xmldom": "^0.9.12",
     "hono": "^4.13.13",
     "jose": "^6.2.12",

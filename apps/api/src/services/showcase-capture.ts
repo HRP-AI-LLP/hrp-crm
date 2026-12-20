@@ -1,0 +1,169 @@
+/**
+ * Live showcase capture via Cloudflare Browser Rendering (the BROWSER binding). Logs into the demo
+ * URL with the item's stored demo credentials, takes full-page screenshots, records a short GIF
+ * walkthrough, and returns the rendered page text for richer analysis. Everything is best-effort and
+ * guarded — if Browser Rendering isn't configured or the site blocks it, callers fall back to the
+ * free path. 2FA cannot be automated, so use a demo account without two-step sign-in.
+ */
+import puppeteer from '@cloudflare/puppeteer';
+import { decode } from 'fast-png';
+import { GIFEncoder, quantize, applyPalette } from 'gifenc';
+import { ApiError, notFound } from '../lib/errors';
+import { decryptSecret } from '../lib/crypto';
+import { saveFile } from './files';
+import type { RecordCtx } from './records';
+import { slugify, type ShowcaseCtx } from './showcase';
+
+const settle = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+async function shot(page: any, full: boolean): Promise<Uint8Array> {
+  const b = await page.screenshot({ fullPage: full, type: 'png' });
+  return b instanceof Uint8Array ? b : new Uint8Array(b as ArrayBuffer);
+}
+
+async function tryLogin(page: any, username: string, password: string): Promise<boolean> {
+  const userSel = ['input[type=email]', 'input[name=email]', 'input[autocomplete=username]', 'input[name=username]', 'input[name=user]', 'input[type=text]'];
+  let typed = false;
+  for (const s of userSel) {
+    const el = await page.$(s).catch(() => null);
+    if (el) { await el.type(username, { delay: 15 }).catch(() => {}); typed = true; break; }
+  }
+  const pass = await page.$('input[type=password]').catch(() => null);
+  if (!pass) return false;
+  await pass.type(password, { delay: 15 }).catch(() => {});
+  const btn = (await page.$('button[type=submit]').catch(() => null)) || (await page.$('button').catch(() => null));
+  const nav = page.waitForNavigation({ waitUntil: 'networkidle0', timeout: 15000 }).catch(() => {});
+  if (btn) await btn.click().catch(() => {});
+  else await page.keyboard.press('Enter').catch(() => {});
+  await nav;
+  return typed;
+}
+
+/* ---- GIF encoding from PNG viewport frames (consistent size) ---- */
+function toRgba(dec: { width: number; height: number; data: ArrayLike<number>; channels: number }): { w: number; h: number; rgba: Uint8Array } {
+  const { width, height, channels } = dec;
+  const src = dec.data as ArrayLike<number>;
+  if (channels === 4) return { w: width, h: height, rgba: Uint8Array.from(src as any) };
+  const rgba = new Uint8Array(width * height * 4);
+  for (let i = 0, j = 0; i < width * height; i++) {
+    rgba[j++] = src[i * channels] as number;
+    rgba[j++] = src[i * channels + 1] as number;
+    rgba[j++] = src[i * channels + 2] as number;
+    rgba[j++] = 255;
+  }
+  return { w: width, h: height, rgba };
+}
+function downscale(rgba: Uint8Array, w: number, h: number, tw: number): { rgba: Uint8Array; w: number; h: number } {
+  if (w <= tw) return { rgba, w, h };
+  const th = Math.max(1, Math.round((h * tw) / w));
+  const out = new Uint8Array(tw * th * 4);
+  for (let y = 0; y < th; y++) {
+    const sy = Math.floor((y * h) / th);
+    for (let x = 0; x < tw; x++) {
+      const sx = Math.floor((x * w) / tw);
+      const si = (sy * w + sx) * 4;
+      const di = (y * tw + x) * 4;
+      out[di] = rgba[si]!; out[di + 1] = rgba[si + 1]!; out[di + 2] = rgba[si + 2]!; out[di + 3] = 255;
+    }
+  }
+  return { rgba: out, w: tw, h: th };
+}
+function encodeGif(pngs: Uint8Array[]): Uint8Array | null {
+  if (!pngs.length) return null;
+  const enc = GIFEncoder();
+  let dim: { w: number; h: number } | null = null;
+  let frames = 0;
+  for (const png of pngs) {
+    let s: { rgba: Uint8Array; w: number; h: number };
+    try {
+      const d = toRgba(decode(png) as any);
+      s = downscale(d.rgba, d.w, d.h, 560);
+    } catch {
+      continue;
+    }
+    if (!dim) dim = { w: s.w, h: s.h };
+    if (s.w !== dim.w || s.h !== dim.h) continue;
+    const palette = quantize(s.rgba, 256);
+    const index = applyPalette(s.rgba, palette);
+    enc.writeFrame(index, s.w, s.h, { palette, delay: 900 });
+    frames++;
+  }
+  if (!frames) return null;
+  enc.finish();
+  return enc.bytes();
+}
+
+export type CaptureResult = { screenshots: number; gif: boolean; loggedIn: boolean; text: string };
+
+/** Capture the live product: login + full-page screenshots + GIF walkthrough + rendered text. */
+export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<CaptureResult> {
+  if (!ctx.env.BROWSER) throw new ApiError(500, 'not_configured', 'Browser Rendering (BROWSER binding) is not configured on this deployment.');
+  const item = await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) =>
+    tx.one<{ name: string; demo_url: string | null; prod_url: string | null; demo_username: string | null; demo_password_enc: string | null; demo_login_url: string | null }>(
+      `select name, demo_url, prod_url, demo_username, demo_password_enc, demo_login_url from showcase_items where tenant_id = $1 and id = $2`,
+      [ctx.tenantId, id],
+    ),
+  );
+  if (!item) throw notFound('Showcase item not found');
+  const url = item.demo_login_url || item.demo_url || item.prod_url;
+  if (!url) return { screenshots: 0, gif: false, loggedIn: false, text: '' };
+
+  let password = '';
+  if (item.demo_password_enc && ctx.env.DATA_ENCRYPTION_KEY) {
+    try { password = await decryptSecret(ctx.env.DATA_ENCRYPTION_KEY, item.demo_password_enc, ctx.tenantId); } catch { password = ''; }
+  }
+
+  const frames: Uint8Array[] = [];
+  const shots: { buf: Uint8Array; caption: string }[] = [];
+  let loggedIn = false;
+  let text = '';
+
+  const browser = await puppeteer.launch(ctx.env.BROWSER as any);
+  try {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 800 });
+    await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 }).catch(() => {});
+    await settle(1500);
+    shots.push({ buf: await shot(page, true), caption: 'Landing' });
+    frames.push(await shot(page, false));
+    if (item.demo_username && password) {
+      loggedIn = await tryLogin(page, item.demo_username, password).catch(() => false);
+      await settle(2500);
+    }
+    shots.push({ buf: await shot(page, true), caption: loggedIn ? 'Signed in' : 'Overview' });
+    for (let i = 0; i < 5; i++) {
+      await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.85))).catch(() => {});
+      await settle(500);
+      frames.push(await shot(page, false));
+    }
+    text = String(await page.evaluate(() => document.body?.innerText ?? '').catch(() => '')).slice(0, 8000);
+  } finally {
+    await browser.close().catch(() => {});
+  }
+
+  let gifBytes: Uint8Array | null = null;
+  try { gifBytes = encodeGif(frames.slice(0, 8)); } catch { gifBytes = null; }
+
+  const saved: { fileId: string; caption: string }[] = [];
+  await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
+    const rc: RecordCtx = { tx, meta: ctx.meta, principal: ctx.principal, tenantId: ctx.tenantId };
+    for (const s of shots) {
+      if (!s.buf?.length) continue;
+      const f = await saveFile(rc, ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-${slugify(s.caption)}-${saved.length + 1}.png`, bytes: s.buf }, { system: true, allowBinary: true });
+      saved.push({ fileId: f.id, caption: s.caption });
+    }
+    let gifId: string | null = null;
+    if (gifBytes?.length) {
+      const f = await saveFile(rc, ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-walkthrough.gif`, bytes: gifBytes }, { system: true, allowBinary: true });
+      gifId = f.id;
+    }
+    const cur = await tx.one<{ screenshots: unknown; hero_file_id: string | null }>(`select screenshots, hero_file_id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
+    const existing = Array.isArray(cur?.screenshots) ? (cur!.screenshots as unknown[]) : [];
+    const newShots = [...saved.map((s) => ({ fileId: s.fileId, caption: s.caption })), ...(gifId ? [{ fileId: gifId, caption: 'Walkthrough (GIF)' }] : [])];
+    const hero = saved[0]?.fileId ?? cur?.hero_file_id ?? null;
+    await tx.query(`update showcase_items set screenshots = $3, hero_file_id = coalesce($4, hero_file_id), updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, JSON.stringify([...existing, ...newShots]), hero]);
+  });
+
+  return { screenshots: saved.length, gif: !!gifBytes, loggedIn, text };
+}

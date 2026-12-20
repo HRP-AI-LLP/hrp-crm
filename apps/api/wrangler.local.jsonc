@@ -25,5 +25,6 @@
   },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-local" }],
   "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "Realtime" }] },
+  "browser": { "binding": "BROWSER" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Realtime"] }]
 }

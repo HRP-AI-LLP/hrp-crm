@@ -28,6 +28,7 @@
   },
   "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-local" }],
   "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "Realtime" }] },
+  "browser": { "binding": "BROWSER" },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Realtime"] }],
 
   "env": {
@@ -72,6 +73,7 @@
       // binding, so production must declare its own bucket or env.FILES is undefined and all files break.
       "r2_buckets": [{ "binding": "FILES", "bucket_name": "synapse-files-prod" }],
       "durable_objects": { "bindings": [{ "name": "REALTIME", "class_name": "Realtime" }] },
+      "browser": { "binding": "BROWSER" },
       "queues": {
         "producers": [{ "binding": "JOBS", "queue": "synapse-jobs-prod" }],
         "consumers": [{ "queue": "synapse-jobs-prod", "max_batch_size": 10, "max_batch_timeout": 5, "max_retries": 5, "dead_letter_queue": "synapse-jobs-dlq-prod" }]

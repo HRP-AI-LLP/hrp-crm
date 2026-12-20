@@ -148,6 +148,8 @@ export interface Env {
   FILES?: R2Bucket;
   /** Durable Object namespace for real-time WebSocket fan-out (optional) */
   REALTIME?: DurableObjectNamespace;
+  /** Cloudflare Browser Rendering binding for showcase live capture (optional) */
+  BROWSER?: Fetcher;
 }
 
 export interface TenantInfo {

@@ -105,7 +105,7 @@ export async function remove(ctx: RecordCtx, id: string) {
   return { ok: true };
 }
 
-const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'item';
+export const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'item';
 
 export async function setPublic(ctx: RecordCtx, id: string, on: boolean) {
   requireManage(ctx.principal);
@@ -227,6 +227,22 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
   if (!item) throw notFound('Showcase item not found');
   const rctx = (tx: RecordCtx['tx']): RecordCtx => ({ tx, meta: ctx.meta, principal: ctx.principal, tenantId: ctx.tenantId });
 
+  // Live capture via Cloudflare Browser Rendering when the BROWSER binding is configured: logs in with
+  // the stored demo credentials, saves full-page screenshots + a recorded GIF as hero/screenshots, and
+  // returns the rendered page text for richer analysis. Best-effort; falls back to the free path.
+  let liveText = '';
+  let captured = false;
+  if (ctx.env.BROWSER && opts.analyze !== false && (item.demo_url || item.prod_url)) {
+    try {
+      const mod = await import('./showcase-capture');
+      const r = await mod.captureLive(ctx, id);
+      liveText = r.text || '';
+      captured = r.screenshots > 0;
+    } catch {
+      /* Browser Rendering unavailable or the site blocked it — fall back to the free path */
+    }
+  }
+
   // Analyse the live URL (best-effort, no browser): fetch the page shell + meta and let the LLM fill
   // any BLANK fields. SPAs behind a login expose only title/meta here — screenshots/credentialed
   // analysis need a headless browser (see buildShowcase docs), so we never overwrite what's set.
@@ -235,20 +251,23 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
     const blanks = !item.tagline || !item.summary || !item.category || !item.industry;
     if (url && blanks) {
       try {
-        const res = await fetch(url, { headers: { 'user-agent': 'SanchalanOS-Showcase/1.0' }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
-        const html = (await res.text()).slice(0, 12000);
-        const pick = (re: RegExp) => (html.match(re)?.[1] ?? '').trim();
-        const meta = {
-          title: pick(/<title[^>]*>([^<]+)<\/title>/i),
-          description: pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) || pick(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i),
-          ogTitle: pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i),
-          keywords: pick(/<meta[^>]+name=["']keywords["'][^>]+content=["']([^"']+)["']/i),
-        };
+        let meta: Record<string, string> = { title: item.name };
+        if (!liveText) {
+          const res = await fetch(url, { headers: { 'user-agent': 'SanchalanOS-Showcase/1.0' }, redirect: 'follow', signal: AbortSignal.timeout(8000) });
+          const html = (await res.text()).slice(0, 12000);
+          const pick = (re: RegExp) => (html.match(re)?.[1] ?? '').trim();
+          meta = {
+            title: pick(/<title[^>]*>([^<]+)<\/title>/i) || item.name,
+            description: pick(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) || pick(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i),
+            ogTitle: pick(/<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i),
+            keywords: pick(/<meta[^>]+name=["']keywords["'][^>]+content=["']([^"']+)["']/i),
+          };
+        }
         const gen = await guardedChat(ctx, {
           task: 'sdlc_document', containsPii: false, maxTokens: 700, json: true,
           messages: [
-            { role: 'system', content: 'From a product name and whatever page metadata is available, infer concise showcase fields. Return STRICT JSON {"tagline":string,"summary":string,"category":string,"industry":string}. tagline <= 160 chars; summary a short paragraph; category and industry a few words. Be factual and generic — do not invent features, metrics or integrations you cannot see.' },
-            { role: 'user', content: JSON.stringify({ name: item.name, url, meta }) },
+            { role: 'system', content: 'From a product name, page metadata and (when available) the rendered page text, infer concise showcase fields. Return STRICT JSON {"tagline":string,"summary":string,"category":string,"industry":string}. tagline <= 160 chars; summary a short paragraph; category and industry a few words. Be factual — base it on what is given, do not invent metrics, prices or integrations.' },
+            { role: 'user', content: JSON.stringify({ name: item.name, url, meta, pageText: liveText ? liveText.slice(0, 6000) : undefined }) },
           ],
         });
         const j = JSON.parse(gen.text.slice(gen.text.indexOf('{'), gen.text.lastIndexOf('}') + 1)) as Record<string, string>;
@@ -272,7 +291,7 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
     }
   }
 
-  if (doHero) {
+  if (doHero && !captured) {
     const svg = heroSvg(item.name, item.tagline, item.category);
     await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, async (tx) => {
       const saved = await saveFile(rctx(tx), ctx.env, { objectKey: 'showcase', recordId: id, name: `${slugify(item.name)}-hero.svg`, bytes: new TextEncoder().encode(svg) }, { system: true, allowBinary: true });
@@ -290,7 +309,7 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
         json: true,
         messages: [
           { role: 'system', content: 'You write concise, factual enablement documents for a software product showcase. Return STRICT JSON only: {"docs":[{"label":string,"markdown":string}]} with exactly three entries whose labels are "One-pager", "Feature overview" and "FAQ". Base every claim on the product details given — do not invent metrics, prices, customers or integrations. Keep each document under ~450 words.' },
-          { role: 'user', content: JSON.stringify({ name: item.name, tagline: item.tagline, category: item.category, industry: item.industry, summary: item.summary }) },
+          { role: 'user', content: JSON.stringify({ name: item.name, tagline: item.tagline, category: item.category, industry: item.industry, summary: item.summary, pageText: liveText ? liveText.slice(0, 6000) : undefined }) },
         ],
       });
       const parsed = JSON.parse(res.text.slice(res.text.indexOf('{'), res.text.lastIndexOf('}') + 1)) as { docs?: { label?: string; markdown?: string }[] };
