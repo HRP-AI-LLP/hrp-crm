@@ -7,7 +7,7 @@ import { useAuth } from '../lib/auth';
 import { moneyShort } from '../lib/format';
 import { useMeta } from '../lib/hooks';
 import { assistSignal } from '../lib/assist';
-import { objectPerm } from '@synapse/shared';
+import { objectPerm, canUseArea } from '@synapse/shared';
 import { useState } from 'react';
 import { LeadInsights } from '../components/LeadInsights';
 import { RoleView } from '../components/RoleView';
@@ -42,7 +42,7 @@ export function DashboardPage() {
       <TodayPanels />
       <SuggestedForYou />
 
-      <RoleView />
+      {canUseArea(me?.permissions.apps, 'insights') && <RoleView />}
 
       <div className="kpis">
         <Link to="/o/lead" className="panel kpi kpi-link">
@@ -114,7 +114,7 @@ export function DashboardPage() {
         </section>
       </div>
       {meta?.objects.some((o) => o.key === 'ticket') && <ServiceInsights />}
-      {meta?.objects.some((o) => o.key === 'lead') && <LeadInsights />}
+      {canUseArea(me?.permissions.apps, 'insights') && meta?.objects.some((o) => o.key === 'lead') && <LeadInsights />}
     </>
   );
 }
@@ -124,7 +124,7 @@ function SuggestedForYou() {
   const { me } = useAuth();
   const { data: meta } = useMeta();
   const [hidden, setHidden] = useState<Set<string>>(new Set());
-  const { data } = useQuery({ queryKey: ['assist-home'], queryFn: () => get<{ create: { object: string; hits: number }[] }>('/api/v1/assist/home'), retry: false, staleTime: 5 * 60_000 });
+  const { data } = useQuery({ queryKey: ['assist-home'], queryFn: () => get<{ create: { object: string; hits: number }[] }>('/api/v1/assist/home'), retry: false, enabled: canUseArea(me?.permissions.apps, 'assist'), staleTime: 5 * 60_000 });
   const label = (key: string) => meta?.objects.find((o) => o.key === key)?.label ?? key;
   const items = (data?.create ?? []).filter((s) => !hidden.has(s.object) && !!me && objectPerm(me.permissions, s.object).create && meta?.objects.some((o) => o.key === s.object));
   if (!items.length) return null;

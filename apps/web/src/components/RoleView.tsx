@@ -1,5 +1,7 @@
 import { Chart } from './charts';
 import { useQuery } from '@tanstack/react-query';
+import { canUseArea } from '@synapse/shared';
+import { useAuth } from '../lib/auth';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { get } from '../lib/api';
@@ -61,6 +63,7 @@ function Bars({ s }: { s: NonNullable<NonNullable<Home['data']>['series']> }) {
 
 /** Role dashboards: the figures an owner, sales head, ops, stores or service lead checks each morning. */
 export function RoleView() {
+  const { me } = useAuth();
   const [persona, setPersona] = useState<string | null>(() => {
     try {
       return localStorage.getItem(KEY);
@@ -71,6 +74,7 @@ export function RoleView() {
   const { data, isLoading } = useQuery({
     queryKey: ['home', persona],
     queryFn: () => get<Home>(`/api/v1/insights/home${persona ? `?persona=${persona}` : ''}`),
+    enabled: canUseArea(me?.permissions.apps, 'insights'),
     staleTime: 60_000,
   });
   const pick = (p: string) => {

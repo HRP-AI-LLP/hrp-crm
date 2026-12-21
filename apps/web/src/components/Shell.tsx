@@ -312,7 +312,13 @@ export function Shell() {
   const mayOpen = (to: string) => {
     const path = to.split(/[?#]/)[0]!;
     const obj = /^\/o\/([a-z0-9_]+)/.exec(path)?.[1] ?? /^\/pipeline\/([a-z0-9_]+)/.exec(path)?.[1];
-    if (obj) return !!me && objectPerm(me.permissions, obj).read !== 'none' && canUseArea(areas, areaOfObject(obj));
+    if (obj) {
+      if (!me || objectPerm(me.permissions, obj).read === 'none' || !canUseArea(areas, areaOfObject(obj))) return false;
+      // Products is catalog master data. Show the menu only to users who can manage the catalog;
+      // read-only sales users still pick products inside the quote/deal builders.
+      if (obj === 'product') { const op = objectPerm(me.permissions, obj); return op.create || op.update !== 'none'; }
+      return true;
+    }
     const area = NAV_AREAS.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`))?.[1];
     return !area || canUseArea(areas, area);
   };

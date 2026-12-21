@@ -141,7 +141,7 @@ export function TodayPanels() {
           <div className="attn" key={t.id}>
             <span className={`pill ${t.overdue ? 'bad' : 'warn'}`}>{t.overdue ? 'late' : 'today'}</span>
             <div className="t">
-              <Link to={relLink(t.related_object, t.related_id) ?? '/tasks'}>{t.title}</Link>
+              <Link to={t.related_object === 'project' ? '/tasks' : (relLink(t.related_object, t.related_id) ?? '/tasks')}>{t.title}</Link>
               <div className="meta">{t.due ? `due ${t.due.replace('T', ' ')}` : ''}</div>
             </div>
           </div>

@@ -1,5 +1,7 @@
 import type { RecordDto } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { canUseArea } from '@synapse/shared';
+import { useAuth } from '../../lib/auth';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { del, get, patch, post, put } from '../../lib/api';
@@ -320,7 +322,8 @@ export function ServiceSettingsTab() {
 
 /** Home dashboard card: service desk health. */
 export function ServiceInsights() {
-  const { data } = useQuery({ queryKey: ['insights', 'service'], queryFn: () => get<Json>('/api/v1/insights/service?days=30'), staleTime: 60_000 });
+  const { me } = useAuth();
+  const { data } = useQuery({ queryKey: ['insights', 'service'], queryFn: () => get<Json>('/api/v1/insights/service?days=30'), enabled: canUseArea(me?.permissions.apps, 'insights'), staleTime: 60_000 });
   if (!data) return null;
   return (
     <div className="kpis" style={{ marginTop: 20 }}>

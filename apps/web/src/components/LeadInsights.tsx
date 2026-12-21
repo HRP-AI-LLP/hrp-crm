@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { canUseArea } from '@synapse/shared';
+import { useAuth } from '../lib/auth';
 import { Link } from 'react-router-dom';
 import { get } from '../lib/api';
 import { Spinner } from './ui';
@@ -28,8 +30,10 @@ function Bars({ rows }: { rows: { bucket: string; n: number }[] }) {
 
 /** Lead aging, follow-up discipline and source / partner conversion (home dashboard). */
 export function LeadInsights() {
-  const aging = useQuery({ queryKey: ['insights', 'lead-aging'], queryFn: () => get<Json>('/api/v1/insights/lead-aging'), staleTime: 60_000 });
-  const sources = useQuery({ queryKey: ['insights', 'lead-sources'], queryFn: () => get<Json>('/api/v1/insights/lead-sources?days=90'), staleTime: 60_000 });
+  const { me } = useAuth();
+  const insights = canUseArea(me?.permissions.apps, 'insights');
+  const aging = useQuery({ queryKey: ['insights', 'lead-aging'], queryFn: () => get<Json>('/api/v1/insights/lead-aging'), enabled: insights, staleTime: 60_000 });
+  const sources = useQuery({ queryKey: ['insights', 'lead-sources'], queryFn: () => get<Json>('/api/v1/insights/lead-sources?days=90'), enabled: insights, staleTime: 60_000 });
   if (aging.isLoading || sources.isLoading) return <Spinner />;
   if (!aging.data || !sources.data) return null;
   const idle7 = (aging.data.byOwner as Json[]).reduce((s, o) => s + o.idle_7d, 0);
