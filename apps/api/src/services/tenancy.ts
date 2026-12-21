@@ -249,7 +249,11 @@ export async function loadPrincipal(env: Env, tx: Tx, tenant: TenantInfo, meta: 
   // being on a project's team opens Projects (projectAccess still limits it to their projects)
   if (!permissions.apps.includes('*') && !permissions.apps.includes('projects')) {
     const onTeam = await tx.one(`select 1 from project_members where tenant_id = $1 and user_id = $2 limit 1`, [tenant.id, userId]);
-    if (onTeam) permissions.apps = [...permissions.apps, 'projects'].sort();
+    if (onTeam) {
+      permissions.apps = [...permissions.apps, 'projects'].sort();
+      // the area came from membership, not a projects role: the nav shows only Projects, Calls and Timesheet
+      permissions.projectsMemberOnly = true;
+    }
   }
   const value: Omit<Principal, 'sessionId'> = {
     user: { id: user.id, email: user.email, fullName: user.full_name, isOwner: user.is_owner, status: user.status, attributes: user.attributes ?? {}, roles: roleKeys, mfaEnabled: user.mfa, avatarKey: user.avatar_file_id },

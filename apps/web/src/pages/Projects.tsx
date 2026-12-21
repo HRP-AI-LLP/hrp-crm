@@ -1,5 +1,5 @@
 /** Projects list and the project page (works for members as well as record owners). */
-import { CURRENCIES } from "@synapse/shared";
+import { CURRENCIES, objectPerm } from "@synapse/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import {
@@ -49,6 +49,8 @@ const BILLING: [string, string][] = [
 ];
 
 export function ProjectsPage() {
+  const { me } = useAuth();
+  const canCreateProject = !!me && objectPerm(me.permissions, 'project').create;
   const apps = useApps();
   const metaReady = useMetaReady();
   const [q, setQ] = useState({ status: "open", search: "", mine: false });
@@ -100,12 +102,16 @@ export function ProjectsPage() {
           <Link className="btn" to="/timesheet">
             Timesheet
           </Link>
-          <button className="btn ai" onClick={() => setIdea(true)} title="Describe an idea; HRP AI plans, documents and builds it">
-            New from an idea
-          </button>
-          <button className="btn primary" onClick={() => setCreate(true)}>
-            New project
-          </button>
+          {canCreateProject && (
+            <>
+              <button className="btn ai" onClick={() => setIdea(true)} title="Describe an idea; HRP AI plans, documents and builds it">
+                New from an idea
+              </button>
+              <button className="btn primary" onClick={() => setCreate(true)}>
+                New project
+              </button>
+            </>
+          )}
         </div>
       </div>
       <section className="panel">

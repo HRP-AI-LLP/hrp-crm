@@ -44,7 +44,7 @@ function roleLabel(me: Me): string {
 
 /** Which work area each screen belongs to (screens not listed are for everyone). */
 const NAV_AREAS: [string, string][] = [
-  ['/copilot', 'crm'], ['/sales-ops', 'sales'], ['/forecast', 'crm'], ['/field', 'operations'], ['/inventory', 'operations'], ['/schedule', 'operations'],
+  ['/copilot', 'crm'], ['/sales-ops', 'sales'], ['/forecast', 'insights'], ['/field', 'operations'], ['/inventory', 'operations'], ['/schedule', 'operations'],
   ['/after-sales', 'service'], ['/billing', 'billing'], ['/books', 'books'], ['/reconcile', 'billing'], ['/ca', 'gst'], ['/ca-billing', 'gst'], ['/manufacturing', 'manufacturing'],
   ['/projects', 'projects'], ['/work', 'projects'], ['/sdlc', 'projects'], ['/timesheet', 'projects'], ['/calls', 'calls'], ['/it', 'it'],
   ['/inbox', 'inbox'], ['/campaigns', 'marketing'], ['/intake', 'intake'], ['/health', 'insights'], ['/reports', 'insights'], ['/dashboards', 'insights'],
@@ -325,7 +325,7 @@ export function Shell() {
       label: null,
       items: [
         { to: '/', label: 'Home', icon: 'home', end: true },
-        ...(assistantOn ? [{ to: '/assistant', label: 'Assistant', icon: 'spark' } as Item] : []),
+        ...(assistantOn && canUseArea(areas, 'insights') ? [{ to: '/assistant', label: 'Assistant', icon: 'spark' } as Item] : []),
         ...(canUseArea(areas, 'insights') ? [{ to: '/copilot', label: 'Copilot', icon: 'spark', badge: copilot.data?.insights?.length || null } as Item] : []),
         { to: '/field', label: 'My day', icon: 'sun' },
         { to: '/tasks', label: 'My tasks', icon: 'check' },
@@ -364,9 +364,13 @@ export function Shell() {
             label: 'Projects',
             items: [
               { to: '/projects', label: 'Projects', icon: 'folder' },
-              { to: '/work', label: 'Work items', icon: 'search', end: true },
-              { to: '/work/roadmap', label: 'Roadmap', icon: 'layers' },
-              { to: '/sdlc', label: 'AI delivery', icon: 'spark' },
+              ...(me?.permissions.projectsMemberOnly
+                ? []
+                : [
+                    { to: '/work', label: 'Work items', icon: 'search', end: true },
+                    { to: '/work/roadmap', label: 'Roadmap', icon: 'layers' },
+                    { to: '/sdlc', label: 'AI delivery', icon: 'spark' },
+                  ]),
               { to: '/calls', label: 'Calls', icon: 'video' },
               { to: '/timesheet', label: 'Timesheet', icon: 'clock' },
               { to: '/it/subscriptions', label: 'Subscriptions', icon: 'repeat' },
@@ -385,7 +389,7 @@ export function Shell() {
         { to: '/inbox', label: 'Inbox', icon: 'inbox', badge: inbox.data?.counts?.unread || null },
         ...(can('campaigns') ? [{ to: '/campaigns', label: 'Campaigns', icon: 'megaphone' }] : []),
         { to: '/intake/gem', label: 'GeM bids', icon: 'gavel' },
-        { to: '/intake/documents', label: 'Bills from mail', icon: 'mail' },
+        ...(me && (hasAdmin(me.permissions, 'books') || hasAdmin(me.permissions, 'billing') || hasAdmin(me.permissions, 'projects')) ? [{ to: '/intake/documents', label: 'Bills from mail', icon: 'mail' }] : []),
       ],
     },
     {
@@ -539,7 +543,7 @@ export function Shell() {
           </Suspense>
         </main>
         <TabBar onMenu={() => setNavOpen(true)} />
-        {assistantOn && (
+        {assistantOn && canUseArea(areas, 'insights') && (
           <Suspense fallback={null}>
             <AssistantLauncher />
           </Suspense>

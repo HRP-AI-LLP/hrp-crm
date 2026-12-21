@@ -59,6 +59,8 @@ export interface EffectivePermissions {
   admin: string[];
   /** work areas: ['*'] = all */
   apps: string[];
+  /** true when the Projects area was granted only by being on a project team (not a real projects role): limit the nav */
+  projectsMemberOnly?: boolean;
 }
 
 const NONE: ObjectPerm = { read: 'none', create: false, update: 'none', delete: 'none' };
