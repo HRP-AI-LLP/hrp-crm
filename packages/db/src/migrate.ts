@@ -8,6 +8,7 @@
  * checksum-verified so an edited, already-applied migration fails loudly instead of drifting.
  */
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -89,6 +90,23 @@ export async function migrate(opts: MigrateOptions): Promise<string[]> {
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
 if (isMain) {
+  // Load the repo-root .env for local runs (DATABASE_URL_OWNER, APP_DB_PASSWORD) without a dotenv
+  // dependency, so `pnpm db:migrate` works from a fresh shell. Explicit environment variables win.
+  try {
+    const envPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.env');
+    for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      if (line.trimStart().startsWith('#')) continue;
+      const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+      if (!m) continue;
+      const key = m[1]!;
+      if (process.env[key] !== undefined) continue;
+      let val = m[2]!.trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
+      process.env[key] = val;
+    }
+  } catch {
+    /* no .env file — rely on the ambient environment */
+  }
   const url = process.env.DATABASE_URL_OWNER;
   if (!url) {
     console.error('DATABASE_URL_OWNER is required (owner role, direct endpoint).');
