@@ -345,7 +345,7 @@ export async function sendInvoiceEmail(
   const viewUrl = `${origin}/doc/${token}`;
   // Prefer the browser-rendered PDF the client sends (identical to the on-screen preview and the
   // DSC-signed PDF). Fall back to the server renderer only when none is supplied (e.g. scheduled sends).
-  const pdf = input.invoicePdf ? { base64: input.invoicePdf, filename: (input.pdfName || `${String(inv.invoice_number ?? 'invoice').replace(/[\\/]/g, '-')}.pdf`) } : await invoicePdfBase64(ctx, env, id);
+  const pdf = input.invoicePdf ? { base64: input.invoicePdf, filename: (input.pdfName || `${String(inv.invoice_number ?? 'invoice').replace(/[\\/]/g, '-')}.pdf`) } : await invoicePdfBase64(ctx, env, origin, id);
   const amount = inv.balance_due > 0 ? inv.balance_due : inv.grand_total;
   const num = inv.invoice_number ?? 'Invoice';
   const greeting = inv.buyer_name ? `Dear ${inv.buyer_name},` : 'Hello,';

@@ -8,6 +8,7 @@
  */
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
 import type { Env } from '../env';
+import { renderDocPdf } from './doc-render';
 import { getInvoice } from './billing';
 import type { RecordCtx } from './records';
 
@@ -31,7 +32,17 @@ function clip(font: PDFFont, text: string, size: number, maxW: number): string {
   return `${t}…`;
 }
 
-export async function invoicePdf(ctx: RecordCtx, id: string): Promise<{ bytes: Uint8Array; filename: string }> {
+export async function invoicePdf(ctx: RecordCtx, env: Env | null, origin: string | null, id: string): Promise<{ bytes: Uint8Array; filename: string }> {
+  // Prefer Browser Rendering of the same template the preview uses; fall back to the pdf-lib layout.
+  if (env?.BROWSER && origin) {
+    try {
+      const bytes = await renderDocPdf(env, origin, ctx.tenantId, 'invoice', id);
+      const n = await ctx.tx.one<{ n: string | null }>(`select invoice_number as n from invoices where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
+      return { bytes, filename: `Invoice-${String(n?.n ?? id).replace(/[^A-Za-z0-9._-]/g, '-')}.pdf` };
+    } catch (e) {
+      console.error(JSON.stringify({ level: 'warn', msg: 'browser render of invoice PDF failed; using pdf-lib fallback', error: (e as Error).message }));
+    }
+  }
   const d = await getInvoice(ctx, id);
   const inv = d.invoice as Record<string, any>;
   const company = d.company as Record<string, any>;
@@ -152,8 +163,8 @@ export async function invoicePdf(ctx: RecordCtx, id: string): Promise<{ bytes: U
 }
 
 /** The PDF as a base64 string (for the Resend attachment API). */
-export async function invoicePdfBase64(ctx: RecordCtx, _env: Env, id: string): Promise<{ base64: string; filename: string }> {
-  const { bytes, filename } = await invoicePdf(ctx, id);
+export async function invoicePdfBase64(ctx: RecordCtx, env: Env, origin: string | null, id: string): Promise<{ base64: string; filename: string }> {
+  const { bytes, filename } = await invoicePdf(ctx, env, origin, id);
   let bin = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) bin += String.fromCharCode(...bytes.subarray(i, i + chunk));

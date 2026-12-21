@@ -409,7 +409,7 @@ export const whatsappPublicRoutes = new Hono<AppEnv>().get('/docs/:token', async
   const { bytes, filename } = await c.var.db.tx({ tenantId: t.tenantId, readOnly: true }, async (tx) => {
     const ctx = await systemCtxFor(c.env, tx, t.tenantId);
     if (!ctx) throw notFound();
-    return invoicePdf(ctx, t.id);
+    return invoicePdf(ctx, c.env, appOrigin(c.env, c.req.url), t.id);
   });
   c.header('content-type', 'application/pdf');
   c.header('content-disposition', `inline; filename="${filename}"`);
