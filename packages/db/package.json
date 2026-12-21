@@ -9,7 +9,8 @@
     "status": "tsx src/migrate.ts --status",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "share-fci": "tsx src/share-fci.ts"
+    "share-fci": "tsx src/share-fci.ts",
+    "run-data": "tsx src/run-data.ts"
   },
   "dependencies": {
     "@synapse/shared": "workspace:*",
