@@ -11,7 +11,9 @@ type Draft = { subject: string; body: string; to: string[]; pdfName: string };
 type ThreadHit = { source: string; sourceLabel: string; key: string; subject: string; from: string | null; last: string | null; count: number };
 type SearchResult = { threads: ThreadHit[]; sources: { id: string; label: string; kind: string }[]; errors: string[] };
 
-const isEmail = (v: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
+const isEmail = (v: string) => /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(v);
+// split a pasted string into clean candidate addresses (handles commas, semicolons, spaces, <>)
+const splitEmails = (raw: string) => raw.split(/[,;\s]+/).map((e) => e.trim().replace(/^[<]+|[>]+$/g, '').toLowerCase()).filter(Boolean);
 
 export function SendInvoiceButton({ invoiceId }: { invoiceId: string }) {
   const [open, setOpen] = useState(false);
@@ -85,13 +87,18 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
   const effectiveNumber = waNumber || rec.data?.buyerPhone || phoneOptions[0]?.value || '';
 
   const sendEmail = async () => {
-    if (!chosenEmails.length) return toast('Pick at least one recipient', true);
+    const clean = (arr: string[]) => [...new Set(arr.map((e) => e.trim().replace(/^[<,;\s]+|[>,;\s]+$/g, '').toLowerCase()).filter(Boolean))];
+    const toClean = clean(chosenEmails);
+    const ccClean = clean(ccList).filter((e) => !toClean.includes(e));
+    if (!toClean.length) return toast('Pick at least one recipient', true);
+    const bad = [...toClean, ...ccClean].filter((e) => !isEmail(e));
+    if (bad.length) return toast(`Fix these addresses (remove and re-add): ${bad.join(', ')}`, true);
     if (!subject.trim()) return toast('Add a subject', true);
     setBusy(true);
     try {
       const r = await post<{ sent: string[]; cc: string[]; mapped: { created: number; linked: number } }>(`/api/v1/books/invoices/${invoiceId}/send-email`, {
-        to: chosenEmails,
-        cc: ccList.length ? ccList : undefined,
+        to: toClean,
+        cc: ccClean.length ? ccClean : undefined,
         subject: subject.trim(),
         body: body.trim() || undefined,
         mapContacts,
@@ -123,8 +130,23 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
     } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
 
-  const addExtra = () => { const v = newEmail.trim().toLowerCase(); if (isEmail(v) && !extra.includes(v) && !emailOptions.map((x) => x.toLowerCase()).includes(v)) { setExtra([...extra, v]); setNewEmail(''); } else toast('Enter a new valid email', true); };
-  const addCc = () => { const v = newCc.trim().toLowerCase(); if (isEmail(v) && !ccList.includes(v)) { setCcList([...ccList, v]); setNewCc(''); } else toast('Enter a valid email', true); };
+  const addExtra = () => {
+    const cands = splitEmails(newEmail);
+    const known = new Set([...extra, ...emailOptions.map((x) => x.toLowerCase())]);
+    const ok = cands.filter((v) => isEmail(v) && !known.has(v));
+    const bad = cands.filter((v) => !isEmail(v));
+    if (ok.length) { setExtra([...extra, ...ok]); setNewEmail(''); }
+    if (bad.length) toast(`Not a valid email: ${bad.join(', ')}`, true);
+    else if (!ok.length) toast('Enter a new valid email', true);
+  };
+  const addCc = () => {
+    const cands = splitEmails(newCc);
+    const ok = cands.filter((v) => isEmail(v) && !ccList.includes(v));
+    const bad = cands.filter((v) => !isEmail(v));
+    if (ok.length) { setCcList([...ccList, ...ok]); setNewCc(''); }
+    if (bad.length) toast(`Not a valid email: ${bad.join(', ')}`, true);
+    else if (!ok.length) toast('Enter a valid email', true);
+  };
 
   return (
     <Modal
