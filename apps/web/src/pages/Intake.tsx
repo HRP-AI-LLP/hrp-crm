@@ -11,6 +11,8 @@ import { del, download, get, patch, post, put } from '../lib/api';
 import { readDocument } from '../lib/doc-read';
 import { date, dateTime, money2 } from '../lib/format';
 import { useUsers } from '../lib/hooks';
+import { useAuth } from '../lib/auth';
+import { hasAdmin } from '@synapse/shared';
 import { Guide } from '../components/admin/ConnectionKeys';
 
 type Json = Record<string, any>;
@@ -39,6 +41,15 @@ const SECTIONS: [string, string][] = [
 
 export function IntakePage() {
   const { section = 'gem' } = useParams();
+  const { me } = useAuth();
+  const nav = useNavigate();
+  // GeM bids are visible to anyone with the intake area; the company mailboxes and the mailed
+  // bills/invoices (company AP intake, not tied to a salesperson) are admin-only.
+  const intakeAdmin = !!me && hasAdmin(me.permissions, 'intake');
+  const sections = intakeAdmin ? SECTIONS : SECTIONS.filter(([k]) => k === 'gem');
+  useEffect(() => {
+    if (!intakeAdmin && (section === 'documents' || section === 'mailboxes')) nav('/intake/gem', { replace: true });
+  }, [intakeAdmin, section, nav]);
   return (
     <div>
       <div className="page-head">
@@ -50,15 +61,15 @@ export function IntakePage() {
         </div>
       </div>
       <nav className="viewbar" aria-label="Mail intake" style={{ marginBottom: 12 }}>
-        {SECTIONS.map(([k, l]) => (
+        {sections.map(([k, l]) => (
           <NavLink key={k} to={`/intake/${k}`} className={({ isActive }) => `btn sm${isActive ? ' primary' : ' ghost'}`}>
             {l}
           </NavLink>
         ))}
       </nav>
       {section === 'gem' && <GemBids />}
-      {section === 'documents' && <Documents />}
-      {section === 'mailboxes' && <Mailboxes />}
+      {section === 'documents' && intakeAdmin && <Documents />}
+      {section === 'mailboxes' && intakeAdmin && <Mailboxes />}
     </div>
   );
 }
@@ -90,6 +101,8 @@ const left = (end: string | null) => {
 };
 
 function GemBids() {
+  const { me } = useAuth();
+  const intakeAdminCtx = !!me && hasAdmin(me.permissions, 'intake');
   const [view, setView] = useState<'open' | 'all'>('open');
   const [status, setStatus] = useState('');
   const { data } = useQuery({ queryKey: ['intake', 'gem', view, status], queryFn: () => get<Json[]>(`/api/v1/intake/gem?${view === 'open' ? 'open=1' : ''}${status ? `&status=${status}` : ''}`) });
@@ -127,7 +140,7 @@ function GemBids() {
           GeM all bids ↗
         </a>
         <WatchKeywords />
-        <DefaultOwner />
+        {intakeAdminCtx && <DefaultOwner />}
       </div>
       {rows.length ? (
         <table className="data" data-export-title="GeM bids">

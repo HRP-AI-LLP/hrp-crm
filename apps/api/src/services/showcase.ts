@@ -44,7 +44,10 @@ export const updateSchema = createSchema.partial().extend({
 });
 
 export const canManage = (p: Principal) =>
-  p.user.isOwner || ['crm', 'projects', 'insights', 'marketing'].some((a) => hasAdmin(p.permissions, a));
+  // The showcase is a public-facing marketing/portfolio surface. Only the workspace owner or an admin
+  // of a marketing-facing area may edit it, set demo logins, publish, or mint public links. A sales
+  // manager/rep (records admin, no marketing setup) is a viewer: read-only cards, no credentials.
+  p.user.isOwner || ['insights', 'marketing'].some((a) => hasAdmin(p.permissions, a));
 const requireManage = (p: Principal) => { if (!canManage(p)) throw forbidden('Only a manager can edit the showcase.'); };
 
 /** Context for AI-assisted enrichment (doc generation) — the chat side plus a manager principal. */
