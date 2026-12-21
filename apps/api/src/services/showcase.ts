@@ -248,14 +248,14 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
   // returns the rendered page text for richer analysis. Best-effort; falls back to the free path.
   let liveText = '';
   let captured = false;
-  let capture: { screenshots: number; gif: boolean; loggedIn: boolean } | null = null;
+  let capture: { screenshots: number; gif: boolean; loggedIn: boolean; note: string } | null = null;
   if (ctx.env.BROWSER && opts.analyze !== false && (item.demo_url || item.prod_url)) {
     try {
       const mod = await import('./showcase-capture');
       const r = await mod.captureLive(ctx, id);
       liveText = r.text || '';
       captured = r.screenshots > 0;
-      capture = { screenshots: r.screenshots, gif: r.gif, loggedIn: r.loggedIn };
+      capture = { screenshots: r.screenshots, gif: r.gif, loggedIn: r.loggedIn, note: r.note };
     } catch {
       /* Browser Rendering unavailable or the site blocked it — fall back to the free path */
     }

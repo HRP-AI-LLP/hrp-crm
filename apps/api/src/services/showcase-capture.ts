@@ -120,7 +120,7 @@ function encodeGif(pngs: Uint8Array[]): Uint8Array | null {
   return enc.bytes();
 }
 
-export type CaptureResult = { screenshots: number; gif: boolean; loggedIn: boolean; text: string };
+export type CaptureResult = { screenshots: number; gif: boolean; loggedIn: boolean; text: string; note: string };
 
 /** Capture the live product: login + full-page screenshots + GIF walkthrough + rendered text. */
 export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<CaptureResult> {
@@ -144,6 +144,7 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
   const shots: { buf: Uint8Array; caption: string }[] = [];
   let loggedIn = false;
   let text = '';
+  let note = '';
 
   const browser = await puppeteer.launch(ctx.env.BROWSER as any);
   const texts: string[] = [];
@@ -180,6 +181,14 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
       })
       .catch(() => [] as { href: string; text: string }[]);
     loggedIn = links.length >= 2;
+    if (!(item.demo_username && password)) {
+      note = 'No demo credentials are set for this item.';
+    } else if (!loggedIn) {
+      const onLogin = !!(await page.$('input[type=password]').catch(() => null));
+      note = onLogin
+        ? 'Could not sign in — still on the login page after submitting. Check the email/password, the organisation/workspace code, or whether the demo account has 2FA (which cannot be automated).'
+        : 'Signed in, but no in-app navigation was found to crawl (the app may use non-link navigation).';
+    }
     if (loggedIn) {
       shots.push({ buf: await shot(page, true), caption: 'Dashboard' });
       frames.push(await shot(page, false));
@@ -254,5 +263,5 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
     await tx.query(`update showcase_items set screenshots = $3, hero_file_id = coalesce($4, hero_file_id), updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, id, JSON.stringify([...existing, ...newShots]), hero]);
   });
 
-  return { screenshots: saved.length, gif: !!gifBytes, loggedIn, text };
+  return { screenshots: saved.length, gif: !!gifBytes, loggedIn, text, note };
 }

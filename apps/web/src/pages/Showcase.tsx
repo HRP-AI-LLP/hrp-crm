@@ -19,16 +19,34 @@ const mediaOf = (it: Json): string[] => {
 };
 const publicLink = (slug: string) => `${location.origin}/s/${slug}`;
 
-/** Full-screen image viewer: click a screenshot to see it large; click the backdrop or press Esc to close. */
-function Lightbox({ src, onClose }: { src: string; onClose: () => void }) {
+/** Full-screen screenshot gallery: click to enlarge; arrows / ‹ › move between images; Esc / backdrop closes. */
+function Lightbox({ items, index, onClose, onIndex }: { items: string[]; index: number; onClose: () => void; onIndex: (i: number) => void }) {
+  const n = items.length;
+  const go = (d: number) => onIndex((index + d + n) % n);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowRight') onIndex((index + 1 + n) % n);
+      else if (e.key === 'ArrowLeft') onIndex((index - 1 + n) % n);
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [index, n, onClose, onIndex]);
+  const navBtn = (side: 'left' | 'right', d: number) => (
+    <button
+      onClick={(e) => { e.stopPropagation(); go(d); }}
+      aria-label={d < 0 ? 'Previous' : 'Next'}
+      style={{ position: 'fixed', top: '50%', [side]: 16, transform: 'translateY(-50%)', fontSize: 40, lineHeight: 1, color: '#fff', background: 'rgba(0,0,0,0.35)', border: 'none', borderRadius: 999, width: 52, height: 52, cursor: 'pointer' }}
+    >
+      {d < 0 ? '‹' : '›'}
+    </button>
+  );
   return (
-    <div onClick={onClose} role="dialog" aria-modal="true" aria-label="Screenshot" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, cursor: 'zoom-out' }}>
-      <img src={src} alt="" style={{ maxWidth: '96vw', maxHeight: '94vh', borderRadius: 8, boxShadow: '0 10px 50px rgba(0,0,0,0.6)' }} onClick={(e) => e.stopPropagation()} />
+    <div onClick={onClose} role="dialog" aria-modal="true" aria-label="Screenshot viewer" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, cursor: 'zoom-out' }}>
+      <img src={items[index]} alt="" style={{ maxWidth: '92vw', maxHeight: '92vh', borderRadius: 8, boxShadow: '0 10px 50px rgba(0,0,0,0.6)' }} onClick={(e) => e.stopPropagation()} />
+      {n > 1 && navBtn('left', -1)}
+      {n > 1 && navBtn('right', 1)}
+      {n > 1 && <span style={{ position: 'fixed', bottom: 18, left: 0, right: 0, textAlign: 'center', color: '#fff', fontSize: 13 }}>{index + 1} / {n}</span>}
       <button onClick={onClose} aria-label="Close" style={{ position: 'fixed', top: 14, right: 20, fontSize: 26, lineHeight: 1, color: '#fff', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
     </div>
   );
@@ -116,7 +134,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
   const toast = useToast();
   const [it, setIt] = useState<Json>(item);
   const [busy, setBusy] = useState(false);
-  const [lightbox, setLightbox] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ items: string[]; index: number } | null>(null);
   const isProduct = it.kind === 'product';
   const projects = useQuery({ queryKey: ['projects', 'all-list'], queryFn: () => get<Json[]>('/api/v1/projects?status=active'), enabled: !isProduct });
   const save = async (p: Json) => {
@@ -128,8 +146,8 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
     try {
       const next = await post<Json>(`/api/v1/showcase/${it.id}/generate`, {});
       setIt(next); onChange();
-      const cap = next._capture as { screenshots?: number; gif?: boolean; loggedIn?: boolean } | undefined;
-      if (cap) toast(cap.loggedIn ? `Captured ${cap.screenshots ?? 0} screens${cap.gif ? ' + GIF' : ''} and wrote the documents` : 'Built docs + hero, but could not sign in (check the demo login / 2FA) — no app screenshots', !cap.loggedIn);
+      const cap = next._capture as { screenshots?: number; gif?: boolean; loggedIn?: boolean; note?: string } | undefined;
+      if (cap) toast(cap.loggedIn ? `Captured ${cap.screenshots ?? 0} screens${cap.gif ? ' + GIF' : ''} and wrote the documents` : `Built docs + hero. ${cap.note || 'Could not sign in.'}`, !cap.loggedIn);
       else toast('Generated a hero image and documents');
     }
     catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
@@ -199,7 +217,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
             <div className="stack" style={{ gap: 4 }}>
               <span className="small muted">Screenshots</span>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {(it.screenshots ?? []).map((sh: Json, i: number) => <img key={i} src={sh.src || sh.url} alt="" onClick={() => setLightbox(sh.src || sh.url)} style={{ height: 90, borderRadius: 6, cursor: 'zoom-in' }} />)}
+                {(it.screenshots ?? []).map((sh: Json, i: number) => <img key={i} src={sh.src || sh.url} alt="" onClick={() => setLightbox({ items: (it.screenshots ?? []).map((x: Json) => x.src || x.url).filter(Boolean), index: i })} style={{ height: 90, borderRadius: 6, cursor: 'zoom-in' }} />)}
               </div>
             </div>
           )}
@@ -208,7 +226,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           </div>
           <DemoLogin it={it} canManage={false} />
         </div>
-        {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
+        {lightbox && <Lightbox items={lightbox.items} index={lightbox.index} onIndex={(i) => setLightbox((lb) => (lb ? { ...lb, index: i } : lb))} onClose={() => setLightbox(null)} />}
       </Modal>
     );
   }
@@ -277,7 +295,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             {(it.screenshots ?? []).map((sh: Json, i: number) => (
               <div key={i} style={{ position: 'relative' }}>
-                <img src={sh.src || sh.url} alt="" onClick={() => setLightbox(sh.src || sh.url)} style={{ height: 64, borderRadius: 6, cursor: 'zoom-in' }} />
+                <img src={sh.src || sh.url} alt="" onClick={() => setLightbox({ items: (it.screenshots ?? []).map((x: Json) => x.src || x.url).filter(Boolean), index: i })} style={{ height: 64, borderRadius: 6, cursor: 'zoom-in' }} />
                 {canManage && <button className="btn ghost sm" style={{ position: 'absolute', top: 0, right: 0 }} onClick={() => rmShot(i)}>✕</button>}
               </div>
             ))}
@@ -313,7 +331,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           </div>
         )}
         {it.is_public && it.public_slug && <p className="small muted">Public link: <a href={publicLink(it.public_slug)} target="_blank" rel="noreferrer">{publicLink(it.public_slug)}</a></p>}
-        {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
+        {lightbox && <Lightbox items={lightbox.items} index={lightbox.index} onIndex={(i) => setLightbox((lb) => (lb ? { ...lb, index: i } : lb))} onClose={() => setLightbox(null)} />}
       </div>
     </Modal>
   );
