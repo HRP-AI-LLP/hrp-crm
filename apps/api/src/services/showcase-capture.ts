@@ -23,28 +23,47 @@ async function shot(page: any, full: boolean): Promise<Uint8Array> {
 }
 
 async function tryLogin(page: any, username: string, password: string, workspace?: string | null): Promise<boolean> {
-  if (workspace) {
-    const wsSel = ['input[name*="workspace" i]', 'input[id*="workspace" i]', 'input[placeholder*="workspace" i]', 'input[name*="organi" i]', 'input[placeholder*="organi" i]', 'input[name*="tenant" i]', 'input[name*="company" i]', 'input[placeholder*="company" i]', 'input[name*="account" i]', 'input[placeholder*="account" i]', 'input[name*="subdomain" i]', 'input[placeholder*="domain" i]'];
-    for (const sel of wsSel) {
-      const el = await page.$(sel).catch(() => null);
-      if (el) { await el.type(workspace, { delay: 15 }).catch(() => {}); break; }
-    }
+  // Classify the visible inputs by their associated LABEL / placeholder / name / id (not fragile CSS),
+  // so we fill the right field even when the email box is type="text" and there's an org-code box
+  // (e.g. HRMS: "Organisation code" + "Email or employee code"). Mark each with data-cap for typing.
+  const found: { ws: boolean; user: boolean; pw: boolean } = await page
+    .evaluate(() => {
+      const vis = (el: any) => el && el.offsetParent !== null;
+      const inputs = (Array.from(document.querySelectorAll('input')) as any[]).filter((i) => i.type !== 'hidden' && vis(i));
+      const label = (el: any) => {
+        let t = '';
+        try { if (el.id) { const l = document.querySelector('label[for="' + (window.CSS ? CSS.escape(el.id) : el.id) + '"]'); if (l) t += ' ' + (l.textContent || ''); } } catch {}
+        const wrap = el.closest ? el.closest('label') : null;
+        if (wrap) t += ' ' + (wrap.textContent || '');
+        t += ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.placeholder || '') + ' ' + (el.name || '') + ' ' + (el.id || '');
+        return t.toLowerCase();
+      };
+      const pw = inputs.find((i) => i.type === 'password');
+      const wsRe = /workspace|organi|org[ -]?code|tenant|\bcompany\b|subdomain|\bdomain\b/;
+      const userRe = /e-?mail|employee|user|login|phone|mobile|account/;
+      const ws = inputs.find((i) => i.type !== 'password' && wsRe.test(label(i)));
+      let user = inputs.find((i) => i.type === 'email') || inputs.find((i) => i.type !== 'password' && i !== ws && userRe.test(label(i)));
+      if (!user) user = inputs.find((i) => i.type !== 'password' && i !== ws);
+      const mark = (el: any, tag: string) => { if (el) el.setAttribute('data-cap', tag); };
+      mark(ws, 'ws'); mark(user, 'user'); mark(pw, 'pw');
+      return { ws: !!ws, user: !!user, pw: !!pw };
+    })
+    .catch(() => ({ ws: false, user: false, pw: false }));
+  if (!found.pw || !found.user) return false; // no sign-in form here (or a 2FA / non-login page)
+  if (workspace && found.ws) {
+    const el = await page.$('[data-cap="ws"]').catch(() => null);
+    if (el) await el.type(workspace, { delay: 15 }).catch(() => {});
   }
-  const userSel = ['input[type=email]', 'input[name=email]', 'input[autocomplete=username]', 'input[name=username]', 'input[name=user]', 'input[type=text]'];
-  let typed = false;
-  for (const s of userSel) {
-    const el = await page.$(s).catch(() => null);
-    if (el) { await el.type(username, { delay: 15 }).catch(() => {}); typed = true; break; }
-  }
-  const pass = await page.$('input[type=password]').catch(() => null);
-  if (!pass) return false;
-  await pass.type(password, { delay: 15 }).catch(() => {});
-  const btn = (await page.$('button[type=submit]').catch(() => null)) || (await page.$('button').catch(() => null));
+  const uel = await page.$('[data-cap="user"]').catch(() => null);
+  if (uel) await uel.type(username, { delay: 15 }).catch(() => {});
+  const pel = await page.$('[data-cap="pw"]').catch(() => null);
+  if (pel) await pel.type(password, { delay: 15 }).catch(() => {});
+  const btn = (await page.$('button[type=submit]').catch(() => null)) || (await page.$('form button').catch(() => null)) || (await page.$('button').catch(() => null));
   const nav = page.waitForNavigation({ waitUntil: 'networkidle0', timeout: 15000 }).catch(() => {});
   if (btn) await btn.click().catch(() => {});
   else await page.keyboard.press('Enter').catch(() => {});
   await nav;
-  return typed;
+  return true;
 }
 
 /* ---- GIF encoding from PNG viewport frames (consistent size) ---- */
