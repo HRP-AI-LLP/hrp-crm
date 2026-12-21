@@ -69,7 +69,7 @@ async function loadCall(ctx: RecordCtx, eventId: string, need: 'view' | 'member'
   let level: 'view' | 'member' | 'manage' | null = mine ? 'manage' : null;
   if (ev.related_object === 'project' && ev.related_id) {
     try {
-      const a = await projectAccess(ctx, ev.related_id, 'view');
+      const a = await projectAccess(ctx, ev.related_id, 'view', { allowLimited: true });
       project = a.project;
       if (!mine) level = a.level;
     } catch (e) {
@@ -155,9 +155,9 @@ function dto(r: Record<string, any>) {
 }
 
 export async function listProjectCalls(ctx: RecordCtx, projectId: string) {
-  const { level } = await projectAccess(ctx, projectId, 'view');
+  const { level } = await projectAccess(ctx, projectId, 'view', { allowLimited: true });
   const rows = await ctx.tx.query(`select ${CALL_COLS} ${CALL_FROM} where e.tenant_id = $1 and e.related_object = 'project' and e.related_id = $2 order by e.starts_at desc limit 300`, [ctx.tenantId, projectId]);
-  const { project } = await projectAccess(ctx, projectId, 'view');
+  const { project } = await projectAccess(ctx, projectId, 'view', { allowLimited: true });
   const team = await ctx.tx.query<{ id: string; full_name: string | null; email: string | null }>(
     `select u.id, u.full_name, u.email from users u where u.tenant_id = $1 and (u.id = $3 or u.id in (select user_id from project_members where tenant_id = $1 and project_id = $2)) order by u.full_name`,
     [ctx.tenantId, projectId, project.owner_id ?? null],
@@ -268,7 +268,7 @@ export function parseJoinUrl(raw: string): Pick<OnlineMeeting, 'provider' | 'mee
 }
 
 export async function scheduleProjectCall(ctx: RecordCtx, env: Env, projectId: string, input: CallInput) {
-  const { project } = await projectAccess(ctx, projectId, 'member');
+  const { project } = await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   if (Date.parse(input.endsAt) <= Date.parse(input.startsAt)) throw badRequest('The call ends before it starts');
   const users = input.userIds.length
     ? await ctx.tx.query<{ id: string; full_name: string | null; email: string | null }>(`select id, full_name, email from users where tenant_id = $1 and id = any($2::uuid[])`, [ctx.tenantId, input.userIds])
@@ -350,7 +350,7 @@ export async function deleteCall(ctx: RecordCtx, eventId: string) {
 export async function assignCall(ctx: RecordCtx, eventId: string, projectId: string | null) {
   const { ev } = await loadCall(ctx, eventId, 'member');
   if (ev.owner_id !== ctx.principal.user.id) throw forbidden('Only the organiser can move a call');
-  if (projectId) await projectAccess(ctx, projectId, 'member');
+  if (projectId) await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   await ctx.tx.query(`update events set related_object = $3, related_id = $4, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, eventId, projectId ? 'project' : null, projectId]);
   if (projectId) {
     const { learnFiling } = await import('./meetings');

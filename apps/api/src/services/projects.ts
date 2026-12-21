@@ -7,7 +7,7 @@
  *   view    — anyone who can read the project record, and viewer members
  * Time is approved by someone who manages the project, never by the person who logged it.
  */
-import { hasAdmin, objectPerm, PROJECT_CAPS, PROJECT_ROLE_CATALOG, type ProjectCap, projectRoleLevel, resolveRoleCaps, type ProjectRoleLevel } from '@synapse/shared';
+import { canUseArea, hasAdmin, objectPerm, PROJECT_CAPS, PROJECT_ROLE_CATALOG, type ProjectCap, projectRoleLevel, resolveRoleCaps, type ProjectRoleLevel } from '@synapse/shared';
 import { ApiError, badRequest, forbidden, notFound } from '../lib/errors';
 import type { Tx } from '../lib/db';
 import { saveInvoiceLines } from './billing';
@@ -23,7 +23,7 @@ const dayDiff = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z
 
 /* ───────────────────────── access ───────────────────────── */
 
-export async function projectAccess(ctx: RecordCtx, projectId: string, need: Level = 'view') {
+export async function projectAccess(ctx: RecordCtx, projectId: string, need: Level = 'view', opts: { allowLimited?: boolean } = {}) {
   if (!/^[0-9a-f-]{36}$/i.test(projectId)) throw notFound('Project not found');
   const p = await ctx.tx.one<Record<string, any>>(`select * from projects where tenant_id = $1 and id = $2 and deleted_at is null`, [ctx.tenantId, projectId]);
   if (!p) throw notFound('Project not found');
@@ -45,8 +45,13 @@ export async function projectAccess(ctx: RecordCtx, projectId: string, need: Lev
     }
   }
   if (!level) throw notFound('Project not found');
+  // A member who got in only by membership and whose role lacks the Projects work area is "limited":
+  // they may use Overview, Tasks, Calls and their own Time, but not the delivery/agile/client/
+  // settings parts of the project. Managers, the owner and anyone with the Projects area are never limited.
+  const limited = level !== 'manage' && !canUseArea(ctx.principal.permissions.apps, 'projects');
+  if (limited && !opts.allowLimited) throw forbidden('This part of the project is not available to your role');
   if (RANK[level] < RANK[need]) throw forbidden(need === 'manage' ? 'Only the project manager can do that' : 'Only project members can do that');
-  return { project: p, level };
+  return { project: p, level, limited };
 }
 
 /** Effective fine-grained capabilities for the current user in a project. Managers / owner / projects-admin get all. */
