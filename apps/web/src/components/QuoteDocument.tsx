@@ -233,6 +233,12 @@ export function QuoteDocument({ doc, labels, template }: { doc: QuoteDoc; labels
           {billTo.gstin && <p>GSTIN: {billTo.gstin}</p>}
           {contact && <p>Attn: {contact.name}</p>}
         </div>
+        {q.shipping_address?.trim() && (
+          <div>
+            <h3>Ship to</h3>
+            <p style={{ whiteSpace: 'pre-wrap' }}>{q.shipping_address}</p>
+          </div>
+        )}
         <div>
           <h3>{st?.labels?.subject || 'Subject'}</h3>
           <b>{q.subject?.trim() || [...new Set(lines.map((l) => l.name?.trim()).filter(Boolean))].slice(0, 3).join(', ') || q.name}</b>
@@ -369,6 +375,12 @@ export function QuoteDocument({ doc, labels, template }: { doc: QuoteDoc; labels
               <th>{st?.labels?.total || 'Total'}</th>
               <td>{money2(q.grand_total, cur)}</td>
             </tr>
+            {q.balance_due != null && Number(q.balance_due) !== Number(q.grand_total) && (
+              <tr>
+                <th>Balance due</th>
+                <td>{money2(q.balance_due, cur)}</td>
+              </tr>
+            )}
             {!!q.tax_inclusive && (
               <tr>
                 <td colSpan={2} className="muted small" style={{ textAlign: 'right' }}>

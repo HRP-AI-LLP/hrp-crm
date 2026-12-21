@@ -81,7 +81,18 @@ async function invoiceTerms(ctx: HookCtx, cols: Record<string, unknown>, row: Re
 }
 
 export async function beforeCreate(ctx: HookCtx, objectKey: string, cols: Record<string, unknown>) {
-  if (objectKey === 'invoice') await invoiceTerms(ctx, cols, null);
+  if (objectKey === 'invoice') {
+    await invoiceTerms(ctx, cols, null);
+    // prefill the standard Notes / Terms & Conditions from billing settings on a new invoice
+    if (cols.notes === undefined || cols.terms === undefined) {
+      const d = await ctx.tx.one<{ notes: string | null; terms: string | null }>(
+        `select settings -> 'billing' ->> 'defaultNotes' as notes, settings -> 'billing' ->> 'defaultTerms' as terms from tenants where id = $1`,
+        [ctx.tenantId],
+      );
+      if (cols.notes === undefined && d?.notes) cols.notes = d.notes;
+      if (cols.terms === undefined && d?.terms) cols.terms = d.terms;
+    }
+  }
   if (objectKey === 'ticket') {
     cols.priority ??= 'normal';
     cols.status ??= 'new';

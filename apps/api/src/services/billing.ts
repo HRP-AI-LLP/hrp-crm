@@ -12,6 +12,7 @@
 import { rateForDoc } from '../lib/fx';
 import { repost } from './books/posting';
 import { financialYear, hasAdmin, objectPerm, splitTax, stateCode, stateName, supplyType, validGstin } from '@synapse/shared';
+import { z } from 'zod';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
 import { assertSameCurrency } from './books/ledger';
 import { releaseInvoice } from './project-links';
@@ -47,6 +48,10 @@ export interface BillingSettings {
   autoDscCertId: string;
   /** generate the GST e-invoice (IRN + QR) automatically when an invoice is issued — needs a configured GSP */
   autoEinvoice: boolean;
+  /** default Notes printed on every new invoice (e.g. "Thanks for your business.") */
+  defaultNotes: string;
+  /** default Terms & Conditions printed on every new invoice */
+  defaultTerms: string;
   ledgers: TallyLedgers;
 }
 
@@ -67,6 +72,8 @@ export async function billingSettings(ctx: RecordCtx): Promise<BillingSettings> 
     autoSignId: b.autoSignId ?? '',
     autoDscCertId: b.autoDscCertId ?? '',
     autoEinvoice: b.autoEinvoice === true,
+    defaultNotes: b.defaultNotes ?? '',
+    defaultTerms: b.defaultTerms ?? '',
     ledgers: {
       sales: 'Sales', cgst: 'Output CGST', sgst: 'Output SGST', igst: 'Output IGST', roundOff: 'Round Off', bank: 'Bank',
       tds: 'TDS Receivable', gstTds: 'GST TDS Receivable', ld: 'Liquidated Damages', retention: 'Retention Money Receivable', bankCharges: 'Bank Charges',
@@ -186,7 +193,7 @@ export async function getInvoice(ctx: RecordCtx, id: string) {
   // a Razorpay pay option: the open per-invoice link if one exists, else the workspace's Razorpay page
   const payLink = row.doc_type === 'tax_invoice' ? await ctx.tx.one<{ short_url: string }>(`select short_url from payment_links where tenant_id = $1 and invoice_id = $2 and status = 'created' and short_url is not null order by created_at desc limit 1`, [ctx.tenantId, id]) : null;
   return {
-    invoice: { ...toDto(obj, row, ctx.principal.permissions), buyer_name: row.buyer_name, buyer_address: row.buyer_address, buyer_state: row.buyer_state, buyer_pincode: row.buyer_pincode, seller_gstin: row.seller_gstin, seller_state: row.seller_state, pos_code: row.pos_code, round_off: Number(row.round_off), ack_no: row.ack_no, ack_date: row.ack_date, irn_qr: row.irn_cancelled_at ? null : row.irn_qr, irn_cancelled_at: row.irn_cancelled_at, ewb_no: row.ewb_cancelled_at ? null : row.ewb_no, ewb_date: row.ewb_date, ewb_valid_until: row.ewb_valid_until, financial_year: row.financial_year, imported: !!row.imported, import_source: row.import_source ?? null, subtotal: Number(row.subtotal), discount_total: Number(row.discount_total), tax_total: Number(row.tax_total) },
+    invoice: { ...toDto(obj, row, ctx.principal.permissions), buyer_name: row.buyer_name, buyer_address: row.buyer_address, buyer_state: row.buyer_state, buyer_pincode: row.buyer_pincode, seller_gstin: row.seller_gstin, seller_state: row.seller_state, pos_code: row.pos_code, round_off: Number(row.round_off), ack_no: row.ack_no, ack_date: row.ack_date, irn_qr: row.irn_cancelled_at ? null : row.irn_qr, irn_cancelled_at: row.irn_cancelled_at, ewb_no: row.ewb_cancelled_at ? null : row.ewb_no, ewb_date: row.ewb_date, ewb_valid_until: row.ewb_valid_until, financial_year: row.financial_year, imported: !!row.imported, import_source: row.import_source ?? null, subject: row.subject ?? null, notes: row.notes ?? null, terms: row.terms ?? null, payment_terms: row.payment_terms ?? null, due_date: row.due_date ?? null, customer_ref: row.customer_ref ?? null, customer_ref_date: row.customer_ref_date ?? null, shipping_address: row.shipping_address ?? null, balance_due: Number(row.balance_due), subtotal: Number(row.subtotal), discount_total: Number(row.discount_total), tax_total: Number(row.tax_total) },
     lines: await invoiceLines(ctx, id),
     payments,
     credits,
@@ -257,6 +264,35 @@ export async function saveInvoiceLines(ctx: RecordCtx, id: string, input: (LineI
 export async function refreshDraft(ctx: RecordCtx, id: string) {
   const row = await readRowSystem(ctx, 'invoice', id);
   if (row?.status === 'draft') await recompute(ctx, id, row);
+}
+
+/* ───────────── invoice header details (subject, terms, P.O.#, ship-to, notes/T&C) ───────────── */
+
+export const detailsSchema = z.object({
+  subject: z.string().trim().max(500).nullish(),
+  poNumber: z.string().trim().max(100).nullish(),          // buyer's order / P.O. number -> customer_ref
+  poDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(), // customer_ref_date
+  paymentTerms: z.string().regex(/^(due_on_receipt|net_[0-9]{1,3}|end_of_month|end_of_next_month|custom)$/).nullish(),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(), // used when terms are custom; otherwise derived
+  shippingAddress: z.string().trim().max(2000).nullish(),  // Ship To
+  notes: z.string().max(5000).nullish(),
+  terms: z.string().max(10000).nullish(),                  // Terms & Conditions
+});
+
+/** Set a draft invoice's header details. Due date is derived from the payment terms unless custom. */
+export async function setInvoiceDetails(ctx: RecordCtx, id: string, input: z.infer<typeof detailsSchema>) {
+  const { row } = await loadRow(ctx, 'invoice', id, 'update', true);
+  if (row.status !== 'draft') throw badRequest('Only draft invoices can be edited. Raise a credit note or revise instead.');
+  const pt = input.paymentTerms ?? null;
+  // terms drive the due date; 'custom' (or none) keeps the hand-set due date
+  const dueDate = pt && pt !== 'custom' ? dueFromTerms(pt, String(row.invoice_date).slice(0, 10)) : (input.dueDate ?? null);
+  await ctx.tx.query(
+    `update invoices set subject = $3, customer_ref = $4, customer_ref_date = $5, payment_terms = $6, due_date = $7,
+            shipping_address = $8, notes = $9, terms = $10, updated_at = now()
+      where tenant_id = $1 and id = $2`,
+    [ctx.tenantId, id, input.subject ?? null, input.poNumber ?? null, input.poDate ?? null, pt, dueDate, input.shippingAddress ?? null, input.notes ?? null, input.terms ?? null],
+  );
+  return getInvoice(ctx, id);
 }
 
 /**

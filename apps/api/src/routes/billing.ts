@@ -22,6 +22,8 @@ import {
   invoiceFromTime,
   issueInvoice,
   setInvoiceEntity,
+  setInvoiceDetails,
+  detailsSchema,
   milestoneReceipt,
   receivables,
   recordPayment,
@@ -79,6 +81,10 @@ export const billingRoutes = new Hono<AppEnv>()
     const b = z.object({ entityId: uuid.nullish() }).parse(await c.req.json());
     await c.var.db.tx(scope(c), (tx) => setInvoiceEntity(rctx(c, tx), c.req.param('id'), b.entityId ?? null));
     return c.json(await c.var.db.tx(scope(c, true), (tx) => getInvoice(rctx(c, tx), c.req.param('id'))));
+  })
+  .put('/invoices/:id/details', async (c) => {
+    const b = detailsSchema.parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c), (tx) => setInvoiceDetails(rctx(c, tx), c.req.param('id'), b)));
   })
   .post('/invoices/:id/cancel', async (c) => {
     const b = z.object({ reason: z.string().trim().min(3).max(500) }).parse(await c.req.json());
@@ -232,6 +238,8 @@ const settingsSchema = z.object({
   autoSignId: z.union([z.literal(''), z.string().uuid()]).optional(),
   /** a DSC (.pfx) certificate that auto-signs each invoice when it is issued ('' = none) */
   autoDscCertId: z.union([z.literal(''), z.string().uuid()]).optional(),
+  defaultNotes: z.string().max(5000).optional(),
+  defaultTerms: z.string().max(10000).optional(),
   ledgers: z
     .object({
       sales: z.string().max(80), cgst: z.string().max(80), sgst: z.string().max(80), igst: z.string().max(80), roundOff: z.string().max(80), bank: z.string().max(80),

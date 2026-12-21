@@ -192,6 +192,94 @@ export function PaymentModal({ accountId, orderId, invoice, onClose, onDone }: {
 }
 
 /** Tax invoice / credit note workspace. */
+const PAYMENT_TERMS: [string, string][] = [
+  ['', '—'],
+  ['due_on_receipt', 'Due on receipt'],
+  ['net_7', 'Net 7 days'],
+  ['net_15', 'Net 15 days'],
+  ['net_30', 'Net 30 days'],
+  ['net_45', 'Net 45 days'],
+  ['net_60', 'Net 60 days'],
+  ['end_of_month', 'Due end of the month'],
+  ['end_of_next_month', 'Due end of next month'],
+  ['custom', 'Custom (set due date)'],
+];
+
+/** Draft-invoice header details: subject, payment terms + due date, P.O.#, ship-to, notes & T&C. */
+function InvoiceDetails({ id, inv, act }: { id: string; inv: Json; act: (fn: () => Promise<unknown>, msg: string) => Promise<unknown> }) {
+  const [f, setF] = useState({
+    subject: inv.subject ?? '',
+    poNumber: inv.customer_ref ?? '',
+    poDate: inv.customer_ref_date ?? '',
+    paymentTerms: inv.payment_terms ?? '',
+    dueDate: inv.due_date ?? '',
+    shippingAddress: inv.shipping_address ?? '',
+    notes: inv.notes ?? '',
+    terms: inv.terms ?? '',
+  });
+  const set = (k: keyof typeof f, v: string) => setF((p) => ({ ...p, [k]: v }));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await act(() => put(`/api/v1/invoices/${id}/details`, {
+        subject: f.subject || null,
+        poNumber: f.poNumber || null,
+        poDate: f.poDate || null,
+        paymentTerms: f.paymentTerms || null,
+        dueDate: f.paymentTerms === 'custom' ? (f.dueDate || null) : null,
+        shippingAddress: f.shippingAddress || null,
+        notes: f.notes || null,
+        terms: f.terms || null,
+      }), 'Invoice details saved');
+    } finally { setBusy(false); }
+  };
+  return (
+    <details className="panel-sub" open style={{ border: '1px solid var(--line)', borderRadius: 8, padding: '8px 12px' }}>
+      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Invoice details — subject, terms, due date, P.O.#, ship-to, notes &amp; T&amp;C</summary>
+      <div className="stack" style={{ gap: 10, marginTop: 10 }}>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Subject</span>
+          <input value={f.subject} maxLength={500} placeholder="What this invoice is for" onChange={(e) => set('subject', e.target.value)} />
+        </label>
+        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
+          <label className="stack" style={{ gap: 4, minWidth: 180 }}>
+            <span className="small muted">Terms</span>
+            <select value={f.paymentTerms} onChange={(e) => set('paymentTerms', e.target.value)}>
+              {PAYMENT_TERMS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <label className="stack" style={{ gap: 4, minWidth: 150 }}>
+            <span className="small muted">Due date{f.paymentTerms && f.paymentTerms !== 'custom' ? ' (auto)' : ''}</span>
+            <input type="date" value={(f.dueDate ?? '').slice(0, 10)} disabled={!!f.paymentTerms && f.paymentTerms !== 'custom'} onChange={(e) => set('dueDate', e.target.value)} />
+          </label>
+          <label className="stack" style={{ gap: 4, minWidth: 150 }}>
+            <span className="small muted">P.O. / reference #</span>
+            <input value={f.poNumber} maxLength={100} placeholder="e.g. DATA-0001" onChange={(e) => set('poNumber', e.target.value)} />
+          </label>
+          <label className="stack" style={{ gap: 4, minWidth: 150 }}>
+            <span className="small muted">P.O. date</span>
+            <input type="date" value={(f.poDate ?? '').slice(0, 10)} onChange={(e) => set('poDate', e.target.value)} />
+          </label>
+        </div>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Ship to (if different from Bill to)</span>
+          <textarea rows={2} value={f.shippingAddress} maxLength={2000} placeholder="Shipping address" onChange={(e) => set('shippingAddress', e.target.value)} />
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Notes</span>
+          <textarea rows={2} value={f.notes} maxLength={5000} placeholder="e.g. Thanks for your business." onChange={(e) => set('notes', e.target.value)} />
+        </label>
+        <label className="stack" style={{ gap: 4 }}>
+          <span className="small muted">Terms &amp; conditions</span>
+          <textarea rows={5} value={f.terms} maxLength={10000} placeholder="Payment terms, milestones, statutory notes…" onChange={(e) => set('terms', e.target.value)} />
+        </label>
+        <div className="row"><button className="btn sm primary" disabled={busy} onClick={save}>Save details</button></div>
+      </div>
+    </details>
+  );
+}
+
 export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) {
   const nav = useNavigate();
   const { me } = useAuth();
@@ -310,6 +398,7 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
             </span>
           )}
         </div>
+        {canEdit && draft && !isCn && <InvoiceDetails id={id} inv={inv} act={act} />}
         <LinesEditor
           lines={data.lines as DocLine[]}
           locked={!canEdit || !draft}
@@ -901,6 +990,14 @@ function BillingSettingsForm() {
           <input value={v.razorpayUrl ?? ''} maxLength={300} onChange={(e) => set('razorpayUrl', e.target.value.trim())} placeholder="https://razorpay.me/@yourhandle" />
           <span className="muted small">Printed on invoices as a “Pay by card / online” QR. A per-invoice Razorpay link, when created, is shown instead.</span>
         </label>
+        <label className="field wide">
+          Default notes (printed on every new invoice)
+          <textarea value={v.defaultNotes ?? ''} maxLength={5000} rows={2} onChange={(e) => set('defaultNotes', e.target.value)} placeholder="Thanks for your business." />
+        </label>
+        <label className="field wide">
+          Default terms &amp; conditions (printed on every new invoice)
+          <textarea value={v.defaultTerms ?? ''} maxLength={10000} rows={5} onChange={(e) => set('defaultTerms', e.target.value)} placeholder={'1. Payment due as per agreed terms.\n2. Goods/services once delivered are not returnable unless defective.'} />
+        </label>
         <h3 className="wide">Tally ledger names</h3>
         {(
           [
@@ -932,7 +1029,7 @@ function BillingSettingsForm() {
           disabled={!f}
           onClick={async () => {
             try {
-              await put('/api/admin/billing/settings', { invoicePrefix: v.invoicePrefix, creditNotePrefix: v.creditNotePrefix, receiptPrefix: v.receiptPrefix, dueDays: v.dueDays, roundOff: v.roundOff, bankDetails: v.bankDetails, upiVpa: v.upiVpa ?? '', upiPayee: v.upiPayee ?? '', razorpayUrl: v.razorpayUrl ?? '', ledgers: v.ledgers });
+              await put('/api/admin/billing/settings', { invoicePrefix: v.invoicePrefix, creditNotePrefix: v.creditNotePrefix, receiptPrefix: v.receiptPrefix, dueDays: v.dueDays, roundOff: v.roundOff, bankDetails: v.bankDetails, upiVpa: v.upiVpa ?? '', upiPayee: v.upiPayee ?? '', razorpayUrl: v.razorpayUrl ?? '', defaultNotes: v.defaultNotes ?? '', defaultTerms: v.defaultTerms ?? '', ledgers: v.ledgers });
               toast('Billing settings saved');
               setF(null);
               qc.invalidateQueries({ queryKey: ['billing-settings'] });
