@@ -4,6 +4,8 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { get, post } from './api';
+import { useAuth } from './auth';
+import { canUseArea } from '@synapse/shared';
 
 export interface FieldSuggestion {
   field: string;
@@ -21,6 +23,7 @@ export interface NextSuggestion {
 
 /** `where` holds the values already on the form, so conditional suggestions can key off them. */
 export function useSuggest(object: string | undefined, kinds: 'fields' | 'next' | 'fields,next', where?: Record<string, unknown>) {
+  const { me } = useAuth();
   // only simple, non-empty values are worth sending, and sorted so the query key is stable
   const simple = where
     ? Object.fromEntries(
@@ -32,7 +35,7 @@ export function useSuggest(object: string | undefined, kinds: 'fields' | 'next' 
   const whereStr = Object.keys(simple).length ? JSON.stringify(simple) : '';
   return useQuery({
     queryKey: ['assist', object, kinds, whereStr],
-    enabled: !!object,
+    enabled: !!object && canUseArea(me?.permissions.apps, 'assist'),
     retry: false,
     staleTime: 5 * 60_000,
     queryFn: () => get<{ fields: FieldSuggestion[]; next: NextSuggestion[] }>(`/api/v1/assist/suggest?object=${encodeURIComponent(object!)}&kinds=${kinds}${whereStr ? `&where=${encodeURIComponent(whereStr)}` : ''}`),

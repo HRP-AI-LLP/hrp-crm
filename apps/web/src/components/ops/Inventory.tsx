@@ -4,6 +4,8 @@ import { Link } from 'react-router-dom';
 import { get, patch, post, put, del } from '../../lib/api';
 import { dateTime, money2 } from '../../lib/format';
 import { useMeta } from '../../lib/hooks';
+import { useAuth } from '../../lib/auth';
+import { canUseArea } from '@synapse/shared';
 import { Empty, Modal, Spinner, useToast } from '../ui';
 import { downloadText, parseCsv, toCsv } from '../../lib/csv';
 
@@ -125,8 +127,10 @@ export function StockMoveModal({ productId, productName, onClose, onDone }: { pr
 export function ProductStockPanel({ productId, productName, canMove, isVariant }: { productId: string; productName: string; canMove: boolean; isVariant: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const { data } = useQuery({ queryKey: ['product-stock', productId], queryFn: () => get<Json>(`/api/v1/inventory/products/${productId}`) });
-  const variants = useQuery({ queryKey: ['variants', productId], queryFn: () => get<{ items: Json[] }>(`/api/v1/products/${productId}/variants`), enabled: !isVariant });
+  const { me } = useAuth();
+  const ops = canUseArea(me?.permissions.apps, 'operations');
+  const { data } = useQuery({ queryKey: ['product-stock', productId], queryFn: () => get<Json>(`/api/v1/inventory/products/${productId}`), enabled: ops });
+  const variants = useQuery({ queryKey: ['variants', productId], queryFn: () => get<{ items: Json[] }>(`/api/v1/products/${productId}/variants`), enabled: ops && !isVariant });
   const [moving, setMoving] = useState(false);
   const [gen, setGen] = useState<{ name: string; values: string }[] | null>(null);
   const refresh = () => {
