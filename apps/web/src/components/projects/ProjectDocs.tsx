@@ -4,7 +4,7 @@
  * meeting notes. Drop any number; the AI reads each, summarises it and sorts it, and the AI delivery
  * agents and the coding agent work from them.
  */
-import { poll } from '../../lib/autorefresh';
+import { autoRefreshOn } from '../../lib/autorefresh';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo, useRef, useState } from 'react';
 import { del, get, patch, post, upload } from '../../lib/api';
@@ -27,7 +27,7 @@ export function ProjectDocs({ projectId }: { projectId: string }) {
     queryKey: ['client-docs', projectId],
     queryFn: () => get<{ items: Json[]; categories: { key: string; label: string }[]; canEdit: boolean }>(`/api/v1/projects/${projectId}/client-docs`),
     // while something is being read, look again
-    refetchInterval: poll((q) => ((q.state.data?.items ?? []).some((d) => d.read_status === 'pending') ? 5000 : false)),
+    refetchInterval: (q) => (autoRefreshOn() ? (((q.state.data?.items ?? []).some((d) => d.read_status === 'pending') ? 5000 : false)) : false),
   });
   const [cat, setCat] = useState('');
   const [q, setQ] = useState('');

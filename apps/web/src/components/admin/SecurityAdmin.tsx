@@ -1,10 +1,9 @@
-import { poll } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { del, download, get, patch, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { setAutoRefresh } from '../../lib/autorefresh';
+import { autoRefreshOn, setAutoRefresh } from '../../lib/autorefresh';
 import { date, number, relative } from '../../lib/format';
 import { useMeta, useUsers } from '../../lib/hooks';
 import { describeFilter, type Filter, FilterBuilder } from '../ListTools';
@@ -467,7 +466,7 @@ function Backups() {
   const { data } = useQuery({
     queryKey: ['admin-backups'],
     queryFn: () => get<{ available: boolean; daily: boolean; nightly?: boolean; items: BackupItem[] }>('/api/admin/backups'),
-    refetchInterval: poll((q) => (q.state.data?.items.some((b) => b.status === 'running') ? 3000 : false)),
+    refetchInterval: (q) => (autoRefreshOn() ? ((q.state.data?.items.some((b) => b.status === 'running') ? 3000 : false)) : false),
   });
   const reload = () => qc.invalidateQueries({ queryKey: ['admin-backups'] });
   if (!data) return <Spinner />;

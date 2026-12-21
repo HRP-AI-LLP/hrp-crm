@@ -3,7 +3,7 @@
  * UX, security, QA, DevOps, writer, project manager, developer); people review what matters. The
  * results — documents, diagrams, backlog, test cases, code — land in the project.
  */
-import { poll } from '../../lib/autorefresh';
+import { poll, autoRefreshOn } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -134,7 +134,7 @@ function RunList({ projectId, onOpen }: { projectId?: string; onOpen: (id: strin
   const { data, isLoading } = useQuery({
     queryKey: ['sdlc-runs', projectId ?? null],
     queryFn: () => get<{ items: Json[] }>(`/api/v1/sdlc/runs${projectId ? `?projectId=${projectId}` : ''}`),
-    refetchInterval: poll((q) => ((q.state.data?.items ?? []).some((r) => r.status === 'running' || r.status === 'planning') ? 5000 : false)),
+    refetchInterval: (q) => (autoRefreshOn() ? (((q.state.data?.items ?? []).some((r) => r.status === 'running' || r.status === 'planning') ? 5000 : false)) : false),
   });
   return (
     <div className="stack">
@@ -347,7 +347,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   const { data, isLoading } = useQuery({
     queryKey: ['sdlc-run', id],
     queryFn: () => get<Json>(`/api/v1/sdlc/runs/${id}`),
-    refetchInterval: poll((q) => (['planning', 'running'].includes(q.state.data?.run?.status) ? 3000 : false)),
+    refetchInterval: (q) => (autoRefreshOn() ? ((['planning', 'running'].includes(q.state.data?.run?.status) ? 3000 : false)) : false),
   });
   const [sel, setSel] = useState<string | null>(null);
   const [editPlan, setEditPlan] = useState(false);

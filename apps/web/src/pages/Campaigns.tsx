@@ -2,7 +2,7 @@
  * Campaigns: a WhatsApp template or an email to an audience of leads or contacts, with consent
  * checks, a delivery funnel and the business that followed.
  */
-import { poll } from '../lib/autorefresh';
+import { poll, autoRefreshOn } from '../lib/autorefresh';
 import type { ObjectMeta } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
@@ -325,7 +325,7 @@ function CampaignDetail({ id }: { id: string }) {
   const [status, setStatus] = useState('any');
   const [schedule, setSchedule] = useState(false);
   const [when, setWhen] = useState('');
-  const q = useQuery({ queryKey: ['campaign', id], queryFn: () => get<Json>(`/api/admin/campaigns/${id}`), refetchInterval: poll((d) => (['sending', 'scheduled'].includes(d.state.data?.campaign?.status) ? 10_000 : false)) });
+  const q = useQuery({ queryKey: ['campaign', id], queryFn: () => get<Json>(`/api/admin/campaigns/${id}`), refetchInterval: (d) => (autoRefreshOn() ? ((['sending', 'scheduled'].includes(d.state.data?.campaign?.status) ? 10_000 : false)) : false) });
   const rec = useQuery({ queryKey: ['campaign-recipients', id, status], queryFn: () => get<{ items: Json[] }>(`/api/admin/campaigns/${id}/recipients?status=${status}`) });
   if (!q.data) return <Spinner />;
   const c = q.data.campaign;
