@@ -76,7 +76,14 @@ export async function addPfx(ctx: RecordCtx, env: Env, input: z.infer<typeof pfx
   const r = await ctx.tx.one<{ id: string }>(
     `insert into dsc_certificates (tenant_id, label, kind, subject_cn, subject, issuer, serial, thumbprint, valid_from, valid_to, pfx_enc, pass_enc, signature_id, user_ids)
      values ($1,$2,'pfx',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
-     on conflict (tenant_id, thumbprint) do nothing returning id`,
+     on conflict (tenant_id, thumbprint) do update set
+       is_active = true, label = excluded.label, kind = excluded.kind, subject_cn = excluded.subject_cn,
+       subject = excluded.subject, issuer = excluded.issuer, serial = excluded.serial,
+       valid_from = excluded.valid_from, valid_to = excluded.valid_to,
+       pfx_enc = excluded.pfx_enc, pass_enc = excluded.pass_enc, cert_pem = null,
+       signature_id = excluded.signature_id, user_ids = excluded.user_ids, auto_pin_enc = null
+     where dsc_certificates.is_active = false
+     returning id`,
     [ctx.tenantId, input.label, info.subjectCn, info.subject, info.issuer, info.serial, info.thumbprint, info.validFrom, info.validTo, await encryptSecret(key, input.pfx.replace(/^data:[^,]*,/, ''), ctx.tenantId), await encryptSecret(key, input.password, ctx.tenantId), input.signatureId ?? null, input.userIds],
   );
   if (!r) throw conflict('This certificate is already added');
@@ -102,7 +109,14 @@ export async function addTokenCert(ctx: RecordCtx, input: z.infer<typeof tokenCe
   const r = await ctx.tx.one<{ id: string }>(
     `insert into dsc_certificates (tenant_id, label, kind, subject_cn, subject, issuer, serial, thumbprint, valid_from, valid_to, cert_pem, signature_id, user_ids)
      values ($1,$2,'token',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-     on conflict (tenant_id, thumbprint) do nothing returning id`,
+     on conflict (tenant_id, thumbprint) do update set
+       is_active = true, label = excluded.label, kind = excluded.kind, subject_cn = excluded.subject_cn,
+       subject = excluded.subject, issuer = excluded.issuer, serial = excluded.serial,
+       valid_from = excluded.valid_from, valid_to = excluded.valid_to, cert_pem = excluded.cert_pem,
+       signature_id = excluded.signature_id, user_ids = excluded.user_ids,
+       pfx_enc = null, pass_enc = null, auto_pin_enc = null
+     where dsc_certificates.is_active = false
+     returning id`,
     [ctx.tenantId, input.label, info.subjectCn, info.subject, info.issuer, info.serial, info.thumbprint, info.validFrom, info.validTo, input.certPem, input.signatureId ?? null, input.userIds],
   );
   if (!r) throw conflict('This certificate is already added');
