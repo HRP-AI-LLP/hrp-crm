@@ -250,8 +250,8 @@ export function Shell() {
     if (caOnly && loc.pathname === '/') navTo('/ca', { replace: true });
   }, [caOnly, loc.pathname]);
   const approvals = useApprovalCount(!!me && !caOnly);
-  const inbox = useQuery({ queryKey: ['inbox-badge'], queryFn: () => get<{ counts: { unread: number } }>('/api/v1/inbox?view=mine&status=open'), enabled: !!me && !caOnly, refetchInterval: 60_000, staleTime: 30_000 });
-  const copilot = useQuery({ queryKey: ['copilot'], queryFn: () => get<{ insights: unknown[] }>('/api/v1/intel/copilot'), enabled: !!me && !caOnly, refetchInterval: 300_000, staleTime: 120_000 });
+  const inbox = useQuery({ queryKey: ['inbox-badge'], queryFn: () => get<{ counts: { unread: number } }>('/api/v1/inbox?view=mine&status=open'), enabled: !!me && !caOnly && canUseArea(me?.permissions.apps, 'inbox'), refetchInterval: 60_000, staleTime: 30_000 });
+  const copilot = useQuery({ queryKey: ['copilot'], queryFn: () => get<{ insights: unknown[] }>('/api/v1/intel/copilot'), enabled: !!me && !caOnly && canUseArea(me?.permissions.apps, 'insights'), refetchInterval: 300_000, staleTime: 120_000 });
   const online = useOnline();
   // people an admin named to manage the organisation profile reach it without the rest of Settings
   const orgQ = useQuery({ queryKey: ['organisation'], queryFn: () => get<Record<string, any>>('/api/v1/organisation'), enabled: !!me, staleTime: 300_000, retry: false });

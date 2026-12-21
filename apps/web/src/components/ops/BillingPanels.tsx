@@ -1,5 +1,5 @@
 import { SideTabs } from '../SideTabs';
-import { hasAdmin, type RecordDto } from '@synapse/shared';
+import { canUseArea, hasAdmin, type RecordDto } from '@synapse/shared';
 import { useAuth } from '../../lib/auth';
 import { useApps } from './OrderPanel';
 import { PaymentLinks } from './PayOnline';
@@ -285,7 +285,7 @@ export function InvoicePanel({ id, canEdit }: { id: string; canEdit: boolean }) 
   const { me } = useAuth();
   const isGstAdmin = !!me && (hasAdmin(me.permissions, 'billing') || hasAdmin(me.permissions, 'books'));
   const { data } = useQuery({ queryKey: ['invoice', id], queryFn: () => get<Json>(`/api/v1/invoices/${id}`) });
-  const bset = useQuery({ queryKey: ['billing-settings'], queryFn: () => get<Json>('/api/v1/billing/settings'), staleTime: 60_000 });
+  const bset = useQuery({ queryKey: ['billing-settings'], queryFn: () => get<Json>('/api/v1/billing/settings'), staleTime: 60_000, enabled: !!me && canUseArea(me.permissions.apps, 'billing') });
   const act = useAct([['invoice', id], ['record', 'invoice', id], ['timeline', 'invoice', id], ['records', 'invoice']]);
   const toast = useToast();
   const qc = useQueryClient();
