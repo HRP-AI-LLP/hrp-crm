@@ -48,7 +48,7 @@ export async function projectAccess(ctx: RecordCtx, projectId: string, need: Lev
   // A member who got in only by membership and whose role lacks the Projects work area is "limited":
   // they may use Overview, Tasks, Calls and their own Time, but not the delivery/agile/client/
   // settings parts of the project. Managers, the owner and anyone with the Projects area are never limited.
-  const limited = level !== 'manage' && !canUseArea(ctx.principal.permissions.apps, 'projects');
+  const limited = level !== 'manage' && (ctx.principal.permissions.projectsMemberOnly === true || !canUseArea(ctx.principal.permissions.apps, 'projects'));
   if (limited && !opts.allowLimited) throw forbidden('This part of the project is not available to your role');
   if (RANK[level] < RANK[need]) throw forbidden(need === 'manage' ? 'Only the project manager can do that' : 'Only project members can do that');
   return { project: p, level, limited };

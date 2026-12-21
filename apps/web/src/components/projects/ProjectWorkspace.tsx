@@ -106,7 +106,9 @@ export function ProjectWorkspace({ id }: { id: string }) {
   const member = manage || data.level === 'member';
   // A restricted member (e.g. a salesperson added to the project) whose role lacks the Projects area
   // sees only Overview, Tasks, Calls and their own Time — not delivery/agile/client/settings tabs.
-  const limitedProject = !!me && !me.user.isOwner && !canUseArea(me.permissions.apps, 'projects');
+  // Limited = the Projects area came only from being on this team (projectsMemberOnly), or the role
+  // has no Projects area at all. Such a member (e.g. a salesperson) sees only Overview/Tasks/Calls/Time.
+  const limitedProject = !!me && !me.user.isOwner && (me.permissions.projectsMemberOnly === true || !canUseArea(me.permissions.apps, 'projects'));
   const KEEP_LIMITED = new Set<Tab>(['overview', 'tasks', 'calls', 'time']);
   const tabs: [Tab, string][] = [
     ['overview', 'Overview'], ['tasks', 'Tasks'], ['boards', 'Boards'], ['agile', 'Backlog & sprints'], ['hierarchy', 'Epics & hierarchy'], ['queries', 'Queries'], ['releases', 'Releases'], ['gantt', 'Gantt'],
