@@ -326,7 +326,7 @@ export function Shell() {
       items: [
         { to: '/', label: 'Home', icon: 'home', end: true },
         ...(assistantOn ? [{ to: '/assistant', label: 'Assistant', icon: 'spark' } as Item] : []),
-        { to: '/copilot', label: 'Copilot', icon: 'spark', badge: copilot.data?.insights?.length || null },
+        ...(canUseArea(areas, 'insights') ? [{ to: '/copilot', label: 'Copilot', icon: 'spark', badge: copilot.data?.insights?.length || null } as Item] : []),
         { to: '/field', label: 'My day', icon: 'sun' },
         { to: '/tasks', label: 'My tasks', icon: 'check' },
       ],

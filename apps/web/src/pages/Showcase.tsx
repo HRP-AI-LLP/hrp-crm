@@ -107,22 +107,31 @@ export default function ShowcasePage() {
         <Empty title={`No ${kind === 'product' ? 'products' : 'client projects'} yet`}>{canManage ? 'Add one to start your showcase.' : 'Nothing published yet.'}</Empty>
       ) : (
         <div className="sc-grid">
-          {q.data.items.map((it) => (
-            <button key={it.id} className="sc-card" onClick={() => setEdit(it)}>
-              <div className="sc-card-hero" style={{ position: 'relative' }}><RotatingMedia items={mediaOf(it)} name={it.name} /></div>
-              <div className="sc-card-body">
-                <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
-                  <b>{it.name}</b>
-                  <span className="row" style={{ gap: 4 }}>
-                    {it.featured && <span className="chip">★</span>}
-                    <span className={`chip ${it.status === 'published' ? 'good' : ''}`}>{it.status}</span>
-                    {it.is_public && <span className="chip good">public</span>}
-                  </span>
+          {q.data.items.map((it) => {
+            const demo = it.demo_url || it.prod_url;
+            return (
+              <div key={it.id} className="sc-card" style={{ display: 'flex', flexDirection: 'column' }}>
+                <button className="sc-card-hero" style={{ position: 'relative', border: 0, background: 'none', padding: 0, cursor: 'pointer' }} onClick={() => setEdit(it)} aria-label={`${it.name} details`}>
+                  <RotatingMedia items={mediaOf(it)} name={it.name} />
+                </button>
+                <div className="sc-card-body">
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                    <b>{it.name}</b>
+                    <span className="row" style={{ gap: 4 }}>
+                      {it.featured && <span className="chip">★</span>}
+                      <span className={`chip ${it.status === 'published' ? 'good' : ''}`}>{it.status}</span>
+                      {it.is_public && <span className="chip good">public</span>}
+                    </span>
+                  </div>
+                  {it.tagline && <div className="small muted">{it.tagline}</div>}
+                  <div className="row" style={{ gap: 6, marginTop: 10 }}>
+                    {demo && <a className="btn sm primary" href={demo} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Open demo ↗</a>}
+                    <button className="btn sm" onClick={() => setEdit(it)}>See details</button>
+                  </div>
                 </div>
-                {it.tagline && <div className="small muted">{it.tagline}</div>}
               </div>
-            </button>
-          ))}
+            );
+          })}
         </div>
       )}
       {edit && <ShowcaseEditor item={edit} canManage={!!canManage} onClose={() => setEdit(null)} onChange={() => qc.invalidateQueries({ queryKey: ['showcase', kind] })} />}
