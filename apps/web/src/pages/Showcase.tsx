@@ -19,6 +19,21 @@ const mediaOf = (it: Json): string[] => {
 };
 const publicLink = (slug: string) => `${location.origin}/s/${slug}`;
 
+/** Full-screen image viewer: click a screenshot to see it large; click the backdrop or press Esc to close. */
+function Lightbox({ src, onClose }: { src: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return (
+    <div onClick={onClose} role="dialog" aria-modal="true" aria-label="Screenshot" style={{ position: 'fixed', inset: 0, zIndex: 2000, background: 'rgba(0,0,0,0.82)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, cursor: 'zoom-out' }}>
+      <img src={src} alt="" style={{ maxWidth: '96vw', maxHeight: '94vh', borderRadius: 8, boxShadow: '0 10px 50px rgba(0,0,0,0.6)' }} onClick={(e) => e.stopPropagation()} />
+      <button onClick={onClose} aria-label="Close" style={{ position: 'fixed', top: 14, right: 20, fontSize: 26, lineHeight: 1, color: '#fff', background: 'none', border: 'none', cursor: 'pointer' }}>✕</button>
+    </div>
+  );
+}
+
 /** Auto-rotating media for a showcase tile: cycles hero + screenshots + gifs with a soft fade. */
 function RotatingMedia({ items, name }: { items: string[]; name?: string }) {
   const [i, setI] = useState(0);
@@ -101,6 +116,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
   const toast = useToast();
   const [it, setIt] = useState<Json>(item);
   const [busy, setBusy] = useState(false);
+  const [lightbox, setLightbox] = useState<string | null>(null);
   const isProduct = it.kind === 'product';
   const projects = useQuery({ queryKey: ['projects', 'all-list'], queryFn: () => get<Json[]>('/api/v1/projects?status=active'), enabled: !isProduct });
   const save = async (p: Json) => {
@@ -183,7 +199,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
             <div className="stack" style={{ gap: 4 }}>
               <span className="small muted">Screenshots</span>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {(it.screenshots ?? []).map((sh: Json, i: number) => <img key={i} src={sh.src || sh.url} alt="" style={{ height: 90, borderRadius: 6 }} />)}
+                {(it.screenshots ?? []).map((sh: Json, i: number) => <img key={i} src={sh.src || sh.url} alt="" onClick={() => setLightbox(sh.src || sh.url)} style={{ height: 90, borderRadius: 6, cursor: 'zoom-in' }} />)}
               </div>
             </div>
           )}
@@ -192,6 +208,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           </div>
           <DemoLogin it={it} canManage={false} />
         </div>
+        {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
       </Modal>
     );
   }
@@ -260,7 +277,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             {(it.screenshots ?? []).map((sh: Json, i: number) => (
               <div key={i} style={{ position: 'relative' }}>
-                <img src={sh.src || sh.url} alt="" style={{ height: 64, borderRadius: 6 }} />
+                <img src={sh.src || sh.url} alt="" onClick={() => setLightbox(sh.src || sh.url)} style={{ height: 64, borderRadius: 6, cursor: 'zoom-in' }} />
                 {canManage && <button className="btn ghost sm" style={{ position: 'absolute', top: 0, right: 0 }} onClick={() => rmShot(i)}>✕</button>}
               </div>
             ))}
@@ -296,6 +313,7 @@ function ShowcaseEditor({ item, canManage, onClose, onChange }: { item: Json; ca
           </div>
         )}
         {it.is_public && it.public_slug && <p className="small muted">Public link: <a href={publicLink(it.public_slug)} target="_blank" rel="noreferrer">{publicLink(it.public_slug)}</a></p>}
+        {lightbox && <Lightbox src={lightbox} onClose={() => setLightbox(null)} />}
       </div>
     </Modal>
   );
