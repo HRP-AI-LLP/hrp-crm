@@ -37,7 +37,7 @@ import * as desk from '../services/books/desk';
 import * as docs from '../services/books/doc-import';
 import { attachSourceFiles, keepSourceFiles } from '../services/books/import-files';
 import * as dunning from '../services/books/dunning';
-import { createInvoiceWaTemplate, invoiceRecipients, invoiceWaTemplates, sendInvoiceEmail, sendInvoiceWhatsapp } from '../services/invoice-send';
+import { createInvoiceWaTemplate, invoiceRecipients, invoiceWaTemplates, sendInvoiceEmail, sendInvoiceWhatsapp, invoiceEmailDraft, invoiceMailSources, searchInvoiceMail, threadAttachments } from '../services/invoice-send';
 import { appOrigin } from '../services/mailer';
 import * as compliance from '../services/books/compliance';
 import * as ca from '../services/books/ca';
@@ -784,10 +784,35 @@ export const booksRoutes = new Hono<AppEnv>()
     requireAdmin(c);
     return c.json(await c.var.db.tx(scope(c), (tx) => createInvoiceWaTemplate(rctx(c, tx), c.env)));
   })
+  .get('/books/invoices/:id/email-draft', async (c) => {
+    requireAdmin(c);
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => invoiceEmailDraft(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c))));
+  })
+  .get('/books/invoices/:id/mail-search', async (c) => {
+    requireAdmin(c);
+    const q = z.object({ q: z.string().trim().min(3).max(200) }).parse(c.req.query());
+    const sources = await c.var.db.tx(scope(c, true), (tx) => invoiceMailSources(rctx(c, tx)));
+    return c.json(await searchInvoiceMail(c.env, c.var.db, c.var.tenant.id, sources, q.q));
+  })
   .post('/books/invoices/:id/send-email', async (c) => {
     requireAdmin(c);
-    const b = z.object({ to: z.array(z.string().trim().toLowerCase().pipe(z.email())).min(1).max(10), cc: z.array(z.string().trim().toLowerCase().pipe(z.email())).max(10).optional(), message: z.string().trim().max(1000).nullish() }).parse(await c.req.json());
-    return c.json(await c.var.db.tx(scope(c), (tx) => sendInvoiceEmail(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c), b)));
+    const b = z.object({
+      to: z.array(z.string().trim().toLowerCase().pipe(z.email())).min(1).max(20),
+      cc: z.array(z.string().trim().toLowerCase().pipe(z.email())).max(20).optional(),
+      subject: z.string().trim().max(300).nullish(),
+      body: z.string().max(10000).nullish(),
+      message: z.string().trim().max(1000).nullish(),
+      mapContacts: z.boolean().optional(),
+      thread: z.object({ source: z.string().regex(/^(mailbox|integration):[0-9a-f-]{36}$/), key: z.string().min(1).max(300), formats: z.object({ pdf: z.boolean().optional(), files: z.boolean().optional(), eml: z.boolean().optional() }) }).nullish(),
+    }).parse(await c.req.json());
+    // fetch the chosen mail thread OUTSIDE any db transaction, then send inside one
+    let extraAttachments: { filename: string; content: string }[] = [];
+    if (b.thread) {
+      const sources = await c.var.db.tx(scope(c, true), (tx) => invoiceMailSources(rctx(c, tx)));
+      const built = await threadAttachments(c.env, c.var.db, c.var.tenant.id, sources, b.thread.source, b.thread.key, b.thread.formats);
+      extraAttachments = built.attachments;
+    }
+    return c.json(await c.var.db.tx(scope(c), (tx) => sendInvoiceEmail(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c), { to: b.to, cc: b.cc, subject: b.subject, body: b.body, message: b.message, mapContacts: b.mapContacts, extraAttachments })));
   })
   .post('/books/invoices/:id/send-whatsapp', async (c) => {
     requireAdmin(c);

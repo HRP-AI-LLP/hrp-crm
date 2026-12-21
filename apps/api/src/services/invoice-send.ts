@@ -4,9 +4,14 @@
  * or free text within the 24-hour window, carrying the same link). The recipient list is drawn from
  * the customer's contacts; the sender can also type a fresh address or number.
  */
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { badRequest, notFound } from '../lib/errors';
+import type { Db } from '../lib/db';
+import { parseMail, type ParsedMail } from '../lib/mime';
 import { sendPlatformMail } from './mailer';
 import { invoicePdfBase64 } from './invoice-pdf';
+import { fetchThread, searchThreads, mailSources } from './mail-threads';
+import { createRecord } from './records';
 import { canContact } from './privacy';
 import { letterhead } from './quotes';
 import type { RecordCtx } from './records';
@@ -25,12 +30,16 @@ interface Sendable {
   account_id: string | null;
   account_name: string | null;
   account_phone: string | null;
+  project_id: string | null;
+  deal_id: string | null;
+  sales_order_id: string | null;
+  contact_id: string | null;
 }
 
 async function loadSendable(ctx: RecordCtx, id: string): Promise<Sendable> {
   const row = await ctx.tx.one<Sendable>(
     `select i.id, i.invoice_number, i.status, i.doc_type, i.currency, i.grand_total::float8 as grand_total,
-            i.balance_due::float8 as balance_due, i.buyer_name, i.account_id,
+            i.balance_due::float8 as balance_due, i.buyer_name, i.account_id, i.project_id, i.deal_id, i.sales_order_id, i.contact_id,
             a.name as account_name, a.phone as account_phone
        from invoices i left join accounts a on a.tenant_id = i.tenant_id and a.id = i.account_id
       where i.tenant_id = $1 and i.id = $2 and i.deleted_at is null`,
@@ -62,30 +71,33 @@ export async function invoiceRecipients(ctx: RecordCtx, id: string) {
   };
 }
 
-/** Sends the invoice by email to one or more addresses, with the PDF attached. */
-export async function sendInvoiceEmail(ctx: RecordCtx, env: Env, origin: string, id: string, input: { to: string[]; cc?: string[]; message?: string | null }) {
-  const inv = await loadSendable(ctx, id);
-  const to = [...new Set(input.to.map((e) => e.trim().toLowerCase()).filter(Boolean))];
-  if (!to.length) throw badRequest('Add at least one email address');
-  const company = await letterhead(ctx);
-  const token = await docToken(env, ctx.tenantId, 'invoice', id);
-  const viewUrl = `${origin}/doc/${token}`;
-  const pdf = await invoicePdfBase64(ctx, env, id);
+type MailAttachment = { filename: string; content: string };
+
+/** base64 of raw bytes (Resend attachment content). */
+function b64(u: Uint8Array): string {
+  let bin = '';
+  for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+const money2 = money; // alias for clarity below
+
+/** The invoice email subject + body text. `body` (plain text, newlines kept) overrides the default paragraph. */
+function renderInvoiceEmail(inv: Sendable, company: { name: string; email?: string | null; phone?: string | null }, viewUrl: string, body: string) {
+  const brand = '#0b6b85';
   const amount = inv.balance_due > 0 ? inv.balance_due : inv.grand_total;
   const num = inv.invoice_number ?? 'Invoice';
-  const greeting = inv.buyer_name ? `Dear ${inv.buyer_name},` : 'Hello,';
-  const note = (input.message ?? '').trim();
-  const brand = '#0b6b85';
+  const subject = `Invoice ${num} from ${company.name} — ${money2(amount, inv.currency)}`;
+  const bodyHtml = esc(body).replace(/\n/g, '<br>');
   const html = `<!doctype html><html><body style="margin:0;background:#f4f6f8;font-family:Arial,Helvetica,sans-serif;color:#1a2230">
   <div style="max-width:600px;margin:0 auto;padding:24px">
     <div style="background:#fff;border:1px solid #e3e8ee;border-radius:10px;overflow:hidden">
       <div style="background:${brand};color:#fff;padding:18px 24px"><div style="font-size:18px;font-weight:bold">${esc(company.name)}</div><div style="font-size:12px;opacity:.85">Tax Invoice ${esc(num)}</div></div>
       <div style="padding:24px">
-        <p style="margin:0 0 12px">${esc(greeting)}</p>
-        <p style="margin:0 0 16px;line-height:1.5">Please find attached invoice <b>${esc(num)}</b>${inv.buyer_name ? '' : ''} for <b>${money(amount, inv.currency)}</b>. ${note ? esc(note) : 'We appreciate your business and look forward to your payment by the due date.'}</p>
+        <p style="margin:0 0 16px;line-height:1.5">${bodyHtml}</p>
         <table style="width:100%;border-collapse:collapse;margin:8px 0 18px;font-size:14px">
           <tr><td style="padding:6px 0;color:#5a6472">Invoice</td><td style="padding:6px 0;text-align:right;font-weight:bold">${esc(num)}</td></tr>
-          <tr><td style="padding:6px 0;color:#5a6472">Amount ${inv.balance_due > 0 && inv.balance_due !== inv.grand_total ? 'due' : 'payable'}</td><td style="padding:6px 0;text-align:right;font-weight:bold">${money(amount, inv.currency)}</td></tr>
+          <tr><td style="padding:6px 0;color:#5a6472">Amount ${inv.balance_due > 0 && inv.balance_due !== inv.grand_total ? 'due' : 'payable'}</td><td style="padding:6px 0;text-align:right;font-weight:bold">${money2(amount, inv.currency)}</td></tr>
         </table>
         <a href="${viewUrl}" style="display:inline-block;background:${brand};color:#fff;text-decoration:none;padding:11px 22px;border-radius:8px;font-weight:bold">View &amp; pay invoice</a>
         <p style="margin:18px 0 0;font-size:12px;color:#8a929e">The invoice PDF is attached. If the button doesn't work, open: <a href="${viewUrl}" style="color:${brand}">${esc(viewUrl)}</a></p>
@@ -93,23 +105,222 @@ export async function sendInvoiceEmail(ctx: RecordCtx, env: Env, origin: string,
       <div style="border-top:1px solid #eef1f5;padding:14px 24px;font-size:12px;color:#8a929e">${esc(company.name)}${company.email ? ` · ${esc(company.email)}` : ''}${company.phone ? ` · ${esc(company.phone)}` : ''}</div>
     </div>
   </div></body></html>`;
-  const textBody = `${greeting}\n\nPlease find attached invoice ${num} for ${money(amount, inv.currency)}.${note ? `\n\n${note}` : ''}\n\nView & pay: ${viewUrl}\n\n${company.name}`;
+  const text = `${body}\n\nView & pay: ${viewUrl}\n\n${company.name}`;
+  return { subject, html, text };
+}
+
+/** The default editable draft (subject + plain-text body + current recipients) for the compose screen. */
+export async function invoiceEmailDraft(ctx: RecordCtx, env: Env, origin: string, id: string) {
+  const inv = await loadSendable(ctx, id);
+  const company = await letterhead(ctx);
+  const amount = inv.balance_due > 0 ? inv.balance_due : inv.grand_total;
+  const num = inv.invoice_number ?? 'Invoice';
+  const greeting = inv.buyer_name ? `Dear ${inv.buyer_name},` : 'Hello,';
+  const body = `${greeting}\n\nPlease find attached invoice ${num} for ${money2(amount, inv.currency)}. We appreciate your business and look forward to your payment by the due date.`;
+  const rec = await invoiceRecipients(ctx, id);
+  const def = renderInvoiceEmail(inv, company, `${origin}/doc/preview`, body);
+  return {
+    subject: def.subject,
+    body,
+    to: rec.contacts.filter((c) => c.email).map((c) => c.email as string),
+    contacts: rec.contacts,
+    pdfName: `${String(num).replace(/[\/]/g, '-')}.pdf`,
+  };
+}
+
+/** Mailboxes this person may read (their Gmail/Outlook + intake). Compute in a read tx, then search/fetch outside it. */
+export async function invoiceMailSources(ctx: RecordCtx) {
+  return mailSources(ctx);
+}
+
+/** Search the given mailboxes for threads matching words. Runs OUTSIDE any db transaction. */
+export async function searchInvoiceMail(env: Env, db: Db, tenantId: string, sources: Awaited<ReturnType<typeof mailSources>>, q: string) {
+  return searchThreads(env, db, tenantId, sources, q);
+}
+
+const safeName = (s: string) => (s || 'file').replace(/[^A-Za-z0-9 ._-]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'file';
+
+/** Build the chosen attachments for a picked mail thread: a conversation PDF, the files inside it, and/or the raw .eml of each message. Runs OUTSIDE any db transaction. */
+export async function threadAttachments(
+  env: Env,
+  db: Db,
+  tenantId: string,
+  sources: Awaited<ReturnType<typeof mailSources>>,
+  source: string,
+  key: string,
+  formats: { pdf?: boolean; files?: boolean; eml?: boolean },
+): Promise<{ attachments: MailAttachment[]; summary: { messages: number; files: number; subject: string } }> {
+  const raws = await fetchThread(env, db, tenantId, sources, source, key);
+  if (!raws.length) throw badRequest('No messages were found in that email thread');
+  const msgs = raws.map((r) => parseMail(r));
+  const used = new Set<string>();
+  const uniq = (n: string) => {
+    let name = safeName(n);
+    if (!used.has(name)) { used.add(name); return name; }
+    const dot = name.lastIndexOf('.');
+    const base = dot > 0 ? name.slice(0, dot) : name;
+    const ext = dot > 0 ? name.slice(dot) : '';
+    let i = 2;
+    while (used.has(`${base} (${i})${ext}`)) i++;
+    const out = `${base} (${i})${ext}`;
+    used.add(out);
+    return out;
+  };
+  const attachments: MailAttachment[] = [];
+  let totalBytes = 0;
+  const cap = 18 * 1024 * 1024; // keep well under the provider's ~40MB limit alongside the invoice PDF
+  const push = (filename: string, bytes: Uint8Array) => {
+    if (totalBytes + bytes.length > cap) return false;
+    totalBytes += bytes.length;
+    attachments.push({ filename: uniq(filename), content: b64(bytes) });
+    return true;
+  };
+  let fileCount = 0;
+  if (formats.pdf) {
+    const pdf = await threadPdf(msgs);
+    push('Email thread.pdf', pdf);
+  }
+  if (formats.files) {
+    for (const m of msgs) for (const a of m.attachments) {
+      if (a.inline) continue;
+      if (push(a.filename || 'attachment', a.bytes)) fileCount++;
+    }
+  }
+  if (formats.eml) {
+    msgs.forEach((m, i) => push(`${safeName(m.subject || 'email')}.eml`, raws[i]!));
+  }
+  return { attachments, summary: { messages: msgs.length, files: fileCount, subject: msgs[0]?.subject ?? '' } };
+}
+
+/** A simple, readable PDF of an email conversation (text only), oldest first. */
+async function threadPdf(msgs: ParsedMail[]): Promise<Uint8Array> {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const W = 595, H = 842, M = 48, size = 10, lh = 14;
+  const maxW = W - M * 2;
+  let page = pdf.addPage([W, H]);
+  let y = H - M;
+  const ink = rgb(0.1, 0.13, 0.19), grey = rgb(0.45, 0.5, 0.57);
+  const newPage = () => { page = pdf.addPage([W, H]); y = H - M; };
+  const wrap = (t: string, f: typeof font, sz: number): string[] => {
+    const out: string[] = [];
+    for (const raw of String(t ?? '').split(/\r?\n/)) {
+      let cur = '';
+      for (const w of raw.split(/\s+/)) {
+        const t2 = cur ? `${cur} ${w}` : w;
+        if (f.widthOfTextAtSize(t2, sz) > maxW && cur) { out.push(cur); cur = w; } else cur = t2;
+      }
+      out.push(cur);
+    }
+    return out;
+  };
+  const line = (t: string, f = font, sz = size, color = ink) => {
+    if (y < M + lh) newPage();
+        page.drawText(t.replace(/[\u0000-\u001f]/g, ''), { x: M, y, size: sz, font: f, color });
+    y -= lh;
+  };
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i]!;
+    if (i > 0) { y -= 6; if (y < M + lh * 4) newPage(); }
+    line(`From: ${m.from ? `${m.from.name ? `${m.from.name} ` : ''}<${m.from.address}>` : '—'}`, bold, size, ink);
+    if (m.to.length) for (const l of wrap(`To: ${m.to.map((x) => x.address).join(', ')}`, font, 9)) line(l, font, 9, grey);
+    if (m.cc.length) for (const l of wrap(`Cc: ${m.cc.map((x) => x.address).join(', ')}`, font, 9)) line(l, font, 9, grey);
+    line(`Date: ${m.date ?? '—'}`, font, 9, grey);
+    for (const l of wrap(`Subject: ${m.subject || '(no subject)'}`, bold, size)) line(l, bold, size, ink);
+    y -= 4;
+    const bodyText = (m.text || '').trim().slice(0, 20000) || '(no text content)';
+    for (const l of wrap(bodyText, font, size)) line(l, font, size, ink);
+    if (m.attachments.filter((a) => !a.inline).length) line(`Attachments: ${m.attachments.filter((a) => !a.inline).map((a) => a.filename).join(', ')}`, font, 9, grey);
+    y -= 6;
+    if (y < M + lh * 2) newPage();
+    page.drawLine({ start: { x: M, y: y + 2 }, end: { x: W - M, y: y + 2 }, thickness: 0.5, color: rgb(0.85, 0.88, 0.92) });
+    y -= 8;
+  }
+  return pdf.save();
+}
+
+/** After a send, save recipients as contacts on the account and link them to the invoice / deal / order / project. Best-effort. */
+async function mapRecipientsToContacts(ctx: RecordCtx, inv: Sendable, emails: string[]): Promise<{ created: number; linked: number }> {
+  if (!inv.account_id) return { created: 0, linked: 0 };
+  const uniq = [...new Set(emails.map((e) => e.trim().toLowerCase()).filter((e) => e.includes('@')))];
+  let created = 0;
+  let firstContactId: string | null = null;
+  for (const email of uniq) {
+    const existing = await ctx.tx.one<{ id: string }>(`select id from contacts where tenant_id = $1 and account_id = $2 and lower(email) = $3 and deleted_at is null limit 1`, [ctx.tenantId, inv.account_id, email]);
+    let contactId = existing?.id ?? null;
+    if (!contactId) {
+      const local = email.split('@')[0]!.replace(/[._-]+/g, ' ').trim();
+      const parts = local.split(' ').filter(Boolean);
+      const r = await createRecord(ctx, 'contact', {
+        first_name: parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0] || null,
+        last_name: parts.length > 1 ? parts[parts.length - 1] : (parts[0] || email),
+        email,
+        account_id: inv.account_id,
+      }, { bypassPermissions: true });
+      contactId = r.record.id;
+      created++;
+    }
+    if (!firstContactId) firstContactId = contactId;
+  }
+  // link the primary contact to the invoice / deal / order where none is set yet
+  let linked = 0;
+  if (firstContactId) {
+    if (!inv.contact_id) { await ctx.tx.query(`update invoices set contact_id = $3 where tenant_id = $1 and id = $2 and contact_id is null`, [ctx.tenantId, inv.id, firstContactId]); linked++; }
+    if (inv.deal_id) { const r = await ctx.tx.query<{ id: string }>(`update deals set contact_id = $3 where tenant_id = $1 and id = $2 and contact_id is null returning id`, [ctx.tenantId, inv.deal_id, firstContactId]); if (r.length) linked++; }
+    if (inv.sales_order_id) { const r = await ctx.tx.query<{ id: string }>(`update sales_orders set contact_id = $3 where tenant_id = $1 and id = $2 and contact_id is null returning id`, [ctx.tenantId, inv.sales_order_id, firstContactId]); if (r.length) linked++; }
+  }
+  // a timeline note on the account and the project (project has no contact column)
+  const label = `Contacts from invoice ${inv.invoice_number ?? ''}: ${uniq.join(', ')}`;
+  await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'account',$3)`, [ctx.tenantId, label, inv.account_id]);
+  if (inv.project_id) await ctx.tx.query(`insert into activities (tenant_id, kind, subject, related_object, related_id) values ($1,'system',$2,'project',$3)`, [ctx.tenantId, label, inv.project_id]);
+  return { created, linked };
+}
+
+/** Sends the invoice by email with the PDF attached, plus any chosen mail-thread attachments; optionally maps recipients to contacts. */
+export async function sendInvoiceEmail(
+  ctx: RecordCtx,
+  env: Env,
+  origin: string,
+  id: string,
+  input: { to: string[]; cc?: string[]; message?: string | null; subject?: string | null; body?: string | null; extraAttachments?: MailAttachment[]; mapContacts?: boolean },
+) {
+  const inv = await loadSendable(ctx, id);
+  const to = [...new Set(input.to.map((e) => e.trim().toLowerCase()).filter(Boolean))];
+  if (!to.length) throw badRequest('Add at least one email address');
+  const cc = [...new Set((input.cc ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean))].filter((e) => !to.includes(e));
+  const company = await letterhead(ctx);
+  const token = await docToken(env, ctx.tenantId, 'invoice', id);
+  const viewUrl = `${origin}/doc/${token}`;
+  const pdf = await invoicePdfBase64(ctx, env, id);
+  const amount = inv.balance_due > 0 ? inv.balance_due : inv.grand_total;
+  const num = inv.invoice_number ?? 'Invoice';
+  const greeting = inv.buyer_name ? `Dear ${inv.buyer_name},` : 'Hello,';
+  const body = (input.body ?? '').trim() || `${greeting}\n\nPlease find attached invoice ${num} for ${money2(amount, inv.currency)}.${input.message ? `\n\n${input.message.trim()}` : ' We appreciate your business and look forward to your payment by the due date.'}`;
+  const def = renderInvoiceEmail(inv, company, viewUrl, body);
+  const subject = (input.subject ?? '').trim() || def.subject;
+  const attachments: MailAttachment[] = [{ filename: pdf.filename, content: pdf.base64 }, ...(input.extraAttachments ?? [])];
   const ok = await sendPlatformMail(env, {
     to,
-    cc: input.cc?.length ? input.cc : undefined,
+    cc: cc.length ? cc : undefined,
     replyTo: company.email || undefined,
     fromName: company.name,
-    subject: `Invoice ${num} from ${company.name} — ${money(amount, inv.currency)}`,
-    html,
-    text: textBody,
-    attachments: [{ filename: pdf.filename, content: pdf.base64 }],
+    subject,
+    html: def.html,
+    text: def.text,
+    attachments,
   });
   if (!ok) throw badRequest('The email could not be sent (is the mail key set up in Settings?)');
+  const extra = (input.extraAttachments?.length ?? 0) > 0 ? ` + ${input.extraAttachments!.length} thread attachment(s)` : '';
   await ctx.tx.query(
     `insert into activities (tenant_id, kind, subject, body, related_object, related_id) values ($1,'system',$2,$3,'invoice',$4)`,
-    [ctx.tenantId, `Invoice emailed to ${to.join(', ')}`, `${num} · ${money(amount, inv.currency)} · PDF attached`, id],
+    [ctx.tenantId, `Invoice emailed to ${[...to, ...cc].join(', ')}`, `${num} · ${money2(amount, inv.currency)} · PDF attached${extra}`, id],
   );
-  return { sent: to, channel: 'email' as const };
+  let mapped = { created: 0, linked: 0 };
+  if (input.mapContacts) {
+    try { mapped = await mapRecipientsToContacts(ctx, inv, [...to, ...cc]); } catch (e) { console.error(JSON.stringify({ level: 'warn', msg: 'mapping invoice recipients to contacts failed', error: (e as Error).message })); }
+  }
+  return { sent: to, cc, channel: 'email' as const, mapped };
 }
 
 const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);

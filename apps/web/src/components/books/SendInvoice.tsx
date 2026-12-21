@@ -1,12 +1,17 @@
-/** "Send invoice" on an issued invoice: email (pick addresses, attach PDF) or WhatsApp (approved template). */
+/** "Send invoice" on an issued invoice: email (edit recipients/subject/body, preview, attach a mail
+ *  thread, map recipients to contacts) or WhatsApp (approved template). */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { get, post } from '../../lib/api';
 import { Modal, Spinner, useToast } from '../ui';
 
-type Json = Record<string, any>;
 type Recipients = { invoiceNumber: string | null; buyerName: string | null; buyerEmail: string | null; buyerPhone: string | null; contacts: { id: string; name: string; email: string | null; phone: string | null }[] };
 type Templates = { account: boolean; templates: { id: string; name: string; category: string; header_type: string | null; body_text: string | null }[]; pending: { name: string; status: string; reason: string | null }[] };
+type Draft = { subject: string; body: string; to: string[]; pdfName: string };
+type ThreadHit = { source: string; sourceLabel: string; key: string; subject: string; from: string | null; last: string | null; count: number };
+type SearchResult = { threads: ThreadHit[]; sources: { id: string; label: string; kind: string }[]; errors: string[] };
+
+const isEmail = (v: string) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v);
 
 export function SendInvoiceButton({ invoiceId }: { invoiceId: string }) {
   const [open, setOpen] = useState(false);
@@ -24,9 +29,10 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
   const [tab, setTab] = useState<'email' | 'whatsapp'>('email');
   const [busy, setBusy] = useState(false);
   const rec = useQuery({ queryKey: ['invoice', invoiceId, 'recipients'], queryFn: () => get<Recipients>(`/api/v1/books/invoices/${invoiceId}/send-recipients`) });
+  const draft = useQuery({ queryKey: ['invoice', invoiceId, 'email-draft'], queryFn: () => get<Draft>(`/api/v1/books/invoices/${invoiceId}/email-draft`), enabled: tab === 'email' });
   const tpl = useQuery({ queryKey: ['invoice', invoiceId, 'wa-templates'], queryFn: () => get<Templates>(`/api/v1/books/invoices/${invoiceId}/wa-templates`), enabled: tab === 'whatsapp' });
 
-  // email state
+  // email recipients
   const emailOptions = useMemo(() => {
     const s = new Set<string>();
     const out: string[] = [];
@@ -36,10 +42,37 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
   const [picked, setPicked] = useState<Record<string, boolean>>({});
   const [newEmail, setNewEmail] = useState('');
   const [extra, setExtra] = useState<string[]>([]);
-  const [message, setMessage] = useState('');
-  const chosenEmails = [...emailOptions.filter((e) => picked[e] ?? true), ...extra];
+  const [ccList, setCcList] = useState<string[]>([]);
+  const [newCc, setNewCc] = useState('');
+  const chosenEmails = [...new Set([...emailOptions.filter((e) => picked[e] ?? true), ...extra].map((e) => e.toLowerCase()))];
 
-  // whatsapp state
+  // subject / body (prefilled from the draft)
+  const [subject, setSubject] = useState('');
+  const [body, setBody] = useState('');
+  const [touched, setTouched] = useState(false);
+  useEffect(() => {
+    if (draft.data && !touched) { setSubject(draft.data.subject); setBody(draft.data.body); }
+  }, [draft.data, touched]);
+  const [showPreview, setShowPreview] = useState(false);
+
+  // map recipients to contacts
+  const [mapContacts, setMapContacts] = useState(true);
+
+  // attach a mail thread
+  const [q, setQ] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [results, setResults] = useState<SearchResult | null>(null);
+  const [thread, setThread] = useState<ThreadHit | null>(null);
+  const [fmt, setFmt] = useState({ pdf: true, files: true, eml: true });
+  const searchMail = async () => {
+    if (q.trim().length < 3) return toast('Type at least 3 characters to search your mailbox', true);
+    setSearching(true);
+    try { setResults(await get<SearchResult>(`/api/v1/books/invoices/${invoiceId}/mail-search?q=${encodeURIComponent(q.trim())}`)); }
+    catch (e) { toast((e as Error).message, true); }
+    finally { setSearching(false); }
+  };
+
+  // whatsapp
   const phoneOptions = useMemo(() => {
     const s = new Set<string>();
     const out: { label: string; value: string }[] = [];
@@ -52,18 +85,24 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
   const effectiveNumber = waNumber || rec.data?.buyerPhone || phoneOptions[0]?.value || '';
 
   const sendEmail = async () => {
-    if (!chosenEmails.length) return toast('Pick at least one email address', true);
+    if (!chosenEmails.length) return toast('Pick at least one recipient', true);
+    if (!subject.trim()) return toast('Add a subject', true);
     setBusy(true);
     try {
-      const r = await post<{ sent: string[] }>(`/api/v1/books/invoices/${invoiceId}/send-email`, { to: chosenEmails, message: message || null });
-      toast(`Invoice emailed to ${r.sent.join(', ')}`);
+      const r = await post<{ sent: string[]; cc: string[]; mapped: { created: number; linked: number } }>(`/api/v1/books/invoices/${invoiceId}/send-email`, {
+        to: chosenEmails,
+        cc: ccList.length ? ccList : undefined,
+        subject: subject.trim(),
+        body: body.trim() || undefined,
+        mapContacts,
+        thread: thread ? { source: thread.source, key: thread.key, formats: fmt } : undefined,
+      });
+      const mapNote = mapContacts && (r.mapped.created || r.mapped.linked) ? ` · ${r.mapped.created} contact(s) added, ${r.mapped.linked} link(s)` : '';
+      toast(`Invoice emailed to ${r.sent.join(', ')}${mapNote}`);
       qc.invalidateQueries({ queryKey: ['timeline', 'invoice', invoiceId] });
+      qc.invalidateQueries({ queryKey: ['invoice', invoiceId] });
       onClose();
-    } catch (e) {
-      toast((e as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const createTpl = async () => {
     setBusy(true);
@@ -71,11 +110,7 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
       const r = await post<{ status: string }>(`/api/v1/books/wa-templates/create-invoice`, {});
       toast(r.status === 'APPROVED' ? 'Template approved — you can send now' : `Template submitted to WhatsApp (${r.status.toLowerCase()}). It appears here once Meta approves it.`);
       tpl.refetch();
-    } catch (e) {
-      toast((e as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const sendWa = async () => {
     if (!effectiveNumber) return toast('Choose or enter a number', true);
@@ -85,12 +120,11 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
       toast(`Invoice sent on WhatsApp to ${r.sent.join(', ')}`);
       qc.invalidateQueries({ queryKey: ['timeline', 'invoice', invoiceId] });
       onClose();
-    } catch (e) {
-      toast((e as Error).message, true);
-    } finally {
-      setBusy(false);
-    }
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
+
+  const addExtra = () => { const v = newEmail.trim().toLowerCase(); if (isEmail(v) && !extra.includes(v) && !emailOptions.map((x) => x.toLowerCase()).includes(v)) { setExtra([...extra, v]); setNewEmail(''); } else toast('Enter a new valid email', true); };
+  const addCc = () => { const v = newCc.trim().toLowerCase(); if (isEmail(v) && !ccList.includes(v)) { setCcList([...ccList, v]); setNewCc(''); } else toast('Enter a valid email', true); };
 
   return (
     <Modal
@@ -98,7 +132,7 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
       onClose={onClose}
       footer={
         tab === 'email'
-          ? <button className="btn primary" onClick={sendEmail} disabled={busy}>Email invoice (PDF attached)</button>
+          ? <button className="btn primary" onClick={sendEmail} disabled={busy}>{busy ? 'Sending…' : `Send email${thread ? ' + thread' : ''} (PDF attached)`}</button>
           : <button className="btn primary" onClick={sendWa} disabled={busy}>Send on WhatsApp</button>
       }
     >
@@ -109,26 +143,87 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
         </div>
         {!rec.data ? <Spinner /> : tab === 'email' ? (
           <>
-            <p className="muted small">A professional email with the invoice summary, a view-&-pay link, and the invoice PDF attached.</p>
-            {emailOptions.length === 0 && extra.length === 0 && <p className="small bad">No email on file for this customer — add one below.</p>}
-            {emailOptions.map((e) => (
-              <label key={e} className="row" style={{ gap: 8, alignItems: 'center' }}>
-                <input type="checkbox" checked={picked[e] ?? true} onChange={(ev) => setPicked({ ...picked, [e]: ev.target.checked })} />
-                <span>{e}</span>
-              </label>
-            ))}
-            {extra.map((e) => (
-              <label key={e} className="row" style={{ gap: 8, alignItems: 'center' }}>
-                <input type="checkbox" checked readOnly />
-                <span>{e}</span>
-                <button className="btn sm ghost" onClick={() => setExtra(extra.filter((x) => x !== e))}>Remove</button>
-              </label>
-            ))}
-            <div className="row" style={{ gap: 6 }}>
-              <input type="email" placeholder="Add another email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} style={{ flex: 1 }} />
-              <button className="btn sm" onClick={() => { const v = newEmail.trim().toLowerCase(); if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) && !extra.includes(v)) { setExtra([...extra, v]); setNewEmail(''); } else toast('Enter a valid email', true); }}>Add</button>
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="small muted">To</span>
+              {emailOptions.length === 0 && extra.length === 0 && <span className="small bad">No email on file for this customer — add one below.</span>}
+              {emailOptions.map((e) => (
+                <label key={e} className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <input type="checkbox" checked={picked[e] ?? true} onChange={(ev) => setPicked({ ...picked, [e]: ev.target.checked })} />
+                  <span>{e}</span>
+                </label>
+              ))}
+              {extra.map((e) => (
+                <label key={e} className="row" style={{ gap: 8, alignItems: 'center' }}>
+                  <input type="checkbox" checked readOnly />
+                  <span>{e}</span>
+                  <button className="btn sm ghost" onClick={() => setExtra(extra.filter((x) => x !== e))}>Remove</button>
+                </label>
+              ))}
+              <div className="row" style={{ gap: 6 }}>
+                <input type="email" placeholder="Add another recipient" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(); } }} style={{ flex: 1 }} />
+                <button className="btn sm" onClick={addExtra}>Add</button>
+              </div>
             </div>
-            <label className="field">Message (optional)<textarea rows={3} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="A short note to the customer (optional)" /></label>
+            <div className="stack" style={{ gap: 4 }}>
+              <span className="small muted">Cc</span>
+              {ccList.map((e) => (
+                <label key={e} className="row" style={{ gap: 8, alignItems: 'center' }}><span>{e}</span><button className="btn sm ghost" onClick={() => setCcList(ccList.filter((x) => x !== e))}>Remove</button></label>
+              ))}
+              <div className="row" style={{ gap: 6 }}>
+                <input type="email" placeholder="Add a Cc (optional)" value={newCc} onChange={(e) => setNewCc(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCc(); } }} style={{ flex: 1 }} />
+                <button className="btn sm" onClick={addCc}>Add</button>
+              </div>
+            </div>
+            <label className="field">Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); setTouched(true); }} placeholder="Email subject" /></label>
+            <label className="field">Body<textarea rows={6} value={body} onChange={(e) => { setBody(e.target.value); setTouched(true); }} placeholder="Email body" /></label>
+            <div className="row small muted" style={{ gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+              <span>📎 {draft.data?.pdfName ?? 'invoice.pdf'}</span>
+              <a href={`/print/invoice/${invoiceId}`} target="_blank" rel="noreferrer">View PDF</a>
+              <button type="button" className="btn sm ghost" onClick={() => setShowPreview((v) => !v)}>{showPreview ? 'Hide preview' : 'Preview email'}</button>
+            </div>
+            {showPreview && (
+              <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 12 }}>
+                <div className="small muted">Subject</div>
+                <div style={{ fontWeight: 600, marginBottom: 8 }}>{subject || '—'}</div>
+                <div className="small muted">Body</div>
+                <div style={{ whiteSpace: 'pre-wrap' }}>{body || '—'}</div>
+                <div className="small muted" style={{ marginTop: 8 }}>Attachments: {draft.data?.pdfName ?? 'invoice.pdf'}{thread ? `, email thread (${[fmt.pdf && 'PDF', fmt.files && 'files', fmt.eml && '.eml'].filter(Boolean).join(' + ')})` : ''}</div>
+              </div>
+            )}
+            <details className="stack" style={{ gap: 6, border: '1px solid var(--line)', borderRadius: 8, padding: '8px 12px' }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Attach an email thread from your mailbox {thread ? '✓' : ''}</summary>
+              <div className="stack" style={{ gap: 8, marginTop: 8 }}>
+                <div className="row" style={{ gap: 6 }}>
+                  <input placeholder="Search your mail (e.g. work completion, acknowledgment)" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); searchMail(); } }} style={{ flex: 1 }} />
+                  <button className="btn sm" onClick={searchMail} disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+                </div>
+                {results && results.sources.length === 0 && <span className="small bad">No mailbox connected. Connect your Gmail/Outlook in Settings → Integrations.</span>}
+                {results?.errors?.map((er, i) => <span key={i} className="small bad">{er}</span>)}
+                {results && results.threads.length === 0 && results.sources.length > 0 && <span className="small muted">No matching threads.</span>}
+                {results?.threads.map((t) => (
+                  <label key={`${t.source}:${t.key}`} className="row" style={{ gap: 8, alignItems: 'flex-start' }}>
+                    <input type="radio" name="thread" checked={thread?.source === t.source && thread?.key === t.key} onChange={() => setThread(t)} />
+                    <span className="small">
+                      <b>{t.subject || '(no subject)'}</b><br />
+                      <span className="muted">{t.from ?? ''}{t.from ? ' · ' : ''}{t.count} message(s) · {t.sourceLabel}{t.last ? ` · ${new Date(t.last).toLocaleDateString()}` : ''}</span>
+                    </span>
+                  </label>
+                ))}
+                {thread && (
+                  <div className="stack" style={{ gap: 4 }}>
+                    <span className="small muted">Attach this thread as:</span>
+                    <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={fmt.pdf} onChange={(e) => setFmt({ ...fmt, pdf: e.target.checked })} /> PDF of the conversation</label>
+                    <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={fmt.files} onChange={(e) => setFmt({ ...fmt, files: e.target.checked })} /> Files inside the thread</label>
+                    <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={fmt.eml} onChange={(e) => setFmt({ ...fmt, eml: e.target.checked })} /> Original .eml messages</label>
+                    <button className="btn sm ghost" onClick={() => setThread(null)}>Clear selected thread</button>
+                  </div>
+                )}
+              </div>
+            </details>
+            <label className="row" style={{ gap: 8, alignItems: 'flex-start' }}>
+              <input type="checkbox" checked={mapContacts} onChange={(e) => setMapContacts(e.target.checked)} />
+              <span className="small">After sending, save recipients as contacts on this account and link them to the invoice, deal/order and project.</span>
+            </label>
           </>
         ) : (
           <>
