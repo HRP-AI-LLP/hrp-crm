@@ -130,8 +130,8 @@ export function areaOfPath(path: string): WorkArea | typeof ALWAYS | null {
 export const ROLE_AREAS: Record<string, string[]> = {
   admin: ['*'],
   read_only: ['*'],
-  sales_manager: ['crm', 'calls', 'intake'], // restricted like Salesperson: leads + calls + GeM bids, own-scope, no ops/engage/plan/assist
-  sales_rep: ['crm', 'calls', 'intake'], // Salesperson: leads, their calls, GeM bids; own-scope records; no ops/engage/plan/assist
+  sales_manager: ['crm', 'sales', 'calls', 'intake'], // leads, own quotes, calls, GeM bids; sales_order/price_book suppressed
+  sales_rep: ['crm', 'sales', 'calls', 'intake'], // leads, own quotes, calls, GeM bids; sales_order/price_book suppressed
   project_manager: ['projects', 'it', 'calls', 'insights', 'knowledge'],
   project_member: ['projects', 'calls', 'knowledge'],
   inventory_manager: ['operations', 'sales', 'knowledge'],
