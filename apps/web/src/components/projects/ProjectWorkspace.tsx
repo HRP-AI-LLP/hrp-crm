@@ -7,7 +7,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { uploadFile } from '../Files';
 import { del, get, patch, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
-import { hasAdmin } from '@synapse/shared';
+import { canUseArea, hasAdmin } from '@synapse/shared';
 import { date, money2 } from '../../lib/format';
 import { useUsers } from '../../lib/hooks';
 import { BarChart } from '../charts';
@@ -83,6 +83,7 @@ type Tab = 'overview' | 'docs' | 'tasks' | 'boards' | 'agile' | 'hierarchy' | 'q
 const PROJECT_ICON: Record<string, string> = { docs: 'folder', boards: 'board', hierarchy: 'layers', queries: 'search', tests: 'check', dashboards: 'chart', worksetup: 'gear', automation: 'repeat', overview: 'gauge', tasks: 'check', agile: 'repeat', releases: 'layers', changes: 'contract', gantt: 'board', milestones: 'target', calls: 'video', whatsapp: 'inbox', agent: 'spark', delivery: 'layers', requirements: 'check', rules: 'contract', issues: 'ticket', time: 'clock', billing: 'rupee', costs: 'wallet', team: 'users', clients: 'users', clientqa: 'inbox' };
 
 export function ProjectWorkspace({ id }: { id: string }) {
+  const { me } = useAuth();
   const { data, isLoading, error } = useQuery({ queryKey: ['project', id], queryFn: () => get<Json>(`/api/v1/projects/${id}`) });
   const [tab, setTab] = useState<Tab>('overview');
   const [params, setParams] = useSearchParams();
@@ -103,21 +104,27 @@ export function ProjectWorkspace({ id }: { id: string }) {
   if (error || !data) return null;
   const manage = data.level === 'manage';
   const member = manage || data.level === 'member';
+  // A restricted member (e.g. a salesperson added to the project) whose role lacks the Projects area
+  // sees only Overview, Tasks, Calls and their own Time — not delivery/agile/client/settings tabs.
+  const limitedProject = !!me && !me.user.isOwner && !canUseArea(me.permissions.apps, 'projects');
+  const KEEP_LIMITED = new Set<Tab>(['overview', 'tasks', 'calls', 'time']);
   const tabs: [Tab, string][] = [
     ['overview', 'Overview'], ['tasks', 'Tasks'], ['boards', 'Boards'], ['agile', 'Backlog & sprints'], ['hierarchy', 'Epics & hierarchy'], ['queries', 'Queries'], ['releases', 'Releases'], ['gantt', 'Gantt'],
     ['docs', 'Client documents'], ['milestones', 'Milestones'], ['changes', 'Changes & portal'], ...(data.project.project_kind === 'client' ? ([['clientqa', 'Client Q&A'], ['clients', 'Client access']] as [Tab, string][]) : []), ['calls', 'Calls'], ['whatsapp', 'WhatsApp'], ['requirements', 'Requirements'], ['delivery', 'AI delivery'], ['rules', 'Rules for the AI'], ['agent', 'Coding agent'], ['website', 'Website'], ['metrics', 'Delivery metrics'], ['issues', 'Issues'], ['tests', 'Test plans'], ['dashboards', 'Dashboards'], ['time', 'Time'],
     ...(manage ? ([['billing', 'Billing']] as [Tab, string][]) : []), ['costs', 'Costs & expenses'], ['team', 'Team'], ['automation', 'Automation'], ['worksetup', 'Work setup'],
   ];
   const GROUP: Record<string, string> = { overview: 'Work', tasks: 'Work', boards: 'Work', agile: 'Work', hierarchy: 'Work', queries: 'Work', releases: 'Work', gantt: 'Work', docs: 'Delivery', milestones: 'Delivery', changes: 'Delivery', clientqa: 'Delivery', clients: 'Delivery', calls: 'Delivery', whatsapp: 'Delivery', agent: 'Delivery', delivery: 'Delivery', requirements: 'Delivery', rules: 'Delivery', issues: 'Delivery', tests: 'Delivery', dashboards: 'Insights', time: 'People & money', billing: 'People & money', costs: 'People & money', team: 'People & money', automation: 'Settings', worksetup: 'Settings' };
+  const shownTabs = limitedProject ? tabs.filter(([k]) => KEEP_LIMITED.has(k)) : tabs;
+  if (limitedProject && !KEEP_LIMITED.has(tab)) { setTab('overview'); }
   return (
     <div style={{ marginBottom: 20 }}>
-    <RepoBanner id={id} manage={manage} status={data.project.status} onOpen={() => setTab('worksetup')} />
+    {!limitedProject && <RepoBanner id={id} manage={manage} status={data.project.status} onOpen={() => setTab('worksetup')} />}
     <SideTabs
       id="project"
       title="Project"
       value={tab}
       onChange={setTab}
-      items={tabs.map(([k, l]) => ({ key: k, label: l, icon: PROJECT_ICON[k], group: GROUP[k] }))}
+      items={shownTabs.map(([k, l]) => ({ key: k, label: l, icon: PROJECT_ICON[k], group: GROUP[k] }))}
     >
       <div className="panel-body">
         {tab === 'overview' && <Overview id={id} data={data} onOpen={setTab} />}
@@ -158,7 +165,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
         {tab === 'worksetup' && <WorkSetupTab id={id} manage={manage} />}
         {tab === 'automation' && <AutomationTab id={id} manage={manage} />}
         {tab === 'issues' && <Issues id={id} data={data} member={member} />}
-        {tab === 'time' && <ProjectTime id={id} data={data} member={member} />}
+        {tab === 'time' && <ProjectTime id={id} data={data} member={member} mineOnly={limitedProject} />}
         {tab === 'billing' && manage && <ProjectBilling id={id} unbilled={<Billing id={id} />} />}
         {tab === 'costs' && (
           <Suspense fallback={<Spinner />}>
@@ -1466,7 +1473,8 @@ function IssueModal({ issue, who, member, projectId, onClose, onSave }: { issue:
 
 /* ───────────────────────── time ───────────────────────── */
 
-function ProjectTime({ id, data, member }: { id: string; data: Json; member: boolean }) {
+function ProjectTime({ id, data, member, mineOnly }: { id: string; data: Json; member: boolean; mineOnly?: boolean }) {
+  const { me: meTime } = useAuth();
   const [from, setFrom] = useState(addDays(today(), -30));
   const [to, setTo] = useState(today());
   const [view, setView] = useState<'entries' | 'person' | 'task' | 'day'>(() => {
@@ -1476,7 +1484,7 @@ function ProjectTime({ id, data, member }: { id: string; data: Json; member: boo
       return 'entries';
     }
   });
-  const [who, setWho] = useState('');
+  const [who, setWho] = useState(mineOnly && meTime ? meTime.user.id : '');
   const [bill, setBill] = useState(false);
   const pickView = (v: typeof view) => {
     setView(v);
@@ -1580,14 +1588,14 @@ function ProjectTime({ id, data, member }: { id: string; data: Json; member: boo
         {team.size > 1 && (
           <label className="field">
             Person
-            <select value={who} onChange={(e) => setWho(e.target.value)}>
+            {!mineOnly && <select value={who} onChange={(e) => setWho(e.target.value)}>
               <option value="">Everyone</option>
               {[...team].map(([uid, name]) => (
                 <option key={uid} value={uid}>
                   {name}
                 </option>
               ))}
-            </select>
+            </select>}
           </label>
         )}
         {data.level === 'manage' && (

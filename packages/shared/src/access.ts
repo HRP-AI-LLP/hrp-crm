@@ -131,7 +131,7 @@ export const ROLE_AREAS: Record<string, string[]> = {
   admin: ['*'],
   read_only: ['*'],
   sales_manager: ['crm', 'sales', 'marketing', 'inbox', 'calls', 'service', 'operations', 'insights', 'knowledge'],
-  sales_rep: ['crm', 'sales', 'inbox', 'calls', 'insights', 'knowledge'],
+  sales_rep: ['crm', 'calls', 'intake'], // Salesperson: leads, their calls, GeM bids; own-scope records; no ops/engage/plan/assist
   project_manager: ['projects', 'it', 'calls', 'insights', 'knowledge'],
   project_member: ['projects', 'calls', 'knowledge'],
   inventory_manager: ['operations', 'sales', 'knowledge'],
