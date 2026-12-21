@@ -310,15 +310,16 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
   const [u, setU] = useState<string>(it.demo_username ?? '');
   const [pw, setPw] = useState('');
   const [lu, setLu] = useState<string>(it.demo_login_url ?? '');
+  const [ws, setWs] = useState<string>(it.demo_workspace ?? '');
   const [has, setHas] = useState<boolean>(!!it.has_demo_credentials || !!it.demo_username);
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [creds, setCreds] = useState<{ username: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null } | null>(null);
+  const [creds, setCreds] = useState<{ username: string | null; workspace: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null } | null>(null);
 
   const saveDemo = async () => {
     setBusy(true);
     try {
-      const body: Json = { username: u || null, loginUrl: lu || null };
+      const body: Json = { username: u || null, workspace: ws || null, loginUrl: lu || null };
       if (pw) body.password = pw;
       await put<Json>(`/api/v1/showcase/${it.id}/demo`, body);
       setPw('');
@@ -329,13 +330,13 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
   const clearDemo = async () => {
     if (!window.confirm('Remove the demo login for this item?')) return;
     setBusy(true);
-    try { await put<Json>(`/api/v1/showcase/${it.id}/demo`, { username: null, loginUrl: null, password: '' }); setU(''); setLu(''); setPw(''); setCreds(null); setHas(false); toast('Demo login removed'); }
+    try { await put<Json>(`/api/v1/showcase/${it.id}/demo`, { username: null, workspace: null, loginUrl: null, password: '' }); setU(''); setLu(''); setWs(''); setPw(''); setCreds(null); setHas(false); toast('Demo login removed'); }
     catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const launch = async () => {
     setBusy(true);
     try {
-      const r = await get<{ username: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null }>(`/api/v1/showcase/${it.id}/demo-login`);
+      const r = await get<{ username: string | null; workspace: string | null; password: string | null; loginUrl: string | null; demoUrl: string | null }>(`/api/v1/showcase/${it.id}/demo-login`);
       setCreds(r);
       const url = r.loginUrl || r.demoUrl;
       if (url) window.open(url, '_blank', 'noopener');
@@ -349,6 +350,7 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
       <span className="small muted">Demo login{canManage ? ' (admin-managed; password stored encrypted)' : ''}</span>
       {canManage && (
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input placeholder="Workspace / Org ID (if the product needs one)" value={ws} onChange={(e) => setWs(e.target.value)} />
           <input placeholder="Demo username" value={u} onChange={(e) => setU(e.target.value)} />
           {showPw
             ? <input type="password" autoComplete="new-password" placeholder={has ? 'Password (blank = keep)' : 'Demo password'} value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -363,6 +365,7 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
           <button className="btn sm" disabled={busy} onClick={launch}>Launch demo &amp; show login ↗</button>
           {creds && (
             <span className="small" style={{ display: 'inline-flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              {creds.workspace && <span><b>Workspace:</b> {creds.workspace} <button className="btn ghost sm" onClick={() => copy(creds.workspace, 'Workspace')}>copy</button></span>}
               <span><b>User:</b> {creds.username ?? '—'} {creds.username && <button className="btn ghost sm" onClick={() => copy(creds.username, 'Username')}>copy</button>}</span>
               <span><b>Password:</b> {creds.password ?? '—'} {creds.password && <button className="btn ghost sm" onClick={() => copy(creds.password, 'Password')}>copy</button>}</span>
             </span>

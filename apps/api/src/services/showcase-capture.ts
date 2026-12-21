@@ -22,7 +22,14 @@ async function shot(page: any, full: boolean): Promise<Uint8Array> {
   return b instanceof Uint8Array ? b : new Uint8Array(b as ArrayBuffer);
 }
 
-async function tryLogin(page: any, username: string, password: string): Promise<boolean> {
+async function tryLogin(page: any, username: string, password: string, workspace?: string | null): Promise<boolean> {
+  if (workspace) {
+    const wsSel = ['input[name*="workspace" i]', 'input[id*="workspace" i]', 'input[placeholder*="workspace" i]', 'input[name*="organi" i]', 'input[placeholder*="organi" i]', 'input[name*="tenant" i]', 'input[name*="company" i]', 'input[placeholder*="company" i]', 'input[name*="account" i]', 'input[placeholder*="account" i]', 'input[name*="subdomain" i]', 'input[placeholder*="domain" i]'];
+    for (const sel of wsSel) {
+      const el = await page.$(sel).catch(() => null);
+      if (el) { await el.type(workspace, { delay: 15 }).catch(() => {}); break; }
+    }
+  }
   const userSel = ['input[type=email]', 'input[name=email]', 'input[autocomplete=username]', 'input[name=username]', 'input[name=user]', 'input[type=text]'];
   let typed = false;
   for (const s of userSel) {
@@ -100,8 +107,8 @@ export type CaptureResult = { screenshots: number; gif: boolean; loggedIn: boole
 export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<CaptureResult> {
   if (!ctx.env.BROWSER) throw new ApiError(500, 'not_configured', 'Browser Rendering (BROWSER binding) is not configured on this deployment.');
   const item = await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) =>
-    tx.one<{ name: string; demo_url: string | null; prod_url: string | null; demo_username: string | null; demo_password_enc: string | null; demo_login_url: string | null }>(
-      `select name, demo_url, prod_url, demo_username, demo_password_enc, demo_login_url from showcase_items where tenant_id = $1 and id = $2`,
+    tx.one<{ name: string; demo_url: string | null; prod_url: string | null; demo_username: string | null; demo_workspace: string | null; demo_password_enc: string | null; demo_login_url: string | null }>(
+      `select name, demo_url, prod_url, demo_username, demo_workspace, demo_password_enc, demo_login_url from showcase_items where tenant_id = $1 and id = $2`,
       [ctx.tenantId, id],
     ),
   );
@@ -128,7 +135,7 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
     await settle(1500);
     const landing = await shot(page, true);
     if (item.demo_username && password) {
-      await tryLogin(page, item.demo_username, password).catch(() => {});
+      await tryLogin(page, item.demo_username, password, item.demo_workspace).catch(() => {});
       await settle(3000);
     }
     // Discover the app's own navigation. Finding real in-app links is our signal that login
