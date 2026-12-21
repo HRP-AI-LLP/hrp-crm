@@ -8,7 +8,8 @@
     "seed": "tsx src/seed.ts",
     "status": "tsx src/migrate.ts --status",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "share-fci": "tsx src/share-fci.ts"
   },
   "dependencies": {
     "@synapse/shared": "workspace:*",
