@@ -133,7 +133,7 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
   );
   if (!item) throw notFound('Showcase item not found');
   const url = item.demo_login_url || item.demo_url || item.prod_url;
-  if (!url) return { screenshots: 0, gif: false, loggedIn: false, text: '' };
+  if (!url) return { screenshots: 0, gif: false, loggedIn: false, text: '', note: 'No demo or product URL is set for this item.' };
 
   let password = '';
   if (item.demo_password_enc && ctx.env.DATA_ENCRYPTION_KEY) {
