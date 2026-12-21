@@ -267,7 +267,7 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
   if (opts.analyze !== false) {
     const url = item.demo_url || item.prod_url;
     const blanks = !item.tagline || !item.summary || !item.category || !item.industry;
-    if (url && blanks) {
+    if (url && (blanks || liveText)) {
       try {
         let meta: Record<string, string> = { title: item.name };
         if (!liveText) {
@@ -284,14 +284,20 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
         const gen = await guardedChat(ctx, {
           task: 'sdlc_document', containsPii: false, maxTokens: 700, json: true,
           messages: [
-            { role: 'system', content: 'From a product name, page metadata and (when available) the rendered page text, infer concise showcase fields. Return STRICT JSON {"tagline":string,"summary":string,"category":string,"industry":string}. tagline <= 160 chars; summary a short paragraph; category and industry a few words. Be factual — base it on what is given, do not invent metrics, prices or integrations.' },
+            { role: 'system', content: 'You are analysing a software product/project for a showcase. From its current name, page metadata and (when available) the rendered page text from across its screens, infer the best showcase fields. Return STRICT JSON {"name":string,"tagline":string,"summary":string,"category":string,"industry":string}. name = a clean product name; tagline <= 160 chars; summary = 2-4 sentence description of what it does and who it is for; category and industry = a few words each. Be factual — base everything on what is given; do not invent metrics, prices, customers or integrations you cannot see.' },
             { role: 'user', content: JSON.stringify({ name: item.name, url, meta, pageText: liveText ? liveText.slice(0, 6000) : undefined }) },
           ],
         });
         const j = JSON.parse(gen.text.slice(gen.text.indexOf('{'), gen.text.lastIndexOf('}') + 1)) as Record<string, string>;
+        // When we actually analysed the live product (liveText) we update even fields that were set,
+        // so the AI can suggest a better name/tagline/etc.; with only thin meta we just fill blanks.
+        const overwrite = !!liveText;
+        const cap = (col: string) => (col === 'summary' ? 20000 : col === 'name' ? 200 : col === 'tagline' ? 300 : 80);
         const sets: string[] = [];
         const vals: unknown[] = [ctx.tenantId, id];
-        const fill = (col: string, cur: string | null, v: unknown) => { if (!cur && typeof v === 'string' && v.trim()) { sets.push(`${col} = $${vals.length + 1}`); vals.push(v.trim().slice(0, col === 'summary' ? 20000 : col === 'tagline' ? 300 : 80)); } };
+        const val = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+        const fill = (col: string, cur: string | null, v: unknown) => { const t = val(v); if (t && (overwrite || !cur)) { sets.push(`${col} = $${vals.length + 1}`); vals.push(t.slice(0, cap(col))); } };
+        fill('name', item.name, j.name);
         fill('tagline', item.tagline, j.tagline);
         fill('summary', item.summary, j.summary);
         fill('category', item.category, j.category);
@@ -299,9 +305,12 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
         if (sets.length) {
           sets.push('updated_at = now()');
           await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId }, (tx) => tx.query(`update showcase_items set ${sets.join(', ')} where tenant_id = $1 and id = $2`, vals));
-          // reflect for the hero below
-          if (!item.tagline && j.tagline) item.tagline = j.tagline;
-          if (!item.category && j.category) item.category = j.category;
+          // reflect for the hero/docs below
+          if (val(j.name) && (overwrite || !item.name)) item.name = val(j.name).slice(0, 200);
+          if (val(j.tagline) && (overwrite || !item.tagline)) item.tagline = val(j.tagline);
+          if (val(j.category) && (overwrite || !item.category)) item.category = val(j.category);
+          if (val(j.summary) && (overwrite || !item.summary)) item.summary = val(j.summary);
+          if (val(j.industry) && (overwrite || !item.industry)) item.industry = val(j.industry);
         }
       } catch {
         /* URL unreachable or blocked — skip analysis, keep generating the rest */
