@@ -126,8 +126,8 @@ export type CaptureResult = { screenshots: number; gif: boolean; loggedIn: boole
 export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<CaptureResult> {
   if (!ctx.env.BROWSER) throw new ApiError(500, 'not_configured', 'Browser Rendering (BROWSER binding) is not configured on this deployment.');
   const item = await ctx.db.tx({ tenantId: ctx.tenantId, userId: ctx.userId, readOnly: true }, (tx) =>
-    tx.one<{ name: string; demo_url: string | null; prod_url: string | null; demo_username: string | null; demo_workspace: string | null; demo_password_enc: string | null; demo_login_url: string | null }>(
-      `select name, demo_url, prod_url, demo_username, demo_workspace, demo_password_enc, demo_login_url from showcase_items where tenant_id = $1 and id = $2`,
+    tx.one<{ name: string; demo_url: string | null; prod_url: string | null; demo_username: string | null; demo_workspace: string | null; demo_password_enc: string | null; demo_login_url: string | null; demo_prelogin: boolean | null }>(
+      `select name, demo_url, prod_url, demo_username, demo_workspace, demo_password_enc, demo_login_url, demo_prelogin from showcase_items where tenant_id = $1 and id = $2`,
       [ctx.tenantId, id],
     ),
   );
@@ -154,9 +154,13 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
     await page.goto(url, { waitUntil: 'networkidle0', timeout: 30000 }).catch(() => {});
     await settle(1500);
     const landing = await shot(page, true);
-    if (item.demo_username && password) {
+    const prelogin = !!item.demo_prelogin;
+    // Pre-authenticated demo link: the URL itself signs the demo user in, so skip the form.
+    if (!prelogin && item.demo_username && password) {
       await tryLogin(page, item.demo_username, password, item.demo_workspace).catch(() => {});
       await settle(3000);
+    } else if (prelogin) {
+      await settle(2000);
     }
     // Discover the app's own navigation. Finding real in-app links is our signal that login
     // actually cleared (a login or 2FA screen has none) and gives us one page per functionality.
@@ -181,7 +185,10 @@ export async function captureLive(ctx: ShowcaseCtx, id: string): Promise<Capture
       })
       .catch(() => [] as { href: string; text: string }[]);
     loggedIn = links.length >= 2;
-    if (!(item.demo_username && password)) {
+    if (prelogin) {
+      if (!loggedIn)
+        note = 'Opened the pre-authenticated demo link but found no in-app navigation to crawl. Check that the link signs the demo user straight in (not to a login form) and is still valid — magic links can expire or be single-use.';
+    } else if (!(item.demo_username && password)) {
       note = 'No demo credentials are set for this item.';
     } else if (!loggedIn) {
       const onLogin = !!(await page.$('input[type=password]').catch(() => null));

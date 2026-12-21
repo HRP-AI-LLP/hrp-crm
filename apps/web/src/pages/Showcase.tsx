@@ -347,6 +347,7 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
   const [pw, setPw] = useState('');
   const [lu, setLu] = useState<string>(it.demo_login_url ?? '');
   const [ws, setWs] = useState<string>(it.demo_workspace ?? '');
+  const [prelogin, setPrelogin] = useState<boolean>(!!it.demo_prelogin);
   const [has, setHas] = useState<boolean>(!!it.has_demo_credentials || !!it.demo_username);
   const [showPw, setShowPw] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -355,7 +356,7 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
   const saveDemo = async () => {
     setBusy(true);
     try {
-      const body: Json = { username: u || null, workspace: ws || null, loginUrl: lu || null };
+      const body: Json = { username: u || null, workspace: ws || null, loginUrl: lu || null, prelogin };
       if (pw) body.password = pw;
       await put<Json>(`/api/v1/showcase/${it.id}/demo`, body);
       setPw('');
@@ -366,7 +367,7 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
   const clearDemo = async () => {
     if (!window.confirm('Remove the demo login for this item?')) return;
     setBusy(true);
-    try { await put<Json>(`/api/v1/showcase/${it.id}/demo`, { username: null, workspace: null, loginUrl: null, password: '' }); setU(''); setLu(''); setWs(''); setPw(''); setCreds(null); setHas(false); toast('Demo login removed'); }
+    try { await put<Json>(`/api/v1/showcase/${it.id}/demo`, { username: null, workspace: null, loginUrl: null, password: '', prelogin: false }); setU(''); setLu(''); setWs(''); setPw(''); setPrelogin(false); setCreds(null); setHas(false); toast('Demo login removed'); }
     catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
   };
   const launch = async () => {
@@ -394,6 +395,10 @@ function DemoLogin({ it, canManage }: { it: Json; canManage: boolean }) {
           <input placeholder="Login URL (optional; defaults to demo URL)" value={lu} onChange={(e) => setLu(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
           <button className="btn sm primary" disabled={busy} onClick={saveDemo}>Save login</button>
           {has && <button className="btn ghost sm" disabled={busy} onClick={clearDemo}>Remove</button>}
+          <label className="small muted" style={{ display: 'inline-flex', gap: 6, alignItems: 'center', width: '100%' }} title="Turn on if the Login URL itself signs the demo user in (magic link / signed URL). AI capture will then skip the sign-in form and crawl the already-signed-in session — use this when the login has a CAPTCHA/Turnstile or 2FA.">
+            <input type="checkbox" checked={prelogin} onChange={(e) => setPrelogin(e.target.checked)} style={{ width: 'auto' }} />
+            Login URL signs in automatically (magic link) — skip the form during AI capture
+          </label>
         </div>
       )}
       {has && (

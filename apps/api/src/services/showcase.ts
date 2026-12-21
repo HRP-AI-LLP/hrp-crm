@@ -50,7 +50,7 @@ const requireManage = (p: Principal) => { if (!canManage(p)) throw forbidden('On
 /** Context for AI-assisted enrichment (doc generation) — the chat side plus a manager principal. */
 export type ShowcaseCtx = AiCtx & { principal: Principal; meta: TenantMeta };
 
-const COLS = `id, kind, name, tagline, summary, category, industry, client_name, outcome, status, featured, demo_url, prod_url, repo_url, tech_stack, docs, screenshots, hero_file_id, hero_url, project_id, is_public, public_slug, position, created_at, updated_at, demo_username, demo_workspace, demo_login_url, (demo_password_enc is not null) as has_demo_credentials`;
+const COLS = `id, kind, name, tagline, summary, category, industry, client_name, outcome, status, featured, demo_url, prod_url, repo_url, tech_stack, docs, screenshots, hero_file_id, hero_url, project_id, is_public, public_slug, position, created_at, updated_at, demo_username, demo_workspace, demo_login_url, demo_prelogin, (demo_password_enc is not null) as has_demo_credentials`;
 
 export async function list(ctx: RecordCtx, kind?: string) {
   const manager = canManage(ctx.principal);
@@ -142,6 +142,7 @@ export const demoSchema = z.object({
   workspace: z.string().trim().max(200).nullish(),
   password: z.string().max(400).optional(), // undefined = keep existing, '' / null = clear, else set
   loginUrl: z.string().trim().max(2000).nullish(),
+  prelogin: z.boolean().optional(), // login URL signs in directly (magic link) — skip the form during capture
 });
 
 /** Set/clear a showcase item's demo login (admin only). Password is encrypted at rest. */
@@ -149,8 +150,8 @@ export async function setDemo(ctx: RecordCtx, env: Env, id: string, input: z.inf
   requireManage(ctx.principal);
   const item = await ctx.tx.one<{ id: string }>(`select id from showcase_items where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   if (!item) throw notFound('Showcase item not found');
-  const sets: string[] = ['demo_username = $3', 'demo_login_url = $4', 'demo_workspace = $5'];
-  const vals: unknown[] = [ctx.tenantId, id, input.username ?? null, input.loginUrl ?? null, input.workspace ?? null];
+  const sets: string[] = ['demo_username = $3', 'demo_login_url = $4', 'demo_workspace = $5', 'demo_prelogin = $6'];
+  const vals: unknown[] = [ctx.tenantId, id, input.username ?? null, input.loginUrl ?? null, input.workspace ?? null, input.prelogin ?? false];
   if (input.password !== undefined) {
     if (!input.password) {
       sets.push('demo_password_enc = null');
@@ -168,8 +169,8 @@ export async function setDemo(ctx: RecordCtx, env: Env, id: string, input: z.inf
 
 /** Return the demo login for a published item (any signed-in showcase user), decrypting the password. */
 export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
-  const row = await ctx.tx.one<{ status: string; demo_username: string | null; demo_workspace: string | null; demo_password_enc: string | null; demo_login_url: string | null; demo_url: string | null }>(
-    `select status, demo_username, demo_workspace, demo_password_enc, demo_login_url, demo_url from showcase_items where tenant_id = $1 and id = $2`,
+  const row = await ctx.tx.one<{ status: string; demo_username: string | null; demo_workspace: string | null; demo_password_enc: string | null; demo_login_url: string | null; demo_url: string | null; demo_prelogin: boolean | null }>(
+    `select status, demo_username, demo_workspace, demo_password_enc, demo_login_url, demo_url, demo_prelogin from showcase_items where tenant_id = $1 and id = $2`,
     [ctx.tenantId, id],
   );
   if (!row) throw notFound('Showcase item not found');
@@ -183,7 +184,7 @@ export async function demoLogin(ctx: RecordCtx, env: Env, id: string) {
       password = null;
     }
   }
-  return { username: row.demo_username, workspace: row.demo_workspace, password, loginUrl: row.demo_login_url || row.demo_url || null, demoUrl: row.demo_url || null };
+  return { username: row.demo_username, workspace: row.demo_workspace, password, loginUrl: row.demo_login_url || row.demo_url || null, demoUrl: row.demo_url || null, prelogin: !!row.demo_prelogin };
 }
 
 /** Add signed, no-auth URLs for an item's file-backed assets so <img>/<a> work without a bearer
