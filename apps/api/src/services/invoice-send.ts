@@ -192,6 +192,45 @@ export async function threadAttachments(
   return { attachments, summary: { messages: msgs.length, files: fileCount, subject: msgs[0]?.subject ?? '' } };
 }
 
+/** Turn an email HTML part into text with real paragraph breaks. */
+function htmlToText(html: string): string {
+  return html
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote|table)>/gi, '\n')
+    .replace(/<br\s*\/?>(?!$)/gi, '\n')
+    .replace(/<\/(td|th)>/gi, '  ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"').replace(/&#39;|&rsquo;|&apos;/gi, "'").replace(/&ldquo;|&rdquo;/gi, '"').replace(/&mdash;/gi, '-').replace(/&[a-z]+;/gi, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** Trim the quoted reply history so each message shows mainly its own content. */
+function stripQuoted(t: string): string {
+  const markers = [
+    /\n-{2,}\s*Original Message\s*-{2,}/i,
+    /\nOn .{0,160}?wrote:/i,
+    /\n_{5,}/,
+    /\nFrom: .{1,200}\n(Sent|To|Date): /i,
+    /\n>{1,} ?/,
+  ];
+  let cut = t.length;
+  for (const re of markers) { const m = t.match(re); if (m && m.index != null && m.index < cut) cut = m.index; }
+  const head = t.slice(0, cut).trim();
+  // if trimming leaves almost nothing, the message probably IS the quoted body — keep it whole
+  return head.length >= 40 ? head : t.trim();
+}
+
+/** The readable body of one message: prefer the HTML part (keeps paragraphs), else the plain text. */
+function messageBody(m: ParsedMail): string {
+  const raw = m.html ? htmlToText(m.html) : (m.text || '');
+  return stripQuoted(raw).slice(0, 20000) || '(no text content)';
+}
+
 /** A simple, readable PDF of an email conversation (text only), oldest first. */
 async function threadPdf(msgs: ParsedMail[]): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
@@ -213,7 +252,8 @@ async function threadPdf(msgs: ParsedMail[]): Promise<Uint8Array> {
       .replace(/[\u2013\u2014\u2212]/g, '-')
       .replace(/\u2026/g, '...')
       .replace(/[\u00a0\u2007\u202f]/g, ' ')
-      .replace(/[^\u0000-\u00ff]/g, '?');
+      .replace(/[^\u0000-\u00ff]/g, '')   // drop glyphs Helvetica can't encode (e.g. Devanagari) rather than printing '?'
+      .replace(/[ \t]{2,}/g, ' ');
   const wrap = (t: string, f: typeof font, sz: number): string[] => {
     const out: string[] = [];
     for (const raw of ansi(t).split(/\r?\n/)) {
@@ -240,7 +280,7 @@ async function threadPdf(msgs: ParsedMail[]): Promise<Uint8Array> {
     line(`Date: ${m.date ?? '—'}`, font, 9, grey);
     for (const l of wrap(`Subject: ${m.subject || '(no subject)'}`, bold, size)) line(l, bold, size, ink);
     y -= 4;
-    const bodyText = (m.text || '').trim().slice(0, 20000) || '(no text content)';
+    const bodyText = messageBody(m);
     for (const l of wrap(bodyText, font, size)) line(l, font, size, ink);
     if (m.attachments.filter((a) => !a.inline).length) line(`Attachments: ${m.attachments.filter((a) => !a.inline).map((a) => a.filename).join(', ')}`, font, 9, grey);
     y -= 6;
