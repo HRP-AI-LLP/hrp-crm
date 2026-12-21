@@ -32,7 +32,8 @@ client.on('notice', (n) => console.log(String(n.message ?? '').trim()));
     for (const f of files) {
       const p = isAbsolute(f) ? f : join(root, f);
       console.log(`\n--- ${f} ---`);
-      await client.query(readFileSync(p, 'utf8'));
+      const body = readFileSync(p, 'utf8').split(/\r?\n/).filter((l) => !/^\s*\\/.test(l)).join('\n');
+      await client.query(body);
     }
     console.log('\nDone.');
   } finally { await client.end(); }

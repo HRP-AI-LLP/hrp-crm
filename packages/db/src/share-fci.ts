@@ -33,6 +33,8 @@ if (!dsn) { console.error('DATABASE_URL_OWNER is not set'); process.exit(1); }
 
 const sqlPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'scripts', 'data', 'share-fci-deals-to-nandan.sql');
 let sql = readFileSync(sqlPath, 'utf8');
+// Strip psql meta-commands (e.g. \set ON_ERROR_STOP on) — the pg wire protocol rejects them.
+sql = sql.split(/\r?\n/).filter((l) => !/^\s*\\/.test(l)).join('\n');
 // The file ends in a review-mode ROLLBACK; apply it for real unless --dry-run.
 if (!dryRun) sql = sql.replace(/\nROLLBACK;\s*$/m, '\nCOMMIT;\n').replace(/^ROLLBACK;/m, 'COMMIT;');
 
