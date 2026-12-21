@@ -1,8 +1,10 @@
+import { poll } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { del, download, get, post, put } from '../../lib/api';
+import { del, download, get, patch, post, put } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { setAutoRefresh } from '../../lib/autorefresh';
 import { date, number, relative } from '../../lib/format';
 import { useMeta, useUsers } from '../../lib/hooks';
 import { describeFilter, type Filter, FilterBuilder } from '../ListTools';
@@ -15,7 +17,7 @@ type Json = Record<string, any>;
 export function SecurityPolicyTab() {
   const qc = useQueryClient();
   const toast = useToast();
-  const { me } = useAuth();
+  const { me, reload } = useAuth();
   const { data } = useQuery({
     queryKey: ['admin-security'],
     queryFn: () =>
@@ -96,6 +98,37 @@ export function SecurityPolicyTab() {
               />
               <span className="muted small">minutes of inactivity (0 = never)</span>
             </div>
+          </label>
+          <hr className="sep" />
+          <label className="row" style={{ alignItems: 'flex-start' }}>
+            <span className="switch" style={{ marginTop: 2 }}>
+              <input
+                type="checkbox"
+                checked={me?.ui?.autoRefresh !== false}
+                onChange={async (e) => {
+                  const on = e.target.checked;
+                  try {
+                    await patch('/api/admin/tenant', { settings: { ui: { autoRefresh: on } } });
+                    setAutoRefresh(on);
+                    toast(on ? 'Live auto-refresh is on' : 'Live auto-refresh is off — pages load once and refresh when reopened');
+                    await reload();
+                    qc.invalidateQueries();
+                  } catch (err) {
+                    toast((err as Error).message, true);
+                  }
+                }}
+                aria-label="Automatically refresh data in the background"
+              />
+              <span />
+            </span>
+            <span>
+              <b>Refresh data automatically in the background</b>
+              <div className="muted small">
+                When on, open pages re-fetch on a timer so numbers stay live. Turn it off to cut Cloudflare Worker and
+                Neon database calls — pages then load once and refresh when you reopen or switch to them, or on a manual
+                reload. Applies to everyone in the workspace; it takes effect as each person's pages reload.
+              </div>
+            </span>
           </label>
           <hr className="sep" />
           <div>
@@ -434,7 +467,7 @@ function Backups() {
   const { data } = useQuery({
     queryKey: ['admin-backups'],
     queryFn: () => get<{ available: boolean; daily: boolean; nightly?: boolean; items: BackupItem[] }>('/api/admin/backups'),
-    refetchInterval: (q) => (q.state.data?.items.some((b) => b.status === 'running') ? 3000 : false),
+    refetchInterval: poll((q) => (q.state.data?.items.some((b) => b.status === 'running') ? 3000 : false)),
   });
   const reload = () => qc.invalidateQueries({ queryKey: ['admin-backups'] });
   if (!data) return <Spinner />;

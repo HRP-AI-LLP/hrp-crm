@@ -3,6 +3,7 @@
  * UX, security, QA, DevOps, writer, project manager, developer); people review what matters. The
  * results — documents, diagrams, backlog, test cases, code — land in the project.
  */
+import { poll } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -133,7 +134,7 @@ function RunList({ projectId, onOpen }: { projectId?: string; onOpen: (id: strin
   const { data, isLoading } = useQuery({
     queryKey: ['sdlc-runs', projectId ?? null],
     queryFn: () => get<{ items: Json[] }>(`/api/v1/sdlc/runs${projectId ? `?projectId=${projectId}` : ''}`),
-    refetchInterval: (q) => ((q.state.data?.items ?? []).some((r) => r.status === 'running' || r.status === 'planning') ? 5000 : false),
+    refetchInterval: poll((q) => ((q.state.data?.items ?? []).some((r) => r.status === 'running' || r.status === 'planning') ? 5000 : false)),
   });
   return (
     <div className="stack">
@@ -346,7 +347,7 @@ function RunView({ id, onBack }: { id: string; onBack: () => void }) {
   const { data, isLoading } = useQuery({
     queryKey: ['sdlc-run', id],
     queryFn: () => get<Json>(`/api/v1/sdlc/runs/${id}`),
-    refetchInterval: (q) => (['planning', 'running'].includes(q.state.data?.run?.status) ? 3000 : false),
+    refetchInterval: poll((q) => (['planning', 'running'].includes(q.state.data?.run?.status) ? 3000 : false)),
   });
   const [sel, setSel] = useState<string | null>(null);
   const [editPlan, setEditPlan] = useState(false);
@@ -616,7 +617,7 @@ function DeployPanel({ projectId, canAct }: { projectId: string; canAct: boolean
   const qc = useQueryClient();
   const [busy, setBusy] = useState(false);
   const settings = useQuery({ queryKey: ['deploy', projectId], queryFn: () => get<{ pipeline: string; previewUrl: string | null; pagesProject: string | null }>(`/api/v1/projects/${projectId}/deploy/settings`) });
-  const status = useQuery({ queryKey: ['deploy-status', projectId], queryFn: () => get<{ status: string | null; conclusion?: string | null; url?: string }>(`/api/v1/projects/${projectId}/deploy/status`), refetchInterval: 20000, enabled: canAct });
+  const status = useQuery({ queryKey: ['deploy-status', projectId], queryFn: () => get<{ status: string | null; conclusion?: string | null; url?: string }>(`/api/v1/projects/${projectId}/deploy/status`), refetchInterval: poll(20000), enabled: canAct });
   const [pipeline, setPipeline] = useState('github_actions');
   const [pages, setPages] = useState('');
   useEffect(() => { if (settings.data) { setPipeline(settings.data.pipeline); setPages(settings.data.pagesProject ?? ''); } }, [settings.data]);

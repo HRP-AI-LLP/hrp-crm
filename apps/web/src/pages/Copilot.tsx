@@ -3,6 +3,7 @@
  * first, action items from meetings and calls, the insights feed, Ask SanchalanOS, and (for anyone
  * who can see more than their own deals) a pipeline review.
  */
+import { poll } from '../lib/autorefresh';
 import { objectPerm } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -22,7 +23,7 @@ export function CopilotPage() {
   const toast = useToast();
   const [params, setParams] = useSearchParams();
   const meeting = params.get('meeting');
-  const q = useQuery({ queryKey: ['copilot'], queryFn: () => get<Json>('/api/v1/intel/copilot'), refetchInterval: 120_000 });
+  const q = useQuery({ queryKey: ['copilot'], queryFn: () => get<Json>('/api/v1/intel/copilot'), refetchInterval: poll(120_000) });
   const [itemTab, setItemTab] = useState<'active' | 'overdue' | 'done'>('active');
   const manager = !!me && objectPerm(me.permissions, 'deal').read !== 'own' && objectPerm(me.permissions, 'deal').read !== 'none';
   const review = useQuery({ queryKey: ['runs', 'team'], queryFn: () => get<{ items: Run[] }>('/api/v1/intel/runs?object=team&limit=1'), enabled: manager });

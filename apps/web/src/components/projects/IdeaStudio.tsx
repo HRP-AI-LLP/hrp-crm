@@ -3,6 +3,7 @@
  * product — an in-house project, the full set of documents and diagrams, the backlog, test cases,
  * plans, the build by the coding agent, and the user manual.
  */
+import { poll } from '../../lib/autorefresh';
 import { useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -236,7 +237,7 @@ export function IdeaStudio({ onClose }: { onClose: () => void }) {
 export function ProjectRules({ id }: { id: string }) {
   const toast = useToast();
   const { data, refetch } = useQuery({ queryKey: ['ai-rules', id], queryFn: () => get<{ rules: string | null; canEdit: boolean }>(`/api/v1/projects/${id}/ai-rules`) });
-  const studio = useQuery({ queryKey: ['studio', id], queryFn: () => get<Json>(`/api/v1/sdlc/studio/${id}`), refetchInterval: 15000 });
+  const studio = useQuery({ queryKey: ['studio', id], queryFn: () => get<Json>(`/api/v1/sdlc/studio/${id}`), refetchInterval: poll(15000) });
   const [text, setText] = useState<string | null>(null);
   if (!data) return <Spinner />;
   const value = text ?? data.rules ?? '';

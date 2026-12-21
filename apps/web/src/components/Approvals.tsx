@@ -1,3 +1,4 @@
+import { poll } from '../lib/autorefresh';
 import type { RecordDto } from '@synapse/shared';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -160,5 +161,5 @@ export function QuoteRevisions({ quoteId }: { quoteId: string }) {
 }
 
 export function useApprovalCount(enabled = true) {
-  return useQuery({ queryKey: ['approvals', 'count'], queryFn: () => get<{ pending: number }>('/api/v1/approvals/count'), refetchInterval: 120_000, enabled });
+  return useQuery({ queryKey: ['approvals', 'count'], queryFn: () => get<{ pending: number }>('/api/v1/approvals/count'), refetchInterval: poll(120_000), enabled });
 }

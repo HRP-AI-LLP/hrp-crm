@@ -2,6 +2,7 @@
  * Shared inbox: WhatsApp and Instagram conversations, one thread per customer.
  * The 24-hour window decides what can be sent: free text inside it, approved templates outside.
  */
+import { poll } from '../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -22,7 +23,7 @@ export function InboxPage() {
   const list = useQuery({
     queryKey: ['inbox', view, status, q],
     queryFn: () => get<{ items: Json[]; counts: Json }>(`/api/v1/inbox?view=${view}&status=${status}${q ? `&q=${encodeURIComponent(q)}` : ''}`),
-    refetchInterval: 15_000,
+    refetchInterval: poll(15_000),
   });
   const items = list.data?.items ?? [];
   return (
@@ -111,7 +112,7 @@ function Thread({ id, onBack }: { id: string; onBack: () => void }) {
   const toast = useToast();
   const { me } = useAuth();
   const users = useUsers();
-  const t = useQuery({ queryKey: ['inbox-thread', id], queryFn: () => get<Json>(`/api/v1/inbox/${id}`), refetchInterval: 10_000 });
+  const t = useQuery({ queryKey: ['inbox-thread', id], queryFn: () => get<Json>(`/api/v1/inbox/${id}`), refetchInterval: poll(10_000) });
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });

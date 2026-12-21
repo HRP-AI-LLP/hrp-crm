@@ -504,10 +504,12 @@ export const authRoutes = new Hono<AppEnv>()
     // external finance people (CA / accountant / auditor / bookkeeper / tax consultant) get a trimmed,
     // read-only view in a few places; the UI keys off this flag.
     const professional = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ kind: string }>(`select kind from professionals where tenant_id = $1 and user_id = $2`, [c.var.tenant.id, p.user.id]));
+    const ui = await c.var.db.tx(scope(c, true), (tx) => tx.one<{ auto_refresh: boolean }>(`select coalesce((settings -> 'ui' ->> 'autoRefresh')::boolean, true) as auto_refresh from tenants where id = $1`, [c.var.tenant.id]));
     return c.json({
       user: { ...p.user, avatarUrl, professional: professional ? { kind: professional.kind } : null },
       tenant: { id: c.var.tenant.id, slug: c.var.tenant.slug, name: c.var.tenant.name },
       permissions: p.permissions,
+      ui: { autoRefresh: ui?.auto_refresh !== false },
       impersonating: c.var.impersonatedBy ?? null,
       // during 'view as', MFA is already satisfied by the real admin, so don't nag the previewed identity to set it up
       security: { mfaEnabled: c.var.impersonatedBy ? true : !!p.user.mfaEnabled, mfaRequired: c.var.impersonatedBy ? false : !!c.var.meta.tenant.security?.requireMfa, idleLogoutMin: (c.var.meta.tenant.security as { idleLogoutMin?: number | null } | undefined)?.idleLogoutMin ?? null },

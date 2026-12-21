@@ -1,4 +1,5 @@
 import type { EffectivePermissions } from '@synapse/shared';
+import { setAutoRefresh } from './autorefresh';
 import { hasAdmin } from '@synapse/shared';
 import { useIsFetching, useIsMutating, useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -12,6 +13,7 @@ export interface Me {
   impersonating?: { id: string; name: string } | null;
   tenant: { id: string; slug: string; name: string };
   permissions: EffectivePermissions;
+  ui?: { autoRefresh?: boolean };
   security?: { mfaEnabled: boolean; mfaRequired: boolean; idleLogoutMin?: number | null };
 }
 
@@ -41,7 +43,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  const loadMe = useCallback(async () => setMe(await api<Me>('/api/auth/me')), []);
+  const loadMe = useCallback(async () => {
+    const m = await api<Me>('/api/auth/me');
+    setAutoRefresh(m.ui?.autoRefresh !== false);
+    setMe(m);
+  }, []);
 
   useEffect(() => {
     onExpired(() => {

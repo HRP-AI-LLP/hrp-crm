@@ -1,4 +1,5 @@
 /** My week (grid + timer), approvals for project managers, and time / utilisation reports. */
+import { poll } from '../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
@@ -85,7 +86,7 @@ function Week() {
   const toast = useToast();
   const { data, refetch } = useQuery({ queryKey: ['timesheet', ws], queryFn: () => get<Json>(`/api/v1/timesheet?date=${ws}`) });
   const projects = useQuery({ queryKey: ['projects', 'mine'], queryFn: () => get<Json[]>('/api/v1/projects?mine=1&status=active') });
-  const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<Json | null>('/api/v1/time/timer'), refetchInterval: 30_000 });
+  const timer = useQuery({ queryKey: ['timer'], queryFn: () => get<Json | null>('/api/v1/time/timer'), refetchInterval: poll(30_000) });
   const [rows, setRows] = useState<Row[] | null>(null);
   const [tasksBy, setTasksBy] = useState<Record<string, Json[]>>({});
   const locked = ['submitted', 'approved'].includes(data?.timesheet?.status);

@@ -3,6 +3,7 @@
  * read by the AI into suggestions — bugs, requirements, stories, tasks, change requests, calls,
  * questions and follow-ups — that become work with one click (or on their own in "auto").
  */
+import { poll } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { unzipSync, strFromU8 } from "fflate";
 import { useState } from "react";
@@ -80,7 +81,7 @@ export function ProjectChats({ id }: { id: string }) {
   const { data, refetch } = useQuery({
     queryKey: ["project-chats", id],
     queryFn: () => get<Json>(`/api/v1/projects/${id}/chats`),
-    refetchInterval: 60_000,
+    refetchInterval: poll(60_000),
   });
   const [modal, setModal] = useState<null | "link" | "group" | "import">(null);
   const [importInto, setImportInto] = useState<Json | null>(null);

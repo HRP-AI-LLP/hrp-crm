@@ -1,3 +1,4 @@
+import { poll } from '../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Empty, Modal, Spinner, useToast } from '../components/ui';
@@ -25,7 +26,7 @@ export function KnowledgePage() {
   const { data, isLoading } = useQuery({
     queryKey: ['kb'],
     queryFn: () => get<{ items: Doc[] }>('/api/ai/kb/documents'),
-    refetchInterval: (q) => (q.state.data?.items.some((d) => d.status === 'pending') ? 3000 : false),
+    refetchInterval: poll((q) => (q.state.data?.items.some((d) => d.status === 'pending') ? 3000 : false)),
   });
 
   const ask = async (e: React.FormEvent) => {

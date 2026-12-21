@@ -1,3 +1,4 @@
+import { poll } from '../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -344,7 +345,7 @@ export function SharedDashboardPage() {
       if (!r.ok) throw new Error(j?.error?.message ?? 'This link is not valid');
       return j as Record<string, any>;
     },
-    refetchInterval: 300_000,
+    refetchInterval: poll(300_000),
     retry: false,
   });
   useEffect(() => {

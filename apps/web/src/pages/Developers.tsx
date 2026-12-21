@@ -2,6 +2,7 @@
  * Developers: the API reference for this workspace (OpenAPI), the event catalog and webhooks with
  * a delivery log. Built for Zapier / Make / n8n users as much as for programmers.
  */
+import { poll } from '../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -245,7 +246,7 @@ function Webhooks({ events }: { events: Json[] }) {
 function DeliveryLog({ hook, onClose }: { hook: Json; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['hook-deliveries', hook.id], queryFn: () => get<{ items: Json[] }>(`/api/v1/hooks/${hook.id}/deliveries`), refetchInterval: 10_000 });
+  const q = useQuery({ queryKey: ['hook-deliveries', hook.id], queryFn: () => get<{ items: Json[] }>(`/api/v1/hooks/${hook.id}/deliveries`), refetchInterval: poll(10_000) });
   const [open, setOpen] = useState<string | null>(null);
   return (
     <Modal wide title={`Deliveries · ${hook.name || hook.url}`} onClose={onClose}>

@@ -3,6 +3,7 @@
  * tasks and bugs over MCP. New and changed items queue for it; it implements and tests them, then
  * waits here for a person to verify — Approve (commit & push), Request changes, or Stop.
  */
+import { poll } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { del, get, post, put } from '../../lib/api';
@@ -33,7 +34,7 @@ function JobModal({ jobId, manage, onClose }: { jobId: string; manage: boolean; 
   const toast = useToast();
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
-  const { data, refetch } = useQuery({ queryKey: ['agent-job', jobId], queryFn: () => get<Json>(`/api/v1/agent/jobs/${jobId}`), refetchInterval: 15_000 });
+  const { data, refetch } = useQuery({ queryKey: ['agent-job', jobId], queryFn: () => get<Json>(`/api/v1/agent/jobs/${jobId}`), refetchInterval: poll(15_000) });
   const act = async (verdict: 'approve' | 'changes' | 'cancel') => {
     setBusy(true);
     try {
@@ -361,7 +362,7 @@ function Connect({ open }: { open: boolean }) {
 export function CodingAgent({ id, manage }: { id: string; manage: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
-  const { data, refetch } = useQuery({ queryKey: ['agent', id], queryFn: () => get<Json>(`/api/v1/projects/${id}/agent`), refetchInterval: 20_000 });
+  const { data, refetch } = useQuery({ queryKey: ['agent', id], queryFn: () => get<Json>(`/api/v1/projects/${id}/agent`), refetchInterval: poll(20_000) });
   const [s, setS] = useState<Json | null>(null);
   const [job, setJob] = useState<string | null>(() => new URLSearchParams(window.location.search).get('job'));
   const [busy, setBusy] = useState(false);

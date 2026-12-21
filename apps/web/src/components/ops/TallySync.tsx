@@ -1,4 +1,5 @@
 /** Billing & GST → Tally: automatic two-way sync through the connector on the accountant's PC. */
+import { poll } from '../../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Guide } from '../admin/ConnectionKeys';
 import { useState } from 'react';
@@ -13,7 +14,7 @@ const KIND: Record<string, string> = { ledger: 'Customer ledgers', sales: 'Sales
 export function TallySync() {
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['tally'], queryFn: () => get<Json>('/api/admin/tally'), refetchInterval: 60_000 });
+  const q = useQuery({ queryKey: ['tally'], queryFn: () => get<Json>('/api/admin/tally'), refetchInterval: poll(60_000) });
   const [creds, setCreds] = useState<{ token: string; connectorUrl: string } | null>(null);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     try {

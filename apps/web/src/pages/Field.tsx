@@ -3,6 +3,7 @@
  * check in at a site (GPS), capture a walk-in lead, tick off tasks, see today's jobs and follow-ups.
  * Visits, leads and task ticks work offline (outbox) and are sent when the network returns.
  */
+import { poll } from '../lib/autorefresh';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type FormEvent, type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -363,7 +364,7 @@ export function FieldPage() {
   const { data, isLoading, error } = useQuery({
     queryKey: ['field-today', range.from],
     queryFn: () => get<Today>(`/api/v1/field/today?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`),
-    refetchInterval: () => (document.visibilityState === 'visible' ? 120_000 : false),
+    refetchInterval: poll(() => (document.visibilityState === 'visible' ? 120_000 : false)),
     networkMode: 'offlineFirst',
   });
   const sheet = params.get('new');
