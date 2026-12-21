@@ -203,9 +203,20 @@ async function threadPdf(msgs: ParsedMail[]): Promise<Uint8Array> {
   let y = H - M;
   const ink = rgb(0.1, 0.13, 0.19), grey = rgb(0.45, 0.5, 0.57);
   const newPage = () => { page = pdf.addPage([W, H]); y = H - M; };
+  // Helvetica only encodes WinAnsi (Latin-1); map common symbols and drop the rest so drawText never throws.
+  const ansi = (t: string) =>
+    String(t ?? '')
+      .replace(/[\u0000-\u001f]/g, ' ')
+      .replace(/\u20b9/g, 'Rs.')
+      .replace(/[\u2018\u2019\u201a\u2032]/g, "'")
+      .replace(/[\u201c\u201d\u201e\u2033]/g, '"')
+      .replace(/[\u2013\u2014\u2212]/g, '-')
+      .replace(/\u2026/g, '...')
+      .replace(/[\u00a0\u2007\u202f]/g, ' ')
+      .replace(/[^\u0000-\u00ff]/g, '?');
   const wrap = (t: string, f: typeof font, sz: number): string[] => {
     const out: string[] = [];
-    for (const raw of String(t ?? '').split(/\r?\n/)) {
+    for (const raw of ansi(t).split(/\r?\n/)) {
       let cur = '';
       for (const w of raw.split(/\s+/)) {
         const t2 = cur ? `${cur} ${w}` : w;
@@ -217,7 +228,7 @@ async function threadPdf(msgs: ParsedMail[]): Promise<Uint8Array> {
   };
   const line = (t: string, f = font, sz = size, color = ink) => {
     if (y < M + lh) newPage();
-        page.drawText(t.replace(/[\u0000-\u001f]/g, ''), { x: M, y, size: sz, font: f, color });
+    page.drawText(ansi(t), { x: M, y, size: sz, font: f, color });
     y -= lh;
   };
   for (let i = 0; i < msgs.length; i++) {
