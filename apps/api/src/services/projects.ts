@@ -146,7 +146,7 @@ export async function listProjects(ctx: RecordCtx, q: { status?: string | null; 
 }
 
 export async function getProject(ctx: RecordCtx, id: string) {
-  const { project, level } = await projectAccess(ctx, id);
+  const { project, level } = await projectAccess(ctx, id, 'view', { allowLimited: true });
   const obj = ctx.meta.objects.find((o) => o.key === 'project')!;
   const members = await ctx.tx.query(
     `select m.user_id, u.full_name, u.email, m.role, m.title, m.bill_rate::float8 as bill_rate, m.cost_rate::float8 as cost_rate, m.pay_basis, m.pay_amount::float8 as pay_amount, m.commission_pct::float8 as commission_pct, m.commission_on from project_members m join users u on u.tenant_id = m.tenant_id and u.id = m.user_id
@@ -505,7 +505,7 @@ export async function deleteMilestone(ctx: RecordCtx, projectId: string, id: str
 }
 
 export async function saveList(ctx: RecordCtx, projectId: string, id: string | null, input: { name: string; milestoneId?: string | null; position?: number }) {
-  await projectAccess(ctx, projectId, 'member');
+  await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   if (input.milestoneId && !(await ctx.tx.one(`select 1 from project_milestones where tenant_id = $1 and id = $2 and project_id = $3`, [ctx.tenantId, input.milestoneId, projectId]))) throw badRequest('Milestone not found');
   if (id) {
     const r = await ctx.tx.one(`update project_task_lists set name = $4, milestone_id = $5, position = coalesce($6, position) where tenant_id = $1 and id = $2 and project_id = $3 returning id`, [ctx.tenantId, id, projectId, input.name, input.milestoneId ?? null, input.position ?? null]);
@@ -550,7 +550,7 @@ const TASK_COLS = `t.id, t.project_id, t.list_id, t.milestone_id, t.parent_id, t
   t.work_type, t.story_points::float8 as story_points, t.sprint_id, t.release_id, t.epic_id, t.backlog_rank`;
 
 export async function listTasks(ctx: RecordCtx, projectId: string, q: { assignee?: string | null; status?: string | null; listId?: string | null } = {}) {
-  const { level } = await projectAccess(ctx, projectId);
+  const { level } = await projectAccess(ctx, projectId, 'view', { allowLimited: true });
   // in a very big project the 3,000 kept are the open and recently closed ones
   const rows = await ctx.tx.query<Record<string, any>>(
     `with keep as materialized (
@@ -589,7 +589,7 @@ async function checkTaskRefs(ctx: RecordCtx, project: Record<string, any>, input
 }
 
 export async function createTask(ctx: RecordCtx, projectId: string, input: TaskInput & { name: string }) {
-  const { project, level } = await projectAccess(ctx, projectId, 'member');
+  const { project, level } = await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   // nobody chosen: the project's default assignee (HRP AI, the coding agent, unless set otherwise)
   if (!input.assignees?.length && (input.workType ?? 'task') !== 'epic') {
     const d = await (await import('./agent-user')).defaultAssignee(ctx.tx, ctx.tenantId, project);
@@ -616,7 +616,7 @@ export async function createTask(ctx: RecordCtx, projectId: string, input: TaskI
 }
 
 export async function updateTask(ctx: RecordCtx, projectId: string, taskId: string, input: TaskInput) {
-  const { project, level } = await projectAccess(ctx, projectId, 'member');
+  const { project, level } = await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   const cur = await ctx.tx.one<Record<string, any>>(`select * from project_tasks where tenant_id = $1 and id = $2 and project_id = $3 for update`, [ctx.tenantId, taskId, projectId]);
   if (!cur) throw notFound('Task not found');
   if (input.rate !== undefined && level !== 'manage') throw forbidden('Only the project manager sets task rates');
@@ -668,7 +668,7 @@ export async function updateTask(ctx: RecordCtx, projectId: string, taskId: stri
 }
 
 export async function deleteTask(ctx: RecordCtx, projectId: string, taskId: string) {
-  const { level } = await projectAccess(ctx, projectId, 'member');
+  const { level } = await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   const t = await ctx.tx.one<{ created_by: string | null }>(`select created_by from project_tasks where tenant_id = $1 and id = $2 and project_id = $3`, [ctx.tenantId, taskId, projectId]);
   if (!t) throw notFound('Task not found');
   if (level !== 'manage' && t.created_by !== ctx.principal.user.id) throw forbidden('Only the project manager or the task creator can delete it');
@@ -680,7 +680,7 @@ export async function deleteTask(ctx: RecordCtx, projectId: string, taskId: stri
 
 /** Adds a dependency; refuses cycles and links across projects. */
 export async function addDependency(ctx: RecordCtx, projectId: string, taskId: string, dependsOnId: string, kind: 'fs' | 'ss' | 'ff' | 'sf' = 'fs', lagDays = 0) {
-  await projectAccess(ctx, projectId, 'member');
+  await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   const both = await ctx.tx.query<{ id: string }>(`select id from project_tasks where tenant_id = $1 and project_id = $2 and id = any($3::uuid[])`, [ctx.tenantId, projectId, [taskId, dependsOnId]]);
   if (both.length !== 2) throw badRequest('Both tasks must be in this project');
   // would dependsOn (transitively) depend on task?
@@ -699,7 +699,7 @@ export async function addDependency(ctx: RecordCtx, projectId: string, taskId: s
 }
 
 export async function removeDependency(ctx: RecordCtx, projectId: string, taskId: string, dependsOnId: string) {
-  await projectAccess(ctx, projectId, 'member');
+  await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   await ctx.tx.query(
     `delete from project_task_deps d using project_tasks t where d.tenant_id = $1 and d.task_id = $2 and d.depends_on_id = $3 and t.tenant_id = d.tenant_id and t.id = d.task_id and t.project_id = $4`,
     [ctx.tenantId, taskId, dependsOnId, projectId],
@@ -869,7 +869,7 @@ export async function baselineVariance(ctx: RecordCtx, projectId: string, baseli
 }
 
 export async function listComments(ctx: RecordCtx, projectId: string, target: { taskId?: string; issueId?: string }) {
-  await projectAccess(ctx, projectId);
+  await projectAccess(ctx, projectId, 'view', { allowLimited: true });
   return ctx.tx.query(
     `select c.id, c.body, c.created_at, c.user_id, u.full_name from project_comments c left join users u on u.tenant_id = c.tenant_id and u.id = c.user_id
       where c.tenant_id = $1 and c.project_id = $2 and (c.task_id = $3 or c.issue_id = $4) order by c.created_at limit 500`,
@@ -878,7 +878,7 @@ export async function listComments(ctx: RecordCtx, projectId: string, target: { 
 }
 
 export async function addComment(ctx: RecordCtx, projectId: string, target: { taskId?: string; issueId?: string }, body: string) {
-  const { project } = await projectAccess(ctx, projectId, 'member');
+  const { project } = await projectAccess(ctx, projectId, 'member', { allowLimited: true });
   const row = target.taskId
     ? await ctx.tx.one<{ name: string; assignees: string[]; created_by: string | null }>(`select name, assignees, created_by from project_tasks where tenant_id = $1 and id = $2 and project_id = $3`, [ctx.tenantId, target.taskId, projectId])
     : await ctx.tx.one<{ name: string; assignees: string[]; created_by: string | null }>(
@@ -1003,7 +1003,7 @@ export interface TimeInput {
 }
 
 async function timeTarget(ctx: RecordCtx, input: TimeInput) {
-  const { project, level } = await projectAccess(ctx, input.projectId, 'member');
+  const { project, level } = await projectAccess(ctx, input.projectId, 'member', { allowLimited: true });
   if (!['active', 'planning'].includes(project.status)) throw badRequest(`Time cannot be logged on a ${String(project.status).replace('_', ' ')} project`);
   const userId = input.userId ?? ctx.principal.user.id;
   if (userId !== ctx.principal.user.id) {
@@ -1043,7 +1043,7 @@ export async function logTime(ctx: RecordCtx, input: TimeInput) {
 async function ownEditableEntry(ctx: RecordCtx, id: string) {
   const e = await ctx.tx.one<Record<string, any>>(`select * from time_entries where tenant_id = $1 and id = $2 for update`, [ctx.tenantId, id]);
   if (!e) throw notFound('Time entry not found');
-  const { level } = await projectAccess(ctx, e.project_id, 'member');
+  const { level } = await projectAccess(ctx, e.project_id, 'member', { allowLimited: true });
   if (e.user_id !== ctx.principal.user.id && level !== 'manage') throw forbidden('That is someone else\'s time');
   if (!['draft', 'rejected'].includes(e.status)) throw badRequest('Submitted or approved time cannot change');
   return e;
@@ -1415,7 +1415,7 @@ export async function projectEconomics(tx: Tx, tenantId: string, projectId: stri
 
 /** Health of one project: tasks, time, budget, money (revenue, labour and other costs, profit). */
 export async function projectSummary(ctx: RecordCtx, projectId: string) {
-  const { project, level } = await projectAccess(ctx, projectId);
+  const { project, level } = await projectAccess(ctx, projectId, 'view', { allowLimited: true });
   const tasks = await ctx.tx.query<{ status: string; n: number }>(`select status, count(*)::int as n from project_tasks where tenant_id = $1 and project_id = $2 group by status`, [ctx.tenantId, projectId]);
   const overdue = await ctx.tx.one<{ n: number }>(`select count(*)::int as n from project_tasks where tenant_id = $1 and project_id = $2 and status not in ('done','cancelled') and due_date < current_date`, [ctx.tenantId, projectId]);
   const issues = await ctx.tx.one<{ open: number; critical: number }>(
@@ -1503,7 +1503,7 @@ export async function timeReport(ctx: RecordCtx, q: { from: string; to: string; 
 
 /** Every time entry on one project in a date range: managers see everyone's, others their own. */
 export async function projectTimeEntries(ctx: RecordCtx, projectId: string, q: { from: string; to: string; userId?: string | null }) {
-  const { level } = await projectAccess(ctx, projectId, 'view');
+  const { level } = await projectAccess(ctx, projectId, 'view', { allowLimited: true });
   const me = ctx.principal.user.id;
   const rows = await ctx.tx.query<Record<string, any>>(
     `select e.id, e.work_date, e.minutes, e.notes, e.billable, e.status, e.user_id, u.full_name as person, e.task_id, e.issue_id,
