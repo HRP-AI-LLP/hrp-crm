@@ -3,6 +3,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
 import { get, post } from '../../lib/api';
+import { documentPdf } from '../../lib/dsc';
+import { bytesToB64 } from '../../lib/doc-pdf';
+import { useAuth } from '../../lib/auth';
 import { Modal, Spinner, useToast } from '../ui';
 
 type Recipients = { invoiceNumber: string | null; buyerName: string | null; buyerEmail: string | null; buyerPhone: string | null; contacts: { id: string; name: string; email: string | null; phone: string | null }[] };
@@ -28,6 +31,7 @@ export function SendInvoiceButton({ invoiceId }: { invoiceId: string }) {
 function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const { me } = useAuth();
   const [tab, setTab] = useState<'email' | 'whatsapp'>('email');
   const [busy, setBusy] = useState(false);
   const rec = useQuery({ queryKey: ['invoice', invoiceId, 'recipients'], queryFn: () => get<Recipients>(`/api/v1/books/invoices/${invoiceId}/send-recipients`) });
@@ -96,12 +100,18 @@ function SendModal({ invoiceId, onClose }: { invoiceId: string; onClose: () => v
     if (!subject.trim()) return toast('Add a subject', true);
     setBusy(true);
     try {
+      // render the invoice PDF exactly as the preview does (same template), so the sent PDF matches it
+      let invoicePdf: string | undefined;
+      try { invoicePdf = bytesToB64(await documentPdf('invoice', invoiceId, me)); }
+      catch (e) { toast(`Could not build the invoice PDF: ${(e as Error).message}`, true); setBusy(false); return; }
       const r = await post<{ sent: string[]; cc: string[]; mapped: { created: number; linked: number } }>(`/api/v1/books/invoices/${invoiceId}/send-email`, {
         to: toClean,
         cc: ccClean.length ? ccClean : undefined,
         subject: subject.trim(),
         body: body.trim() || undefined,
         mapContacts,
+        invoicePdf,
+        pdfName: draft.data?.pdfName,
         thread: thread ? { source: thread.source, key: thread.key, formats: fmt } : undefined,
       });
       const mapNote = mapContacts && (r.mapped.created || r.mapped.linked) ? ` · ${r.mapped.created} contact(s) added, ${r.mapped.linked} link(s)` : '';

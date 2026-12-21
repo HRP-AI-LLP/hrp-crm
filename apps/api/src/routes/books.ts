@@ -803,6 +803,8 @@ export const booksRoutes = new Hono<AppEnv>()
       body: z.string().max(10000).nullish(),
       message: z.string().trim().max(1000).nullish(),
       mapContacts: z.boolean().optional(),
+      invoicePdf: z.string().max(20_000_000).nullish(),
+      pdfName: z.string().max(200).nullish(),
       thread: z.object({ source: z.string().regex(/^(mailbox|integration):[0-9a-f-]{36}$/), key: z.string().min(1).max(300), formats: z.object({ pdf: z.boolean().optional(), files: z.boolean().optional(), eml: z.boolean().optional() }) }).nullish(),
     }).parse(await c.req.json());
     // fetch the chosen mail thread OUTSIDE any db transaction, then send inside one
@@ -812,7 +814,7 @@ export const booksRoutes = new Hono<AppEnv>()
       const built = await threadAttachments(c.env, c.var.db, c.var.tenant.id, sources, b.thread.source, b.thread.key, b.thread.formats);
       extraAttachments = built.attachments;
     }
-    return c.json(await c.var.db.tx(scope(c), (tx) => sendInvoiceEmail(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c), { to: b.to, cc: b.cc, subject: b.subject, body: b.body, message: b.message, mapContacts: b.mapContacts, extraAttachments })));
+    return c.json(await c.var.db.tx(scope(c), (tx) => sendInvoiceEmail(rctx(c, tx), c.env, appOrigin(c.env, c.req.url), qUuid(c), { to: b.to, cc: b.cc, subject: b.subject, body: b.body, message: b.message, mapContacts: b.mapContacts, invoicePdf: b.invoicePdf, pdfName: b.pdfName, extraAttachments })));
   })
   .post('/books/invoices/:id/send-whatsapp', async (c) => {
     requireAdmin(c);
