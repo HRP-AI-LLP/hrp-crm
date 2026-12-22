@@ -19,9 +19,9 @@ try {
   const envPath = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.env');
   for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
     const m = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-    if (!m) continue;
-    const key = m[1];
-    let val = m[2].trim();
+    const key = m?.[1];
+    if (!key) continue;
+    let val = (m[2] ?? '').trim();
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
     if (process.env[key] === undefined) process.env[key] = val;
   }

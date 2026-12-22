@@ -12,10 +12,11 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 try {
   for (const line of readFileSync(join(root, '.env'), 'utf8').split(/\r?\n/)) {
     const m = /^\s*(?:export\s+)?([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line);
-    if (!m) continue;
-    let val = m[2].trim();
+    const key = m?.[1];
+    if (!key) continue;
+    let val = (m[2] ?? '').trim();
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) val = val.slice(1, -1);
-    if (process.env[m[1]] === undefined) process.env[m[1]] = val;
+    if (process.env[key] === undefined) process.env[key] = val;
   }
 } catch { /* ambient env */ }
 
