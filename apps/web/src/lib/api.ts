@@ -8,6 +8,15 @@ import { progress } from './progress';
 
 let accessToken: string | null = null;
 let refreshing: Promise<boolean> | null = null;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Refresh the access token a minute before it expires, so long-open pages (and fast pollers) never
+ *  hit an expired token and log a 401 before the reactive refresh kicks in. */
+export function scheduleRefresh(expiresInSec: number) {
+  if (refreshTimer) clearTimeout(refreshTimer);
+  const ms = Math.max(expiresInSec - 60, 30) * 1000;
+  refreshTimer = setTimeout(() => { void refreshSession(); }, ms);
+}
 const WS_KEY = 'synapse.workspace';
 
 export function getWorkspace(): string | null {
@@ -27,6 +36,7 @@ export function setWorkspace(slug: string | null) {
 }
 export function setAccessToken(t: string | null) {
   accessToken = t;
+  if (!t && refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null; }
 }
 export function getAccessToken(): string | null {
   return accessToken;
@@ -67,8 +77,9 @@ export async function refreshSession(): Promise<boolean> {
     try {
       const res = await fetch('/api/auth/refresh', { method: 'POST', headers: headers(), credentials: 'same-origin' });
       if (!res.ok) return false;
-      const j = (await res.json()) as { accessToken: string };
+      const j = (await res.json()) as { accessToken: string; expiresIn?: number };
       accessToken = j.accessToken;
+      if (typeof j.expiresIn === 'number') scheduleRefresh(j.expiresIn);
       return true;
     } catch {
       return false;

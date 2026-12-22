@@ -5,7 +5,7 @@ import { useIsFetching, useIsMutating, useQueryClient } from '@tanstack/react-qu
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { forgetDevice } from './pwa';
 import { forgetNativeToken } from './native';
-import { api, onExpired, onMfaRequired, post, refreshSession, setAccessToken, setWorkspace } from './api';
+import { api, onExpired, onMfaRequired, post, refreshSession, scheduleRefresh, setAccessToken, setWorkspace } from './api';
 import { idleShouldLogout } from './idle';
 
 export interface Me {
@@ -64,16 +64,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = async (workspace: string | null, email: string, password: string): Promise<LoginResult> => {
     if (workspace) setWorkspace(workspace);
-    const r = await post<{ accessToken?: string; mfaRequired?: boolean; challenge?: string; emailOtp?: boolean }>('/api/auth/login', { email, password });
+    const r = await post<{ accessToken?: string; expiresIn?: number; mfaRequired?: boolean; challenge?: string; emailOtp?: boolean }>('/api/auth/login', { email, password });
     if (r.mfaRequired && r.challenge) return { mfaChallenge: r.challenge, emailOtp: r.emailOtp };
     setAccessToken(r.accessToken!);
+    if (r.expiresIn) scheduleRefresh(r.expiresIn);
     await loadMe();
     return { ok: true };
   };
 
   const verifyMfa = async (challenge: string, c: { code?: string; recoveryCode?: string; emailCode?: string; remember?: boolean }) => {
-    const r = await post<{ accessToken: string }>('/api/auth/mfa/verify', { challenge, ...c });
+    const r = await post<{ accessToken: string; expiresIn?: number }>('/api/auth/mfa/verify', { challenge, ...c });
     setAccessToken(r.accessToken);
+    if (r.expiresIn) scheduleRefresh(r.expiresIn);
     await loadMe();
   };
 

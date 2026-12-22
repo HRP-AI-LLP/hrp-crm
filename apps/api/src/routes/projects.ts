@@ -274,6 +274,7 @@ export const projectRoutes = new Hono<AppEnv>()
   .get('/projects', async (c) =>
     c.json(await c.var.db.tx(scope(c, true), (tx) => pj.listProjects(rctx(c, tx), { status: c.req.query('status') || null, search: c.req.query('q') || null, mine: c.req.query('mine') === '1' }))),
   )
+  .get('/projects/role-catalog', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pj.roleCatalogue(rctx(c, tx)))))
   .get('/projects/:id', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pj.getProject(rctx(c, tx), id(c)))))
   .get('/projects/:id/billing', async (c) => c.json(await c.var.db.tx(scope(c, true), async (tx) => (await import('../services/project-billing')).projectBilling(rctx(c, tx), id(c)))))
   .post('/projects/:id/billing/new', async (c) => {
@@ -316,7 +317,6 @@ export const projectRoutes = new Hono<AppEnv>()
     return c.json({ ok: true });
   })
   // project role catalogue (IT roles): built-in + workspace custom; admins manage custom roles
-  .get('/projects/role-catalog', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => pj.roleCatalogue(rctx(c, tx)))))
   .post('/projects/roles', async (c) => {
     const b = z.object({ key: z.string().trim().max(60).optional(), label: z.string().trim().min(1).max(80), level: z.enum(['manager', 'member', 'viewer']), position: z.number().int().optional() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => pj.upsertRole(rctx(c, tx), b)), 201);
