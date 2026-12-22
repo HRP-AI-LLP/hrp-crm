@@ -294,7 +294,10 @@ function SetupCards() {
     }
   });
   const showPush = pushSupported() && cfg.data?.enabled && endpoint === null && (typeof Notification === 'undefined' || Notification.permission !== 'denied');
-  const showInstall = !isStandalone() && (inst.canInstall || inst.iosHint);
+  // Only prompt to install on phone-sized screens — the banner says "on this phone", and desktop
+  // Chrome also fires the install prompt, which showed it on laptops.
+  const isPhone = typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 820px)').matches;
+  const showInstall = isPhone && !isStandalone() && (inst.canInstall || inst.iosHint);
   if (hidden || (!showPush && !showInstall)) return null;
   return (
     <div className="day-setup">
