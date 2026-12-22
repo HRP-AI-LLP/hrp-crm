@@ -513,6 +513,24 @@ export const workPublicRoutes = new Hono<AppEnv>()
     const b = checkSchema.parse(JSON.parse(raw || '{}'));
     return c.json(await cp.runCheck(c.env, c.var.db, repo, b));
   })
+  // CI reports the published preview URL here (repository-token auth), so the project's
+  // Preview tab wires itself after each web deploy — no manual pasting.
+  .post('/dev/preview-url', async (c) => {
+    const tok = /^Bearer\s+([a-f0-9]{32})\.([A-Za-z0-9_-]{16,80})$/.exec(c.req.header('authorization') ?? '');
+    if (!tok) throw new ApiError(401, 'bad_token', 'Send the repository token as Authorization: Bearer <token> (the SYNAPSE_TOKEN secret)');
+    const route = await resolveRoute(c, 'repo', tok[1]!).catch(() => null);
+    const repo = route ? await cp.repoByToken(c.var.db, route, tok[2]!) : null;
+    if (!repo) throw new ApiError(401, 'bad_token', 'Unknown or revoked repository token');
+    const b = z.object({ url: z.string().trim().url().max(500) }).parse(await c.req.json());
+    await c.var.db.tx({ tenantId: repo.tenant_id }, (tx) =>
+      tx.query(
+        `insert into deploy_settings (tenant_id, project_id, pipeline, preview_url) values ($1,$2,'github_actions',$3)
+         on conflict (tenant_id, project_id) do update set preview_url = $3, updated_at = now()`,
+        [repo.tenant_id, repo.project_id, b.url],
+      ),
+    );
+    return c.json({ ok: true, project_id: repo.project_id });
+  })
   .get('/github/setup', async (c) => {
     const inst = c.req.query('installation_id') ?? '';
     if (!inst) return c.redirect('/projects?github=cancelled', 302);
