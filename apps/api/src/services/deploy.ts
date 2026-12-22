@@ -17,7 +17,7 @@ import { projectAccess } from './projects';
 import type { RecordCtx } from './records';
 
 type Scope = { tenantId: string; userId: string | null; requestId: string | null; readOnly?: boolean };
-export const settingsSchema = z.object({ pipeline: z.enum(['github_actions', 'codemagic']), pagesProject: z.string().trim().max(120).nullish() });
+export const settingsSchema = z.object({ pipeline: z.enum(['github_actions', 'codemagic']), pagesProject: z.string().trim().max(120).nullish(), previewUrl: z.string().trim().url().max(500).nullish() });
 export const deploySchema = z.object({ target: z.enum(['web_preview', 'android', 'ios', 'local']) });
 const WORKFLOW_FILE = 'sanchalan-deploy.yml';
 
@@ -31,9 +31,10 @@ export async function setSettings(ctx: RecordCtx, projectId: string, input: z.in
   if (!hasAdmin(ctx.principal.permissions, 'projects')) throw forbidden('Only an admin can change deploy settings.');
   await projectAccess(ctx, projectId, 'manage');
   await ctx.tx.query(
-    `insert into deploy_settings (tenant_id, project_id, pipeline, pages_project) values ($1,$2,$3,$4)
-     on conflict (tenant_id, project_id) do update set pipeline = $3, pages_project = $4, updated_by = app.current_user_id(), updated_at = now()`,
-    [ctx.tenantId, projectId, input.pipeline, input.pagesProject?.trim() || null],
+    `insert into deploy_settings (tenant_id, project_id, pipeline, pages_project, preview_url) values ($1,$2,$3,$4,$5)
+     on conflict (tenant_id, project_id) do update set pipeline = $3, pages_project = $4,
+       preview_url = coalesce($5, deploy_settings.preview_url), updated_by = app.current_user_id(), updated_at = now()`,
+    [ctx.tenantId, projectId, input.pipeline, input.pagesProject?.trim() || null, input.previewUrl?.trim() || null],
   );
   return getSettings(ctx, projectId);
 }
