@@ -63,7 +63,7 @@ export const publicRoutes = new Hono<AppEnv>()
   .get('/showcase', async (c) => {
     const t = await resolveTenant(c.env, c.var.db, new URL(c.req.url).host, c.req.header('x-tenant') ?? null);
     if (!t || t.status !== 'active') return c.json({ tenant: null, items: [] });
-    const items = await c.var.db.tx({ tenantId: t.id, readOnly: true }, (tx) => showcasePublicList(tx, t.id));
+    const items = await c.var.db.tx({ tenantId: t.id, readOnly: true }, (tx) => showcasePublicList(tx, t.id, c.req.query('kind') ?? undefined));
     return c.json({ tenant: { name: t.name, slug: t.slug }, items });
   })
   .get('/showcase/:slug', async (c) => {

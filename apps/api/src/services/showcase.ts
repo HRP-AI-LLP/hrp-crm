@@ -370,10 +370,11 @@ export async function generate(ctx: ShowcaseCtx, id: string, opts: z.infer<typeo
 /* ───────────── public (no auth; tenant resolved by host) ───────────── */
 const PUBLIC_COLS = `id, kind, name, tagline, summary, category, industry, client_name, outcome, demo_url, prod_url, tech_stack, docs, screenshots, hero_file_id, hero_url, public_slug`;
 
-export async function publicList(tx: Tx, tenantId: string) {
+export async function publicList(tx: Tx, tenantId: string, kind?: string) {
+  const k = kind === 'product' || kind === 'client_project' ? kind : null;
   return tx.query<Record<string, unknown>>(
-    `select ${PUBLIC_COLS} from showcase_items where tenant_id = $1 and is_public and status = 'published' order by featured desc, position, updated_at desc`,
-    [tenantId],
+    `select ${PUBLIC_COLS} from showcase_items where tenant_id = $1 and is_public and status = 'published'${k ? ' and kind = $2' : ''} order by featured desc, position, updated_at desc`,
+    k ? [tenantId, k] : [tenantId],
   );
 }
 export async function publicItem(tx: Tx, tenantId: string, slug: string) {
