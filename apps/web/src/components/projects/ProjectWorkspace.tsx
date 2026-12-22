@@ -128,7 +128,7 @@ export function ProjectWorkspace({ id }: { id: string }) {
       onChange={setTab}
       items={shownTabs.map(([k, l]) => ({ key: k, label: l, icon: PROJECT_ICON[k], group: GROUP[k] }))}
     >
-      <div className="panel-body">
+      <div className="panel-body project-tab-body">
         {tab === 'overview' && <Overview id={id} data={data} onOpen={setTab} />}
         {tab === 'tasks' && <Tasks id={id} data={data} member={member} manage={manage} />}
         {tab === 'agile' && <AgileTab id={id} manage={manage} member={member} />}

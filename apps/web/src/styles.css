@@ -1367,6 +1367,10 @@ input:hover:not(:focus):not(:disabled), select:hover:not(:focus):not(:disabled),
 .side-group-label { padding: 4px 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
 .side-layout.collapsed .side-toggle, .side-layout.collapsed .side-item { justify-content: center; padding: 8px 0; }
 .side-content { min-width: 0; }
+/* Project workspace tab content: roomier padding and consistent spacing between stacked sections. */
+.project-tab-body { padding: 22px 24px; display: flex; flex-direction: column; gap: 18px; }
+.project-tab-body > section:not(:first-child), .project-tab-body > .panel { margin-top: 0; }
+@media (max-width: 860px) { .project-tab-body { padding: 16px; gap: 14px; } }
 @media (max-width: 860px) {
   .side-layout, .side-layout.collapsed { grid-template-columns: 1fr; }
   .side-menu { position: static; max-height: none; }
