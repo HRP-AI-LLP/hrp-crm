@@ -105,7 +105,7 @@ function GemBids() {
   const intakeAdminCtx = !!me && hasAdmin(me.permissions, 'intake');
   const [view, setView] = useState<'open' | 'all'>('open');
   const [status, setStatus] = useState('');
-  const [exemptOnly, setExemptOnly] = useState(false);
+  const [exemptOnly, setExemptOnly] = useState(true); // GeM bids default to MSE/Startup-relaxation only; toggle off to see all
   const { data } = useQuery({ queryKey: ['intake', 'gem', view, status, exemptOnly], queryFn: () => get<Json[]>(`/api/v1/intake/gem?${view === 'open' ? 'open=1' : ''}${status ? `&status=${status}` : ''}${exemptOnly ? '&exempt=1' : ''}`) });
   const act = useAct([['intake']]);
   const [open, setOpen] = useState<string | null>(() => new URLSearchParams(window.location.search).get('bid'));
