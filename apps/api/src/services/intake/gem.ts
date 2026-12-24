@@ -30,13 +30,14 @@ const COLS = `b.id, b.bid_number, b.title, b.category, b.quantity::float8 as qua
   b.mse_exempt, b.startup_exempt, b.documents_required, b.bid_type, b.status, b.corrigenda, b.last_corrigendum_at, b.document_file_id, b.notes, b.owner_id, u.full_name as owner_name,
   b.deal_id, b.gem_id::float8 as gem_id, b.details, b.files, b.fetched_at, b.fetch_error, b.matched_keywords, b.created_at, b.updated_at`;
 
-export async function listBids(ctx: RecordCtx, q: { status?: string | null; open?: boolean } = {}) {
+export async function listBids(ctx: RecordCtx, q: { status?: string | null; open?: boolean; exempt?: boolean } = {}) {
   assertGem(ctx);
   return ctx.tx.query(
     `select ${COLS} from gem_bids b left join users u on u.tenant_id = b.tenant_id and u.id = b.owner_id
       where b.tenant_id = $1 and ($2::text is null or b.status = $2) and (not $3 or ((b.end_at is null or b.end_at > now()) and b.status in ('new','reviewing','preparing')))
+        and (not $4 or (coalesce(b.mse_exempt, false) or coalesce(b.startup_exempt, false)))
       order by case when b.end_at > now() then 0 else 1 end, b.end_at nulls last, b.created_at desc limit 1000`,
-    [ctx.tenantId, q.status ?? null, q.open ?? false],
+    [ctx.tenantId, q.status ?? null, q.open ?? false, q.exempt ?? false],
   );
 }
 
@@ -57,6 +58,7 @@ export async function gemSettings(ctx: RecordCtx) {
     defaultOwnerId: (t?.g?.defaultOwnerId as string | undefined) ?? null,
     keywords: (t?.g?.keywords as string[] | undefined) ?? [],
     alertUserIds: (t?.g?.alertUserIds as string[] | undefined) ?? [],
+    exemptAlerts: (t?.g?.exemptAlerts as boolean | undefined) ?? false,
     effectiveOwnerId: await defaultBidOwner(ctx),
     canEdit: hasAdmin(ctx.principal.permissions, 'metadata') || ctx.principal.user.isOwner === true };
 }
@@ -69,11 +71,11 @@ export function keywordHits(keywords: string[], text: string) {
 }
 
 /** Marks a bid with the keywords it matches and tells the owner and the people watching. */
-export async function matchBidKeywords(ctx: RecordCtx, bidId: string, notify = true) {
+export async function matchBidKeywords(ctx: RecordCtx, bidId: string, notify = true, prevExempt?: boolean) {
   const t = await ctx.tx.one<{ g: any }>(`select settings -> 'gem' as g from tenants where id = $1`, [ctx.tenantId]);
   const keywords = ((t?.g?.keywords as string[] | undefined) ?? []).filter(Boolean);
-  const b = await ctx.tx.one<{ bid_number: string; title: string | null; category: string | null; ministry: string | null; department: string | null; organisation: string | null; owner_id: string | null; matched_keywords: string[] | null }>(
-    `select bid_number, title, category, ministry, department, organisation, owner_id, matched_keywords from gem_bids where tenant_id = $1 and id = $2`,
+  const b = await ctx.tx.one<{ bid_number: string; title: string | null; category: string | null; ministry: string | null; department: string | null; organisation: string | null; owner_id: string | null; matched_keywords: string[] | null; mse_exempt: boolean | null; startup_exempt: boolean | null }>(
+    `select bid_number, title, category, ministry, department, organisation, owner_id, matched_keywords, mse_exempt, startup_exempt from gem_bids where tenant_id = $1 and id = $2`,
     [ctx.tenantId, bidId],
   );
   if (!b) return [];
@@ -88,17 +90,29 @@ export async function matchBidKeywords(ctx: RecordCtx, bidId: string, notify = t
         ctx.tenantId, u, `GeM bid matches “${fresh.join('”, “')}”`.slice(0, 200), `${b.bid_number}${b.title ? ` · ${b.title}` : ''}`.slice(0, 500), `/intake/gem?bid=${bidId}`,
       ]);
   }
+  // Exemption alert: when a bid first turns out to offer MSE/Startup relaxation (turnover & experience),
+  // tell the owner and the watchers — if the workspace turned this on.
+  const nowExempt = !!(b.mse_exempt || b.startup_exempt);
+  if (notify && (t?.g?.exemptAlerts as boolean | undefined) && prevExempt === false && nowExempt) {
+    const reason = b.mse_exempt && b.startup_exempt ? 'MSE & Startup' : b.mse_exempt ? 'MSE' : 'Startup';
+    const to = new Set([...(b.owner_id ? [b.owner_id] : []), ...(((t?.g?.alertUserIds as string[] | undefined) ?? []))]);
+    for (const u of to)
+      await ctx.tx.query(`insert into notifications (tenant_id, user_id, kind, title, body, link) values ($1,$2,'gem',$3,$4,$5)`, [
+        ctx.tenantId, u, `GeM bid offers ${reason} relaxation (turnover & experience)`.slice(0, 200), `${b.bid_number}${b.title ? ` · ${b.title}` : ''}`.slice(0, 500), `/intake/gem?bid=${bidId}`,
+      ]);
+  }
   return hits;
 }
 
-export async function saveGemSettings(ctx: RecordCtx, input: { defaultOwnerId: string | null; applyToUnowned?: boolean; keywords?: string[]; alertUserIds?: string[] }) {
+export async function saveGemSettings(ctx: RecordCtx, input: { defaultOwnerId: string | null; applyToUnowned?: boolean; keywords?: string[]; alertUserIds?: string[]; exemptAlerts?: boolean }) {
   if (!(hasAdmin(ctx.principal.permissions, 'metadata') || ctx.principal.user.isOwner)) throw forbidden('Only an admin sets who owns new GeM bids');
   if (input.defaultOwnerId && !(await ctx.tx.one(`select 1 from users where tenant_id = $1 and id = $2 and status = 'active'`, [ctx.tenantId, input.defaultOwnerId]))) throw badRequest('Choose an active user');
   await ctx.tx.query(`update tenants set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{gem}', coalesce(settings -> 'gem', '{}'::jsonb) || jsonb_build_object('defaultOwnerId', $2::text)) where id = $1`, [
     ctx.tenantId, input.defaultOwnerId,
   ]);
-  if (input.keywords !== undefined || input.alertUserIds !== undefined) {
+  if (input.keywords !== undefined || input.alertUserIds !== undefined || input.exemptAlerts !== undefined) {
     const patch: Record<string, unknown> = {};
+    if (input.exemptAlerts !== undefined) patch.exemptAlerts = input.exemptAlerts;
     if (input.keywords !== undefined) patch.keywords = [...new Set(input.keywords.map((k) => k.trim()).filter(Boolean))].slice(0, 50);
     if (input.alertUserIds !== undefined) patch.alertUserIds = input.alertUserIds.slice(0, 20);
     await ctx.tx.query(`update tenants set settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{gem}', coalesce(settings -> 'gem', '{}'::jsonb) || $2::jsonb) where id = $1`, [ctx.tenantId, JSON.stringify(patch)]);
@@ -161,6 +175,7 @@ export async function attachBidDocument(ctx: RecordCtx, env: Env, id: string, in
 
 /** What a bid document says, onto the bid (blanks keep what is there). */
 export async function applyBidRead(ctx: RecordCtx, id: string, d: BidDocument, fileId: string | null, review = true) {
+  const prevEx = await ctx.tx.one<{ ex: boolean }>(`select (coalesce(mse_exempt, false) or coalesce(startup_exempt, false)) as ex from gem_bids where tenant_id = $1 and id = $2`, [ctx.tenantId, id]);
   await ctx.tx.query(
     `update gem_bids set category = coalesce($3, category), title = coalesce(title, $3), quantity = coalesce($4, quantity), ministry = coalesce($5, ministry), department = coalesce($6, department),
             organisation = coalesce($7, organisation), bid_date = coalesce($8::date, bid_date), end_at = coalesce($9::timestamptz, end_at), opening_at = coalesce($10::timestamptz, opening_at),
@@ -173,7 +188,7 @@ export async function applyBidRead(ctx: RecordCtx, id: string, d: BidDocument, f
       ctx.tenantId, id, d.category, d.quantity, d.ministry, d.department, d.organisation, d.bidDate, d.endAt, d.openingAt, d.emdAmount, d.epbgPercent, d.minTurnover, d.experienceYears,
       d.mseExempt, d.startupExempt, jsonSafe(d.documentsRequired), d.bidType, fileId, jsonSafe(d.extra ?? {}), review, d.bidValue ?? null,
     ],
-  );  await matchBidKeywords(ctx, id);
+  );  await matchBidKeywords(ctx, id, true, prevEx?.ex ?? false);
 }
 
 /* ───────────── fit check and documents ───────────── */

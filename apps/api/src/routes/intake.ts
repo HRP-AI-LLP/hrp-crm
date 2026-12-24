@@ -112,7 +112,7 @@ export const intakeRoutes = new Hono<AppEnv>()
   })
 
   /* ───── GeM bids ───── */
-  .get('/intake/gem', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => gem.listBids(rctx(c, tx), { status: c.req.query('status') || null, open: c.req.query('open') === '1' }))))
+  .get('/intake/gem', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => gem.listBids(rctx(c, tx), { status: c.req.query('status') || null, open: c.req.query('open') === '1', exempt: c.req.query('exempt') === '1' }))))
   .post('/intake/gem', async (c) => {
     const b = z.object({ bidNumber: z.string().trim().max(40), title: z.string().trim().max(1000).nullish(), endAt: z.string().datetime({ offset: true }).nullish() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => gem.addBid(rctx(c, tx), b)), 201);
@@ -130,7 +130,7 @@ export const intakeRoutes = new Hono<AppEnv>()
   })
   .get('/intake/gem-settings', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => gem.gemSettings(rctx(c, tx)))))
   .put('/intake/gem-settings', async (c) => {
-    const b = z.object({ defaultOwnerId: z.string().uuid().nullable(), applyToUnowned: z.boolean().optional(), keywords: z.array(z.string().trim().max(60)).max(50).optional(), alertUserIds: z.array(z.string().uuid()).max(20).optional() }).parse(await c.req.json());
+    const b = z.object({ defaultOwnerId: z.string().uuid().nullable(), applyToUnowned: z.boolean().optional(), keywords: z.array(z.string().trim().max(60)).max(50).optional(), alertUserIds: z.array(z.string().uuid()).max(20).optional(), exemptAlerts: z.boolean().optional() }).parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => gem.saveGemSettings(rctx(c, tx), b)));
   })
   .post('/intake/gem/:id/fetch', async (c) => {

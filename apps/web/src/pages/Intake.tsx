@@ -105,7 +105,8 @@ function GemBids() {
   const intakeAdminCtx = !!me && hasAdmin(me.permissions, 'intake');
   const [view, setView] = useState<'open' | 'all'>('open');
   const [status, setStatus] = useState('');
-  const { data } = useQuery({ queryKey: ['intake', 'gem', view, status], queryFn: () => get<Json[]>(`/api/v1/intake/gem?${view === 'open' ? 'open=1' : ''}${status ? `&status=${status}` : ''}`) });
+  const [exemptOnly, setExemptOnly] = useState(false);
+  const { data } = useQuery({ queryKey: ['intake', 'gem', view, status, exemptOnly], queryFn: () => get<Json[]>(`/api/v1/intake/gem?${view === 'open' ? 'open=1' : ''}${status ? `&status=${status}` : ''}${exemptOnly ? '&exempt=1' : ''}`) });
   const act = useAct([['intake']]);
   const [open, setOpen] = useState<string | null>(() => new URLSearchParams(window.location.search).get('bid'));
   const [adding, setAdding] = useState(false);
@@ -132,6 +133,14 @@ function GemBids() {
             ))}
           </select>
         )}
+        <button
+          className={`btn sm${exemptOnly ? ' primary' : ' ghost'}`}
+          title="Show only bids that relax the turnover and experience requirements for MSME (MSE/Udyam) or DPIIT Startups"
+          aria-pressed={exemptOnly}
+          onClick={() => setExemptOnly((v) => !v)}
+        >
+          MSE / Startup relaxation
+        </button>
         <input placeholder="Search bids" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} />
         <button className="btn sm" onClick={() => setAdding(true)}>
           + Add a bid by number
@@ -243,6 +252,7 @@ function WatchKeywords() {
   const [open, setOpen] = useState(false);
   const [words, setWords] = useState('');
   const [who, setWho] = useState<string[]>([]);
+  const [exemptAlerts, setExemptAlerts] = useState(false);
   if (!data) return null;
   const n = (data.keywords ?? []).length;
   return (
@@ -253,6 +263,7 @@ function WatchKeywords() {
         onClick={() => {
           setWords((data.keywords ?? []).join('\n'));
           setWho(data.alertUserIds ?? []);
+          setExemptAlerts(!!data.exemptAlerts);
           setOpen(true);
         }}
       >
@@ -268,7 +279,7 @@ function WatchKeywords() {
                 className="btn primary"
                 onClick={async () => {
                   const r = await act(
-                    () => put<Json>('/api/v1/intake/gem-settings', { defaultOwnerId: data.defaultOwnerId ?? null, applyToUnowned: false, keywords: words.split(/[\n,]+/).map((w) => w.trim()).filter(Boolean), alertUserIds: who }),
+                    () => put<Json>('/api/v1/intake/gem-settings', { defaultOwnerId: data.defaultOwnerId ?? null, applyToUnowned: false, keywords: words.split(/[\n,]+/).map((w) => w.trim()).filter(Boolean), alertUserIds: who, exemptAlerts }),
                     'Saved; open bids were matched again',
                   );
                   if (r) setOpen(false);
@@ -293,6 +304,13 @@ function WatchKeywords() {
                 </label>
               ))}
             </div>
+            <label className="row small" style={{ gap: 6, marginTop: 14, fontWeight: 600 }}>
+              <input type="checkbox" disabled={!data.canEdit} checked={exemptAlerts} onChange={(e) => setExemptAlerts(e.target.checked)} />
+              Also alert when a bid offers MSE/Startup relaxation (turnover &amp; experience)
+            </label>
+            <p className="small muted" style={{ margin: '4px 0 0' }}>
+              Notifies the owner and the people above the first time a bid turns out to relax the prior-turnover and experience requirements for MSME (Udyam) or DPIIT Startups — even if it matches no keyword.
+            </p>
           </div>
         </Modal>
       )}
