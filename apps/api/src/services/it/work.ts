@@ -497,6 +497,7 @@ export async function getItem(ctx: RecordCtx, projectId: string, taskId: string)
   const watchers = await (ctx.tx.query<{ user_id: string; full_name: string }>(`select w.user_id, u.full_name from project_task_watchers w join users u on u.tenant_id = w.tenant_id and u.id = w.user_id where w.tenant_id = $1 and w.task_id = $2 order by u.full_name`, [ctx.tenantId, taskId]));
   const comments = await (ctx.tx.query(`select c.id, c.body, c.created_at, c.user_id, u.full_name from project_comments c left join users u on u.tenant_id = c.tenant_id and u.id = c.user_id where c.tenant_id = $1 and c.task_id = $2 order by c.created_at limit 500`, [ctx.tenantId, taskId]));
   const history = await (ctx.tx.query(`select h.id, h.field, h.old_value, h.new_value, h.at, h.actor_id, u.full_name as actor from project_task_history h left join users u on u.tenant_id = h.tenant_id and u.id = h.actor_id where h.tenant_id = $1 and h.task_id = $2 order by h.at desc limit 300`, [ctx.tenantId, taskId]));
+  const customLabels = new Map((await ctx.tx.query<{ key: string; label: string }>(`select key, label from pm_field_defs where tenant_id = $1 and project_id = $2`, [ctx.tenantId, projectId])).map((f) => [f.key, f.label]));
   const tests = await (ctx.tx.query(
       `select c.id, c.case_number, c.title, (select r.result from pm_test_runs r where r.tenant_id = c.tenant_id and r.case_id = c.id and r.result <> 'untested' order by r.run_at desc nulls last limit 1) as last_result
          from pm_test_cases c where c.tenant_id = $1 and $2::uuid = any(c.item_ids) and c.status <> 'obsolete' order by c.case_number`,
@@ -547,7 +548,7 @@ export async function getItem(ctx: RecordCtx, projectId: string, taskId: string)
     watchers,
     watching: watchers.some((w) => w.user_id === ctx.principal.user.id),
     comments,
-    history: (history as Record<string, any>[]).map((h) => ({ id: h.id, field: h.field, from: pretty(h.field, h.old_value), to: pretty(h.field, h.new_value), at: h.at, actor: h.actor ?? 'SanchalanOS' })),
+    history: (history as Record<string, any>[]).map((h) => ({ id: h.id, field: h.field.startsWith('custom:') ? (customLabels.get(h.field.slice(7)) ?? h.field.slice(7)) : h.field, from: pretty(h.field, h.old_value), to: pretty(h.field, h.new_value), at: h.at, actor: h.actor ?? 'SanchalanOS' })),
     tests,
     level,
     branchName: `${t.work_type === 'bug' ? 'bugfix' : 'feature'}/${key}-${t.task_number}-${String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)}`,
