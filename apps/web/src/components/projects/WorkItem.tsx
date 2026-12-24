@@ -1002,7 +1002,8 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
               <div className="row small" style={{ flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
                 <span className="muted">Attach on create:</span>
                 {pending.map((file, i) => (
-                  <span key={i} className="chip">
+                  <span key={i} className="chip" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    {file.type.startsWith('image/') && <PendingThumb file={file} />}
                     {file.name}
                     <button type="button" className="link-btn" style={{ marginLeft: 4 }} aria-label={`Remove ${file.name}`} onClick={() => setPending((pl) => pl.filter((_, j) => j !== i))}>
                       ×
@@ -1121,4 +1122,16 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
       </div>
     </Modal>
   );
+}
+
+
+function PendingThumb({ file }: { file: File }) {
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    const u = URL.createObjectURL(file);
+    setUrl(u);
+    return () => URL.revokeObjectURL(u);
+  }, [file]);
+  if (!url) return null;
+  return <img src={url} alt={file.name} style={{ width: 24, height: 24, objectFit: 'cover', borderRadius: 4 }} />;
 }

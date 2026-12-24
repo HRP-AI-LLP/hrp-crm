@@ -72,7 +72,7 @@ type Files = Map<string, Json>;
 
 function inline(text: string, files: Files, k: string): ReactNode[] {
   // images, links, mentions, code, bold, italic, strike — in that order of precedence
-  const re = /!\[([^\]]*)\]\((file:[0-9a-f-]{36}|https?:\/\/[^\s)]+)\)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|@\[([^\]]+)\]\([0-9a-f-]{36}\)|`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|(?<![\w*])\*([^*\n]+)\*(?!\w)|(?<![\w_])_([^_\n]+)_(?!\w)|(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g;
+  const re = /!\[([^\]]*)\]\((file:[0-9a-f-]{36}|https?:\/\/[^\s)]+)\)|\[([^\]]+)\]\((file:[0-9a-f-]{36}|https?:\/\/[^\s)]+)\)|@\[([^\]]+)\]\([0-9a-f-]{36}\)|`([^`]+)`|\*\*([^*]+)\*\*|~~([^~]+)~~|(?<![\w*])\*([^*\n]+)\*(?!\w)|(?<![\w_])_([^_\n]+)_(?!\w)|(https?:\/\/[^\s<]+[^\s<.,;:!?)])/g;
   const out: ReactNode[] = [];
   let last = 0;
   let i = 0;
@@ -83,12 +83,27 @@ function inline(text: string, files: Files, k: string): ReactNode[] {
       const f = m[2].startsWith('file:') ? files.get(m[2].slice(5)) : null;
       const src = f ? f.url : m[2].startsWith('file:') ? null : m[2];
       out.push(src ? <img key={key} src={src} alt={m[1]} className="md-img" loading="lazy" /> : <span key={key} className="muted small">[image: {m[1] || 'removed'}]</span>);
-    } else if (m[4] !== undefined)
-      out.push(
-        <a key={key} href={m[4]} target="_blank" rel="noreferrer noopener">
-          {m[3]}
-        </a>,
-      );
+    } else if (m[4] !== undefined) {
+      if (m[4].startsWith('file:')) {
+        const f = files.get(m[4].slice(5));
+        out.push(
+          f ? (
+            <a key={key} href={f.downloadUrl as string} title={`Download ${m[3]}`}>
+              {m[3]}
+            </a>
+          ) : (
+            <span key={key} className="muted small">
+              [file: {m[3] || 'removed'}]
+            </span>
+          ),
+        );
+      } else
+        out.push(
+          <a key={key} href={m[4]} target="_blank" rel="noreferrer noopener">
+            {m[3]}
+          </a>,
+        );
+    }
     else if (m[5] !== undefined)
       out.push(
         <strong key={key} className="mention">
