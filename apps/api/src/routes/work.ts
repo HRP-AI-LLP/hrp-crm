@@ -441,7 +441,7 @@ export const workRoutes = new Hono<AppEnv>()
     const b = z
       .object({ itemId: z.string().uuid().nullish(), parentId: z.string().uuid().nullish(), summary: z.string().max(1000).nullish(), draft: z.string().max(20000).nullish(), workType: z.string().max(40).nullish() })
       .parse(await c.req.json());
-    return c.json(await c.var.db.tx(scope(c, true), (tx) => wk.generateDescription(rctx(c, tx), aiCtx(c), c.env, id(c), b)));
+    return c.json(await wk.generateDescription(aiCtx(c), c.var.principal, c.env, id(c), b));
   })
   .get('/projects/:id/work/reports/time-in-status', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.timeInStatus(rctx(c, tx), id(c), Number(c.req.query('days') ?? 60)))))
   .get('/projects/:id/work/reports/sprint', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.sprintReport(rctx(c, tx), id(c), c.req.query('sprintId') ? uuid.parse(c.req.query('sprintId')) : null))))

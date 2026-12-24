@@ -1466,20 +1466,27 @@ function b64(u: Uint8Array): string {
 }
 
 export async function generateDescription(
-  ctx: RecordCtx,
   ai: import('../ai/features').AiCtx,
+  principal: RecordCtx['principal'],
   env: import('../../env').Env,
   projectId: string,
   input: { itemId?: string | null; parentId?: string | null; summary?: string | null; draft?: string | null; workType?: string | null },
 ) {
-  await projectAccess(ctx, projectId, 'member');
-  const project = await ctx.tx.one<{ name: string }>(`select name from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId]);
-
-  // Walk the hierarchy from the top epic down to this item (or, when creating, down to the chosen parent),
-  // following parent_id and then epic_id, so the AI has the full context at every level.
-  const startId = input.itemId || input.parentId || null;
   type Anc = { key: string; name: string; work_type: string; description: string | null };
-  const ancestors: Anc[] = startId
+  // Gather context in a short read-only transaction that COMMITS before the AI call. guardedChat opens
+  // its own transactions on the same single-connection Db, so holding this one open across it would
+  // deadlock the serialized connection.
+  const { project, ancestors, images, fileTexts, fileNames } = await ai.db.tx(
+    { tenantId: ai.tenantId, userId: ai.userId, requestId: ai.requestId ?? null, readOnly: true },
+    async (tx) => {
+      const ctx: RecordCtx = { tx, meta: ai.meta, principal, tenantId: ai.tenantId };
+      await projectAccess(ctx, projectId, 'member');
+      const project = await ctx.tx.one<{ name: string }>(`select name from projects where tenant_id = $1 and id = $2`, [ctx.tenantId, projectId]);
+
+      // Walk the hierarchy from the top epic down to this item (or, when creating, down to the chosen parent),
+      // following parent_id and then epic_id, so the AI has the full context at every level.
+      const startId = input.itemId || input.parentId || null;
+      const ancestors: Anc[] = startId
     ? await ctx.tx.query<Anc>(
         `with recursive chain as (
            select t.id, t.parent_id, t.epic_id, t.key, t.name, t.work_type, t.description, 0 as depth
@@ -1538,6 +1545,10 @@ export async function generateDescription(
       }
     }
   }
+
+      return { project, ancestors, images, fileTexts, fileNames };
+    },
+  );
 
   const hierarchy = ancestors.length
     ? ancestors.map((a) => `- ${(a.work_type || 'item').toUpperCase()} ${a.key} — ${a.name}${a.description ? `\n  ${a.description.replace(/\n/g, '\n  ').slice(0, 1500)}` : ''}`).join('\n')
