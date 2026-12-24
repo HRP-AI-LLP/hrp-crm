@@ -479,7 +479,17 @@ export function RichEditor({
       className="rich-editor"
       ref={box}
       onPaste={(e) => {
-        const imgs = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'));
+        // Pasted images can arrive as clipboardData.files OR only as clipboardData.items (screenshots and
+        // images copied from other apps), so read both; synthesise a filename when the source gives none.
+        const merged = [...e.clipboardData.files];
+        for (const it of [...(e.clipboardData.items ?? [])]) {
+          if (it.kind !== 'file') continue;
+          const f = it.getAsFile();
+          if (f && !merged.some((m) => m.name === f.name && m.size === f.size)) merged.push(f);
+        }
+        const imgs = merged
+          .filter((f) => f.type.startsWith('image/'))
+          .map((f, i) => (f.name ? f : new File([f], `pasted-${Date.now()}-${i + 1}.${(f.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`, { type: f.type })));
         if (imgs.length) {
           e.preventDefault();
           take(imgs);
