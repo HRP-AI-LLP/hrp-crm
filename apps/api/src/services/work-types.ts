@@ -23,7 +23,7 @@ export function parentTypesFor(t: WorkType): WorkType[] {
 
 /**
  * Checks a parent for an item of `type` (selfId when the item exists): same project, an allowed
- * parent type, no cycle, at most four levels. Returns the epic the item rolls up to.
+ * parent type, no cycle, at most eight levels. Returns the epic the item rolls up to.
  */
 export async function checkParent(tx: Tx, tenantId: string, projectId: string, type: WorkType, parentId: string, selfId?: string): Promise<{ epicId: string | null }> {
   if (parentId === selfId) throw badRequest('An item cannot be its own parent');
@@ -47,17 +47,17 @@ export async function checkParent(tx: Tx, tenantId: string, projectId: string, t
     // its children must still fit under it
     const deepest = await tx.one<{ d: number }>(
       `with recursive down(id, d) as (select id, 1 from project_tasks where tenant_id = $1 and parent_id = $2
-         union all select t.id, down.d + 1 from project_tasks t join down on t.parent_id = down.id where t.tenant_id = $1 and down.d < 6)
+         union all select t.id, down.d + 1 from project_tasks t join down on t.parent_id = down.id where t.tenant_id = $1 and down.d < 12)
        select coalesce(max(d), 0)::int as d from down`,
       [tenantId, selfId],
     );
     const depth = await tx.one<{ d: number }>(
       `with recursive up(id, parent_id, d) as (select id, parent_id, 1 from project_tasks where tenant_id = $1 and id = $2
-         union all select t.id, t.parent_id, up.d + 1 from project_tasks t join up on t.id = up.parent_id where t.tenant_id = $1 and up.d < 6)
+         union all select t.id, t.parent_id, up.d + 1 from project_tasks t join up on t.id = up.parent_id where t.tenant_id = $1 and up.d < 12)
        select max(d)::int as d from up`,
       [tenantId, parentId],
     );
-    if ((depth?.d ?? 1) + 1 + (deepest?.d ?? 0) > 4) throw badRequest('The hierarchy goes four levels deep');
+    if ((depth?.d ?? 1) + 1 + (deepest?.d ?? 0) > 8) throw badRequest('The hierarchy can go at most eight levels deep');
   }
   return { epicId: p.work_type === 'epic' ? parentId : p.epic_id };
 }
