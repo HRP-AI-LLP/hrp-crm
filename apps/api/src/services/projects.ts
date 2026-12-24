@@ -629,7 +629,21 @@ export async function updateTask(ctx: RecordCtx, projectId: string, taskId: stri
     dueDate: input.dueDate !== undefined ? input.dueDate : cur.due_date ? d10(cur.due_date) : null,
     assignees: input.assignees,
   };
-  await checkTaskRefs(ctx, project, { ...next, assignees: input.assignees?.filter((a) => !(cur.assignees as string[]).includes(a)) }, taskId);
+  // Only validate refs that are actually CHANGING. Re-checking an unchanged parent would re-run the
+  // hierarchy-depth check on every edit, which blocks saving (e.g. a description) on any item already
+  // sitting in a deep chain. The write below still uses next.* for unchanged values.
+  await checkTaskRefs(
+    ctx,
+    project,
+    {
+      ...next,
+      listId: input.listId !== undefined && input.listId !== cur.list_id ? input.listId : undefined,
+      milestoneId: input.milestoneId !== undefined && input.milestoneId !== cur.milestone_id ? input.milestoneId : undefined,
+      parentId: input.parentId !== undefined && input.parentId !== cur.parent_id ? input.parentId : undefined,
+      assignees: input.assignees?.filter((a) => !(cur.assignees as string[]).includes(a)),
+    },
+    taskId,
+  );
   const status = input.status ?? cur.status;
   const nextState = status !== cur.status ? await stateForStatus(ctx.tx, ctx.tenantId, projectId, cur as never, status, level === 'manage' ? 'manager' : 'member') : cur.state;
   if (status === 'done' && cur.status !== 'done') {
