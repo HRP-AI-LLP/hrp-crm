@@ -20,6 +20,7 @@ import * as ss from '../services/it/saas';
 import { enqueue, eventJobs } from '../services/jobs';
 import type { RecordCtx, RecordEvent } from '../services/records';
 import { safeCtx } from './public';
+import { reportCache } from './_cache';
 
 const uuid = z.string().uuid();
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && s >= '1990-01-01' && s <= '2100-12-31', 'Not a valid date');
@@ -171,8 +172,8 @@ export const itRoutes = new Hono<AppEnv>()
     const b = z.object({ moveTo: uuid.nullish() }).parse(await c.req.json().catch(() => ({})));
     return c.json(await c.var.db.tx(scope(c), (tx) => ag.closeSprint(rctx(c, tx), id(c), id(c, 'sid'), b.moveTo ?? null)));
   })
-  .get('/projects/:id/agile/sprints/:sid/burndown', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => ag.burndown(rctx(c, tx), id(c), id(c, 'sid')))))
-  .get('/projects/:id/agile/velocity', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => ag.velocity(rctx(c, tx), id(c)))))
+  .get('/projects/:id/agile/sprints/:sid/burndown', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => ag.burndown(rctx(c, tx), id(c), id(c, 'sid'))))))
+  .get('/projects/:id/agile/velocity', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => ag.velocity(rctx(c, tx), id(c))))))
   .post('/projects/:id/agile/releases', async (c) => {
     const b = releaseSchema.parse(await c.req.json());
     return c.json(await c.var.db.tx(scope(c), (tx) => ag.saveRelease(rctx(c, tx), id(c), null, b)), 201);

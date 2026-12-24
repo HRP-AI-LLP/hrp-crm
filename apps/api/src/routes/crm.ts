@@ -19,6 +19,7 @@ import {
 import { noteReminder } from '../services/reminders';
 import { customer360, today as todayFor } from '../services/today';
 import { safeCtx } from './public';
+import { reportCache } from './_cache';
 
 /** Metadata trimmed to what this user may see (hidden fields and unreadable objects removed). */
 export function visibleMeta(meta: TenantMeta, principal: Principal): TenantMeta {
@@ -101,8 +102,8 @@ export const crmRoutes = new Hono<AppEnv>()
     return c.json(visibleMeta(c.var.meta, c.var.principal));
   })
 
-  .get('/dashboard', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => dashboardStats(rctx(c, tx)))))
-  .get('/home/today', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => todayFor(rctx(c, tx)))))
+  .get('/dashboard', async (c) => c.json(await reportCache(c, 60, () => c.var.db.tx(scope(c, true), (tx) => dashboardStats(rctx(c, tx))), { userScoped: true })))
+  .get('/home/today', async (c) => c.json(await reportCache(c, 60, () => c.var.db.tx(scope(c, true), (tx) => todayFor(rctx(c, tx))), { userScoped: true })))
   .get('/accounts/:id/360', async (c) => {
     const id = z.string().uuid().parse(c.req.param('id'));
     return c.json(await c.var.db.tx(scope(c, true), (tx) => customer360(rctx(c, tx), id)));

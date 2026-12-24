@@ -25,6 +25,7 @@ import { enqueue, eventJobs } from '../services/jobs';
 import type { RecordCtx, RecordEvent } from '../services/records';
 import { systemCtxFor } from '../services/system';
 import { resolveRoute, safeCtx } from './public';
+import { reportCache } from './_cache';
 
 const uuid = z.string().uuid();
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -149,10 +150,10 @@ export const industryRoutes = new Hono<AppEnv>()
     const p = period(c);
     return c.json(await c.var.db.tx(scope(c, true), (tx) => core.profitability(rctx(c, tx), { ...p, accountId: id(c), includeChildren: c.req.query('children') !== '0' })));
   })
-  .get('/insights/profitability', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.profitability(rctx(c, tx), period(c)))))
-  .get('/insights/product-profitability', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.productProfitability(rctx(c, tx), period(c)))))
-  .get('/insights/anomalies', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => anomalies(rctx(c, tx), period(c)))))
-  .get('/insights/win-loss', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => core.winLoss(rctx(c, tx), { ...period(c), ownerId: qUuid(c, 'owner'), pipelineId: qUuid(c, 'pipeline') }))))
+  .get('/insights/profitability', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => core.profitability(rctx(c, tx), period(c))))))
+  .get('/insights/product-profitability', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => core.productProfitability(rctx(c, tx), period(c))))))
+  .get('/insights/anomalies', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => anomalies(rctx(c, tx), period(c))))))
+  .get('/insights/win-loss', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => core.winLoss(rctx(c, tx), { ...period(c), ownerId: qUuid(c, 'owner'), pipelineId: qUuid(c, 'pipeline') })))))
   .get('/deals-loss-reasons', async (c) => c.json({ items: await c.var.db.tx(scope(c, true), (tx) => core.lossReasons(rctx(c, tx))) }))
   .post('/deals/:id/lost', async (c) => {
     const b = z.object({ reason: z.string().trim().min(1).max(80), lostTo: opt(z.string().trim().max(120)), note: opt(z.string().max(2000)) }).parse(await c.req.json());
@@ -381,15 +382,15 @@ export const industryRoutes = new Hono<AppEnv>()
   })
 
   /* ───── sales analytics ───── */
-  .get('/analytics/products', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => an.salesByProduct(rctx(c, tx), period(c)))))
+  .get('/analytics/products', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => an.salesByProduct(rctx(c, tx), period(c))))))
   .get('/analytics/regions', async (c) => {
     const by = z.enum(['state', 'city', 'territory']).catch('state').parse(c.req.query('by'));
     return c.json(await c.var.db.tx(scope(c, true), (tx) => an.salesByRegion(rctx(c, tx), { ...period(c), by })));
   })
-  .get('/analytics/fulfilment', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => an.fulfilment(rctx(c, tx), period(c)))))
-  .get('/analytics/repeat', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => an.repeatOrders(rctx(c, tx), period(c)))))
-  .get('/analytics/seasonality', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => an.seasonality(rctx(c, tx), Math.min(5, Math.max(1, Number(c.req.query('years')) || 3))))))
-  .get('/analytics/forecast', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => an.forecastVsActual(rctx(c, tx), Math.min(24, Math.max(3, Number(c.req.query('months')) || 12))))))
+  .get('/analytics/fulfilment', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => an.fulfilment(rctx(c, tx), period(c))))))
+  .get('/analytics/repeat', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => an.repeatOrders(rctx(c, tx), period(c))))))
+  .get('/analytics/seasonality', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => an.seasonality(rctx(c, tx), Math.min(5, Math.max(1, Number(c.req.query('years')) || 3)))))))
+  .get('/analytics/forecast', async (c) => c.json(await reportCache(c, 120, () => c.var.db.tx(scope(c, true), (tx) => an.forecastVsActual(rctx(c, tx), Math.min(24, Math.max(3, Number(c.req.query('months')) || 12)))))))
 
   /* ───── connectors ───── */
   .get('/connectors', async (c) => c.json(await c.var.db.tx(scope(c, true), (tx) => cn.listConnectors(rctx(c, tx)))))
