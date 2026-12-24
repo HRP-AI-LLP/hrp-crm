@@ -316,6 +316,10 @@ export async function transition(ctx: RecordCtx, projectId: string, taskId: stri
       if (r === 'estimate' && t.estimate_hours === null) throw badRequest(`Give an hours estimate before ${target.label}`);
     }
   const status = statusOf(target.category);
+  if (['in_progress', 'review', 'done'].includes(status)) {
+    const blk = await signoffBlocker(ctx.tx, ctx.tenantId, taskId);
+    if (blk) throw badRequest(`${blk.key} is awaiting client sign-off — it must be approved in the client portal before work can start.`);
+  }
   if (status === 'done' && t.status !== 'done') {
     const open = await ctx.tx.one(`select 1 from project_tasks where tenant_id = $1 and parent_id = $2 and status not in ('done','cancelled') limit 1`, [ctx.tenantId, taskId]);
     if (open) throw badRequest('Finish or cancel the child items first');
@@ -536,6 +540,7 @@ export async function getItem(ctx: RecordCtx, projectId: string, taskId: string)
       startDate: t.start_date ? d10(t.start_date) : null, dueDate: t.due_date ? d10(t.due_date) : null, sprintId: t.sprint_id, releaseId: t.release_id, parentId: t.parent_id, epicId: t.epic_id,
       componentIds: t.component_ids, tags: t.tags, custom: t.custom, createdAt: t.created_at, updatedAt: t.updated_at, completedAt: t.completed_at, startedAt: t.started_at, createdBy: t.created_by,
       externalKey: t.external_key, externalUrl: t.external_url,
+      signoffStatus: t.signoff_status ?? null, signoffRequestedAt: t.signoff_requested_at ?? null, signoffAt: t.signoff_at ?? null, signoffBy: t.signoff_actor ?? null, signoffNote: t.signoff_note ?? null,
     },
     people: Object.fromEntries(userNames.map((u) => [u.id, u.full_name])),
     workflow: { name: wf.name, states: wf.states, moves: level === 'view' ? [] : movesFrom(wf, state.key, roleOf(level)).map((m) => ({ to: m.to, label: m.name || m.toState.label, category: m.toState.category, require: m.require ?? [] })) },
@@ -1464,6 +1469,43 @@ function b64(u: Uint8Array): string {
   let s = '';
   for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
   return btoa(s);
+}
+
+/** The item itself or its nearest ancestor that still needs client sign-off (pending/changes), or null. */
+export async function signoffBlocker(tx: Tx, tenantId: string, taskId: string): Promise<{ key: string; name: string } | null> {
+  return tx.one<{ key: string; name: string }>(
+    `with recursive up as (
+       select id, parent_id, epic_id, project_id, task_number, name, signoff_status
+         from project_tasks where tenant_id = $1 and id = $2
+       union all
+       select t.id, t.parent_id, t.epic_id, t.project_id, t.task_number, t.name, t.signoff_status
+         from project_tasks t join up on t.tenant_id = $1 and t.id = coalesce(up.parent_id, up.epic_id))
+     select coalesce(pr.work_key, 'ITEM') || '-' || up.task_number as key, up.name
+       from up join projects pr on pr.tenant_id = $1 and pr.id = up.project_id
+      where up.signoff_status in ('pending', 'changes')
+      order by (up.id = $2) desc
+      limit 1`,
+    [tenantId, taskId],
+  );
+}
+
+/** Staff: require client sign-off on an item, or clear the requirement. */
+export async function setSignoff(ctx: RecordCtx, projectId: string, taskId: string, required: boolean) {
+  await projectAccess(ctx, projectId, 'member');
+  await itemRow(ctx.tx, ctx.tenantId, projectId, taskId, true);
+  if (required) {
+    await ctx.tx.query(
+      `update project_tasks set signoff_status = 'pending', signoff_requested_at = now(), signoff_requested_by = $3,
+              signoff_at = null, signoff_actor = null, signoff_note = null, updated_at = now()
+        where tenant_id = $1 and id = $2`,
+      [ctx.tenantId, taskId, ctx.principal.user.id],
+    );
+    await ctx.tx.query(`insert into project_task_history (tenant_id, project_id, task_id, actor_id, field, new_value) values ($1,$2,$3,$4,'signoff','sign-off requested from client')`, [ctx.tenantId, projectId, taskId, ctx.principal.user.id]);
+  } else {
+    await ctx.tx.query(`update project_tasks set signoff_status = null, signoff_requested_at = null, signoff_requested_by = null, signoff_at = null, signoff_actor = null, signoff_note = null, updated_at = now() where tenant_id = $1 and id = $2`, [ctx.tenantId, taskId]);
+    await ctx.tx.query(`insert into project_task_history (tenant_id, project_id, task_id, actor_id, field, new_value) values ($1,$2,$3,$4,'signoff','sign-off requirement removed')`, [ctx.tenantId, projectId, taskId, ctx.principal.user.id]);
+  }
+  return { ok: true };
 }
 
 export async function generateDescription(

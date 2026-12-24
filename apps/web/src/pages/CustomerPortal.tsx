@@ -504,14 +504,16 @@ function Projects() {
   );
 }
 
-type Mod = 'dashboard' | 'tasks' | 'board' | 'sprints' | 'epics' | 'queries' | 'releases' | 'documents' | 'gantt' | 'milestones' | 'time' | 'team';
-const MODS: [Mod, string][] = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['board', 'Boards'], ['sprints', 'Backlog & sprints'], ['epics', 'Epics'], ['queries', 'Queries/Feedback'], ['releases', 'Releases'], ['documents', 'Documents'], ['gantt', 'Gantt'], ['milestones', 'Milestones'], ['time', 'Time'], ['team', 'Team']];
+type Mod = 'dashboard' | 'tasks' | 'signoff' | 'board' | 'sprints' | 'epics' | 'queries' | 'releases' | 'documents' | 'gantt' | 'milestones' | 'time' | 'team';
+const MODS: [Mod, string][] = [['dashboard', 'Dashboard'], ['tasks', 'Tasks'], ['signoff', 'Sign-off'], ['board', 'Boards'], ['sprints', 'Backlog & sprints'], ['epics', 'Epics'], ['queries', 'Queries/Feedback'], ['releases', 'Releases'], ['documents', 'Documents'], ['gantt', 'Gantt'], ['milestones', 'Milestones'], ['time', 'Time'], ['team', 'Team']];
 
 function ProjectView({ id, onBack }: { id: string; onBack: () => void }) {
   const { data: proj, err } = useObj<PProject>(`/api/portal/projects/${id}`);
   const [mod, setMod] = useState<Mod>('dashboard');
   const wk = proj?.work_key ?? null;
   const canPost = !!proj && proj.role !== 'client_viewer';
+  const { data: soList, reload: reloadSo } = useObj<SignoffItem[]>(`/api/portal/projects/${id}/signoff`);
+  const soCount = soList?.length ?? 0;
   return (
     <div>
       <div className="portal-row"><button className="portal-link" onClick={onBack}>← Projects</button></div>
@@ -520,10 +522,11 @@ function ProjectView({ id, onBack }: { id: string; onBack: () => void }) {
         <>
           <div className="portal-top"><div><h1>{proj.name}</h1><p className="muted">{proj.project_code ?? ''} · {proj.status.replace(/_/g, ' ')} · you are {ROLE_LABEL[proj.role] ?? proj.role}</p></div></div>
           <div className="portal-pm">
-            <nav>{MODS.map(([k, l]) => <button key={k} className={mod === k ? 'on' : ''} onClick={() => setMod(k)}>{l}</button>)}</nav>
+            <nav>{MODS.map(([k, l]) => <button key={k} className={`${mod === k ? 'on' : ''}${k === 'signoff' && soCount > 0 ? ' portal-badge-tab' : ''}`} onClick={() => setMod(k)}>{l}{k === 'signoff' && soCount > 0 ? ` (${soCount})` : ''}</button>)}</nav>
             <div className="portal-pm-body">
               {mod === 'dashboard' && <Dashboard id={id} onOpen={setMod} />}
               {mod === 'tasks' && <Tasks id={id} wk={wk} canPost={canPost} />}
+              {mod === 'signoff' && <Signoff projectId={id} items={soList} canPost={canPost} reload={reloadSo} />}
               {mod === 'board' && <Boards id={id} wk={wk} />}
               {mod === 'sprints' && <Sprints id={id} wk={wk} />}
               {mod === 'epics' && <Epics id={id} wk={wk} />}
@@ -536,6 +539,79 @@ function ProjectView({ id, onBack }: { id: string; onBack: () => void }) {
               {mod === 'team' && <TeamView id={id} />}
             </div>
           </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type SignoffItem = { id: string; key: string; name: string; description: string | null; workType: string; dueDate: string | null; status: 'pending' | 'changes'; note: string | null; requestedAt: string | null };
+
+function Signoff({ projectId, items, canPost, reload }: { projectId: string; items: SignoffItem[] | null; canPost: boolean; reload: () => void }) {
+  if (!items) return <p className="muted">Loading…</p>;
+  if (!items.length) return <p className="muted">Nothing is waiting for your sign-off right now. When the team marks an item for your approval, it will appear here.</p>;
+  return (
+    <>
+      <div className="portal-callout">These items need your review and approval before the team starts work. You can edit the details, then approve — or send an item back with the changes you want.</div>
+      <div className="portal-stack">
+        {items.map((it) => <SignoffCard key={it.id} projectId={projectId} it={it} canPost={canPost} onDone={reload} />)}
+      </div>
+    </>
+  );
+}
+
+function SignoffCard({ projectId, it, canPost, onDone }: { projectId: string; it: SignoffItem; canPost: boolean; onDone: () => void }) {
+  const [name, setName] = useState(it.name);
+  const [description, setDescription] = useState(it.description ?? '');
+  const [dueDate, setDueDate] = useState(it.dueDate ?? '');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const dirty = name !== it.name || description !== (it.description ?? '') || dueDate !== (it.dueDate ?? '');
+  const patchEdits = () => pfetch(`/api/portal/projects/${projectId}/signoff/${it.id}`, { method: 'PATCH', body: { name: name.trim(), description: description || null, dueDate: dueDate || null } });
+  const saveEdits = async () => {
+    setErr(null); setBusy('save');
+    try { await patchEdits(); onDone(); } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  };
+  const decide = async (decision: 'approve' | 'changes') => {
+    if (decision === 'changes' && !note.trim()) { setErr('Add a note describing the changes you need.'); return; }
+    setErr(null); setBusy(decision);
+    try {
+      if (dirty) await patchEdits();
+      await pfetch(`/api/portal/projects/${projectId}/signoff/${it.id}/decision`, { method: 'POST', body: { decision, note: note.trim() || null } });
+      onDone();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  };
+  return (
+    <div className="portal-panel">
+      <div className="portal-row">
+        <b className="mono">{it.key}</b>
+        <span className="muted">{WTYPE[it.workType] ?? it.workType}</span>
+        <span className={`portal-pill ${it.status === 'changes' ? 's-review' : 's-open'}`}>{it.status === 'changes' ? 'Changes requested' : 'Awaiting your approval'}</span>
+      </div>
+      {it.status === 'changes' && it.note && <div className="muted small">Your earlier note: \u201c{it.note}\u201d</div>}
+      {canPost ? (
+        <>
+          <label>Title<input value={name} onChange={(e) => setName(e.target.value)} /></label>
+          <label>Description<textarea rows={6} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Describe what you expect from this item." /></label>
+          <label>Target date<input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} /></label>
+          {err && <div className="portal-err">{err}</div>}
+          <div className="portal-row">
+            <button className="portal-btn" disabled={!!busy || !name.trim()} onClick={() => void decide('approve')}>{busy === 'approve' ? 'Approving\u2026' : (dirty ? 'Save & approve' : 'Approve')}</button>
+            <button className="portal-btn sm" disabled={!!busy || !dirty} onClick={() => void saveEdits()}>{busy === 'save' ? 'Saving\u2026' : 'Save edits'}</button>
+          </div>
+          <details className="portal-details">
+            <summary>Request changes instead</summary>
+            <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What needs to change before you can approve?" />
+            <button className="portal-btn sm" disabled={!!busy || !note.trim()} onClick={() => void decide('changes')}>{busy === 'changes' ? 'Sending\u2026' : 'Send back with changes'}</button>
+          </details>
+        </>
+      ) : (
+        <>
+          <h3 style={{ margin: '6px 0' }}>{it.name}</h3>
+          <div className="muted" style={{ whiteSpace: 'pre-wrap' }}>{it.description || 'No description.'}</div>
+          {it.dueDate && <p className="muted small">Target date: {it.dueDate}</p>}
+          <p className="muted small">Ask a colleague with edit access to approve this item.</p>
         </>
       )}
     </div>
@@ -1026,4 +1102,11 @@ const portalCss = `
 .portal-brand-by{color:#94a3b8;font-weight:600;font-size:13px}
 .portal-gantt-axis{display:flex;justify-content:space-between;font-size:11px;color:#94a3b8;margin:0 0 6px 230px}
 @media (max-width:640px){.portal-gantt-axis{margin-left:130px}}
+.portal-callout{background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;border-radius:10px;padding:11px 13px;font-size:14px;margin-bottom:14px}
+.portal-stack{display:flex;flex-direction:column;gap:12px}
+.portal-pm nav button.portal-badge-tab{color:#b45309;font-weight:700}
+.portal-pm nav button.portal-badge-tab.on{background:#fef3c7;color:#92400e}
+.portal-details{border-top:1px solid #e2e8f0;padding-top:8px}
+.portal-details summary{cursor:pointer;font-size:13px;font-weight:600;color:#64748b}
+.portal-details textarea{width:100%;margin:8px 0;padding:9px 11px;border:1px solid #cbd5e1;border-radius:9px;font-size:14px;font-family:inherit}
 `;

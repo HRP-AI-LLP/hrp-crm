@@ -18,7 +18,7 @@
 import { z } from 'zod';
 import type { Tx } from '../lib/db';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors';
-import { comment, createItem, getItem } from './it/work';
+import { comment, createItem, getItem, signoffBlocker } from './it/work';
 import { assertCap, notify, projectAccess, updateTask } from './projects';
 import type { RecordCtx } from './records';
 
@@ -79,6 +79,8 @@ export async function queueItem(ctx: RecordCtx, projectId: string, taskId: strin
   await projectAccess(ctx, projectId, 'member');
   const t = await ctx.tx.one(`select 1 from project_tasks where tenant_id = $1 and id = $2 and project_id = $3`, [ctx.tenantId, taskId, projectId]);
   if (!t) throw notFound('Item not found');
+  const blk = await signoffBlocker(ctx.tx, ctx.tenantId, taskId);
+  if (blk) throw badRequest(`${blk.key} is awaiting client sign-off — it must be approved in the client portal before the coding agent can start.`);
   const j = await ctx.tx.one<{ id: string }>(
     `insert into coding_agent_jobs (tenant_id, project_id, task_id, reason, requested_by) values ($1,$2,$3,'requested',$4)
      on conflict (tenant_id, task_id) where status not in ('released','failed','cancelled') do update set revision = coding_agent_jobs.revision + 1, updated_at = now()
@@ -150,6 +152,7 @@ export async function queueOpen(ctx: RecordCtx, projectRef: string, input: z.inf
   const items = await ctx.tx.query<{ id: string; task_number: number; name: string; work_type: string }>(
     `select t.id, t.task_number, t.name, t.work_type from project_tasks t
       where t.tenant_id = $1 and t.project_id = $2 and t.status not in ('done','cancelled') and t.work_type = any($3::text[])
+        and coalesce(t.signoff_status, '') not in ('pending', 'changes')
         and (cardinality($4::int[]) = 0 or t.task_number = any($4::int[])) and ($5::text is null or t.priority = $5)
         and not exists (select 1 from coding_agent_jobs j where j.tenant_id = t.tenant_id and j.task_id = t.id and j.status not in ('released','failed','cancelled'))
       order by (t.work_type = 'bug') desc, case t.priority when 'urgent' then 0 when 'high' then 1 when 'medium' then 2 else 3 end, t.created_at

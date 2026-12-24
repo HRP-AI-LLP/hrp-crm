@@ -188,6 +188,28 @@ export const portalAuthedRoutes = new Hono<AppEnv>()
   .get('/portal/projects/:id/time', (c) => portalRead(c, (tx, p, id) => pp.portalTime(tx, p, id)))
   .get('/portal/projects/:id/team', (c) => portalRead(c, (tx, p, id) => pp.portalTeam(tx, p, id)))
   .get('/portal/projects/:id/dashboard', (c) => portalRead(c, (tx, p, id) => pp.portalDashboard(tx, p, id)))
+  /* ── client sign-off: items awaiting the client's approval ── */
+  .get('/portal/projects/:id/signoff', (c) => portalRead(c, (tx, p, id) => pp.portalSignoffList(tx, p, id)))
+  .get('/portal/signoff/count', async (c) => c.json({ count: await c.var.db.tx({ tenantId: c.var.tenant.id, readOnly: true }, (tx) => pp.portalSignoffCount(tx, portalOf(c))) }))
+  .patch('/portal/projects/:id/signoff/:tid', async (c) => {
+    requireCsrf(c);
+    const pid = c.req.param('id');
+    const tid = c.req.param('tid');
+    if (!uuid.safeParse(pid).success || !uuid.safeParse(tid).success) throw notFound();
+    const b = z.object({ name: z.string().trim().min(1).max(300).optional(), description: z.string().max(20000).nullish(), dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish() }).parse(await c.req.json());
+    return c.json(await c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => pp.portalSignoffEdit(tx, portalOf(c), pid, tid, b)));
+  })
+  .post('/portal/projects/:id/signoff/:tid/decision', async (c) => {
+    requireCsrf(c);
+    const pid = c.req.param('id');
+    const tid = c.req.param('tid');
+    if (!uuid.safeParse(pid).success || !uuid.safeParse(tid).success) throw notFound();
+    const b = z.object({ decision: z.enum(['approve', 'changes']), note: z.string().max(2000).nullish() }).parse(await c.req.json());
+    const r = await c.var.db.tx({ tenantId: c.var.tenant.id }, (tx) => pp.portalSignoffDecide(tx, portalOf(c), pid, tid, b));
+    const verb = r.notify.decision === 'approve' ? 'approved' : 'requested changes on';
+    void notifyStaff(c, pid, 'signoff', `Client ${verb} ${r.notify.itemKey}`, `${r.notify.actor} ${verb} “${r.notify.name}”${r.notify.note ? `: ${r.notify.note}` : ''}`, 'tasks');
+    return c.json({ ok: true, status: r.status });
+  })
   /* client documents the staff shared with this client */
   .get('/portal/projects/:id/documents', (c) => portalRead(c, (tx, p, id) => pp.portalClientDocuments(tx, p, id)))
   .get('/portal/projects/:id/documents/:docId/url', async (c) => {

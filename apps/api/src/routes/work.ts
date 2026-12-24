@@ -223,6 +223,12 @@ export const workRoutes = new Hono<AppEnv>()
     c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'work'));
     return c.json(r);
   })
+  .post('/projects/:id/work/items/:tid/signoff', async (c) => {
+    const b = z.object({ required: z.boolean() }).parse(await c.req.json());
+    const r = await c.var.db.tx(scope(c), (tx) => wk.setSignoff(rctx(c, tx), id(c), id(c, 'tid'), b.required));
+    c.executionCtx?.waitUntil?.(publishProject(c.env, c.var.tenant.id, id(c), 'work'));
+    return c.json(r);
+  })
   .post('/projects/:id/work/items/:tid/transition', async (c) => {
     const b = z.object({ to: stateKey, comment: z.string().max(10000).nullish(), resolution: z.string().trim().max(60).nullish(), assignee: uuid.nullish() }).parse(await c.req.json());
     const r = await c.var.db.tx(scope(c), (tx) => wk.transition(rctx(c, tx), id(c), id(c, 'tid'), b));

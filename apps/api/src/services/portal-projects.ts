@@ -8,7 +8,7 @@
  * returned here — billing stays in the invoices view.
  */
 import type { Tx } from '../lib/db';
-import { badRequest } from '../lib/errors';
+import { badRequest, notFound } from '../lib/errors';
 import { logClientActivity, portalProjectAccess, type PortalPrincipal } from './portal';
 
 /** Resolve staff user ids to display names (never emails) for assignee / reporter columns. */
@@ -390,5 +390,91 @@ export async function portalDashboard(tx: Tx, p: PortalPrincipal, projectId: str
     milestones: ms ?? { total: 0, done: 0 },
     releases: rel ?? { total: 0, released: 0 },
     openQueries: openQueries?.n ?? 0,
+  };
+}
+
+/* ─────────────────────────── client sign-off (review / edit / approve) ─────────────────────────── */
+
+/** Items on this project awaiting the client's sign-off (pending, or sent back for changes). */
+export async function portalSignoffList(tx: Tx, p: PortalPrincipal, projectId: string) {
+  await portalProjectAccess(tx, p, projectId);
+  const key = (await tx.one<{ work_key: string | null }>(`select work_key from projects where tenant_id = $1 and id = $2`, [p.tenantId, projectId]))?.work_key ?? 'ITEM';
+  const rows = await tx.query<Record<string, any>>(
+    `select id, task_number, name, description, work_type, due_date::text as due_date, signoff_status, signoff_requested_at, signoff_note
+       from project_tasks where tenant_id = $1 and project_id = $2 and signoff_status in ('pending', 'changes') order by signoff_requested_at nulls last, task_number`,
+    [p.tenantId, projectId],
+  );
+  return rows.map((t) => ({ id: t.id, key: `${key}-${t.task_number}`, name: t.name, description: t.description, workType: t.work_type, dueDate: t.due_date, status: t.signoff_status, note: t.signoff_note, requestedAt: t.signoff_requested_at }));
+}
+
+/** Count of items awaiting this client's sign-off across their projects (portal nav badge). */
+export async function portalSignoffCount(tx: Tx, p: PortalPrincipal): Promise<number> {
+  const r = await tx.one<{ n: number }>(
+    `select count(*)::int as n from project_tasks t
+       join portal_project_members m on m.tenant_id = t.tenant_id and m.project_id = t.project_id and m.portal_user_id = $2
+       join projects pr on pr.tenant_id = t.tenant_id and pr.id = t.project_id and pr.account_id = $3 and pr.deleted_at is null and pr.project_kind = 'client'
+      where t.tenant_id = $1 and t.signoff_status = 'pending'`,
+    [p.tenantId, p.portalUserId, p.accountId],
+  );
+  return r?.n ?? 0;
+}
+
+/** Client edits an item up for sign-off: title, description, acceptance details (due date). */
+export async function portalSignoffEdit(tx: Tx, p: PortalPrincipal, projectId: string, taskId: string, input: { name?: string; description?: string | null; dueDate?: string | null }) {
+  await portalProjectAccess(tx, p, projectId, 'member');
+  const t = await tx.one<{ signoff_status: string | null }>(`select signoff_status from project_tasks where tenant_id = $1 and id = $2 and project_id = $3`, [p.tenantId, taskId, projectId]);
+  if (!t) throw notFound('Item not found');
+  if (!['pending', 'changes'].includes(t.signoff_status ?? '')) throw badRequest('This item is not open for sign-off');
+  const sets: string[] = [];
+  const vals: unknown[] = [p.tenantId, taskId];
+  let i = 3;
+  if (input.name !== undefined) {
+    if (!input.name.trim()) throw badRequest('A title is required');
+    sets.push(`name = $${i++}`);
+    vals.push(input.name.trim().slice(0, 300));
+  }
+  if (input.description !== undefined) {
+    sets.push(`description = $${i++}`);
+    vals.push((input.description ?? '').slice(0, 20000) || null);
+  }
+  if (input.dueDate !== undefined) {
+    sets.push(`due_date = $${i++}`);
+    vals.push(input.dueDate || null);
+  }
+  if (!sets.length) return { ok: true };
+  await tx.query(`update project_tasks set ${sets.join(', ')}, updated_at = now() where tenant_id = $1 and id = $2`, vals);
+  await logClientActivity(tx, p.tenantId, p.portalUserId, 'edit', 'project_task', taskId, input as Record<string, unknown>);
+  return { ok: true };
+}
+
+/** Client approves an item, or sends it back with a note (changes requested). */
+export async function portalSignoffDecide(tx: Tx, p: PortalPrincipal, projectId: string, taskId: string, input: { decision: 'approve' | 'changes'; note?: string | null }) {
+  await portalProjectAccess(tx, p, projectId, 'member');
+  const t = await tx.one<Record<string, any>>(`select task_number, name, signoff_status from project_tasks where tenant_id = $1 and id = $2 and project_id = $3`, [p.tenantId, taskId, projectId]);
+  if (!t) throw notFound('Item not found');
+  if (!['pending', 'changes'].includes(t.signoff_status ?? '')) throw badRequest('This item is not open for sign-off');
+  const note = input.note?.trim()?.slice(0, 2000) || null;
+  if (input.decision === 'changes' && !note) throw badRequest('Add a note describing the changes you need');
+  const who = await tx.one<{ full_name: string | null; email: string }>(`select full_name, email from portal_users where tenant_id = $1 and id = $2`, [p.tenantId, p.portalUserId]);
+  const actor = who?.full_name || who?.email || 'the client';
+  const status = input.decision === 'approve' ? 'approved' : 'changes';
+  await tx.query(`update project_tasks set signoff_status = $3, signoff_at = now(), signoff_actor = $4, signoff_note = $5, updated_at = now() where tenant_id = $1 and id = $2`, [p.tenantId, taskId, status, actor, note]);
+  await tx.query(
+    `insert into project_task_history (tenant_id, project_id, task_id, actor_id, field, new_value) values ($1, $2, $3, null, 'signoff', $4)`,
+    [p.tenantId, projectId, taskId, status === 'approved' ? `approved by ${actor}` : `changes requested by ${actor}${note ? `: ${note.slice(0, 200)}` : ''}`],
+  );
+  await logClientActivity(tx, p.tenantId, p.portalUserId, input.decision === 'approve' ? 'approve' : 'request_changes', 'project_task', taskId, { note });
+  const proj = await tx.one<{ name: string; work_key: string | null }>(`select name, work_key from projects where tenant_id = $1 and id = $2`, [p.tenantId, projectId]);
+  return {
+    ok: true,
+    status,
+    notify: {
+      projectName: proj?.name ?? 'your project',
+      itemKey: proj?.work_key ? `${proj.work_key}-${t.task_number}` : `#${t.task_number}`,
+      name: t.name as string,
+      decision: input.decision,
+      actor,
+      note,
+    },
   };
 }

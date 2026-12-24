@@ -154,7 +154,7 @@ export function MentionBox({ team, value, onChange, placeholder, rows = 3 }: { t
 const FIELD_NAMES: Record<string, string> = {
   status: 'Status', state: 'State', name: 'Summary', priority: 'Priority', assignees: 'Assignee', work_type: 'Type', story_points: 'Story points', sprint_id: 'Sprint', release_id: 'Release',
   epic_id: 'Epic', parent_id: 'Parent', due_date: 'Due', component_ids: 'Components', severity: 'Severity', resolution: 'Resolution', remaining_hours: 'Remaining', estimate_hours: 'Estimate',
-  tags: 'Labels', description: 'Description', created: 'Created', attachment: 'Attachment',
+  tags: 'Labels', description: 'Description', created: 'Created', attachment: 'Attachment', signoff: 'Client sign-off',
 };
 const LINK_ICON: Record<string, string> = { pr: '⤴', commit: '●', branch: '⑂', build: '⚙', doc: '📄', design: '🎨', other: '🔗' };
 
@@ -194,6 +194,7 @@ export function WorkItemModal({ projectId, id, onClose, onOpen }: { projectId: s
     }
   };
   const save = (body: Json, ok?: string) => run(() => patch(`/api/v1/projects/${projectId}/work/items/${id}`, body), ok);
+  const signoff = (required: boolean) => run(() => post(`/api/v1/projects/${projectId}/work/items/${id}/signoff`, { required }), required ? 'Client sign-off requested' : 'Sign-off requirement removed');
   if (isLoading || !d)
     return (
       <Modal title="Work item" onClose={onClose} xl>
@@ -482,6 +483,33 @@ export function WorkItemModal({ projectId, id, onClose, onOpen }: { projectId: s
                 </option>
               ))}
             </select>
+          </Detail>
+          <Detail label="Client sign-off">
+            {it.signoffStatus === 'approved' ? (
+              <div className="small">
+                <span className="chip good">✓ Approved</span>
+                <div className="muted" style={{ marginTop: 4 }}>by {it.signoffBy}{it.signoffAt ? ` · ${date(it.signoffAt)}` : ''}</div>
+                {it.signoffNote && <div className="muted" style={{ marginTop: 2 }}>“{it.signoffNote}”</div>}
+                {can && <button className="link-btn small" style={{ marginTop: 4 }} onClick={() => signoff(true)}>Require again</button>}
+              </div>
+            ) : it.signoffStatus === 'changes' ? (
+              <div className="small">
+                <span className="chip warn">✎ Changes requested</span>
+                <div className="muted" style={{ marginTop: 4 }}>by {it.signoffBy}{it.signoffAt ? ` · ${date(it.signoffAt)}` : ''}</div>
+                {it.signoffNote && <div style={{ marginTop: 2 }}>“{it.signoffNote}”</div>}
+                {can && <button className="link-btn small" style={{ marginTop: 4 }} onClick={() => signoff(true)}>Re-request sign-off</button>}
+              </div>
+            ) : it.signoffStatus === 'pending' ? (
+              <div className="small">
+                <span className="chip info">⏳ Awaiting client</span>
+                <div className="muted" style={{ marginTop: 4 }}>Work is blocked until the client approves it in their portal.</div>
+                {can && <button className="link-btn small" style={{ marginTop: 4 }} onClick={() => signoff(false)}>Cancel request</button>}
+              </div>
+            ) : can ? (
+              <button className="btn small" onClick={() => signoff(true)}>Require client sign-off</button>
+            ) : (
+              <span className="muted small">Not required</span>
+            )}
           </Detail>
           <Detail label="Assignee">
             <select disabled={!can} value={it.assignees[0] ?? ''} onChange={(e) => save({ assignees: e.target.value ? [e.target.value] : [] })}>
