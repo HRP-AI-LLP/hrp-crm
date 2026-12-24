@@ -1555,6 +1555,7 @@ export async function generateDescription(
   const res = await guardedChat(ai, {
     task: 'document',
     route: 'work:describe',
+    containsPii: true,
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: parts.join('\n\n') },
