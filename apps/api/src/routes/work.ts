@@ -17,7 +17,11 @@ import * as dev from '../services/it/devlinks';
 import * as ts from '../services/it/tests';
 import * as wk from '../services/it/work';
 import type { RecordCtx } from '../services/records';
+import type { AiCtx } from '../services/ai/features';
+import { aiAllowed, chatProvidersGrant } from '../services/system';
 import { CATEGORIES, WORK_TYPES } from '../services/work-types';
+
+const aiCtx = (c: { env: AppEnv['Bindings']; var: AppEnv['Variables'] }): AiCtx => ({ env: c.env, db: c.var.db, tenantId: c.var.tenant.id, userId: c.var.principal.user.id, meta: c.var.meta, requestId: c.var.requestId, builtinAi: aiAllowed(c.var.principal), builtinAiProviders: chatProvidersGrant(c.var.principal), sessionId: c.var.principal.sessionId });
 import { resolveRoute } from './public';
 import { publishProject } from '../realtime';
 
@@ -433,6 +437,12 @@ export const workRoutes = new Hono<AppEnv>()
     return c.json(await c.var.db.tx(scope(c), (tx) => wk.attachToItem(rctx(c, tx), c.env, id(c), id(c, 'tid'), name, bytes)), 201);
   })
   .delete('/projects/:id/work/items/:tid/files/:fid', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.removeItemFile(rctx(c, tx), id(c), id(c, 'tid'), id(c, 'fid')))))
+  .post('/projects/:id/work/describe', async (c) => {
+    const b = z
+      .object({ itemId: z.string().uuid().nullish(), parentId: z.string().uuid().nullish(), summary: z.string().max(1000).nullish(), draft: z.string().max(20000).nullish(), workType: z.string().max(40).nullish() })
+      .parse(await c.req.json());
+    return c.json(await c.var.db.tx(scope(c, true), (tx) => wk.generateDescription(rctx(c, tx), aiCtx(c), c.env, id(c), b)));
+  })
   .get('/projects/:id/work/reports/time-in-status', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.timeInStatus(rctx(c, tx), id(c), Number(c.req.query('days') ?? 60)))))
   .get('/projects/:id/work/reports/sprint', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.sprintReport(rctx(c, tx), id(c), c.req.query('sprintId') ? uuid.parse(c.req.query('sprintId')) : null))))
   .get('/projects/:id/work/reports/release-burnup', async (c) => c.json(await c.var.db.tx(scope(c), (tx) => wk.releaseBurnup(rctx(c, tx), id(c), c.req.query('releaseId') ? uuid.parse(c.req.query('releaseId')) : null))))

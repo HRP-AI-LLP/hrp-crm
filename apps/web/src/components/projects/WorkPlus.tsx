@@ -412,6 +412,7 @@ export function RichEditor({
   placeholder,
   autoFocus,
   onFiles,
+  onGenerate,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -425,6 +426,8 @@ export function RichEditor({
   autoFocus?: boolean;
   /** When the item is not saved yet (no itemId): receive pasted/dropped/picked files to hold until create. */
   onFiles?: (files: File[]) => void;
+  /** When set, shows a "Generate with AI" button; receives the current draft and returns the new text. */
+  onGenerate?: (draft: string) => Promise<string | null>;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLInputElement>(null);
@@ -535,6 +538,29 @@ export function RichEditor({
             Preview
           </button>
         </div>
+        {onGenerate && (
+          <button
+            type="button"
+            className="rich-tool"
+            style={{ marginLeft: 'auto' }}
+            title="Generate the description with AI from the parent items, your draft and attachments"
+            disabled={busy === 'ai'}
+            onClick={async () => {
+              if (value.trim() && !window.confirm('Replace the current description with an AI-generated one? Your text is used as input.')) return;
+              setBusy('ai');
+              try {
+                const out = await onGenerate(value);
+                if (out && out.trim()) onChange(out.trim());
+              } catch (e) {
+                toast((e as Error)?.message || 'Could not generate', true);
+              } finally {
+                setBusy(null);
+              }
+            }}
+          >
+            {busy === 'ai' ? '✨ Generating…' : '✨ Generate with AI'}
+          </button>
+        )}
         {mode === 'write' &&
           TOOLS.map(([icon, label, f]) => (
             <button key={label} type="button" className="rich-tool" title={label} aria-label={label} onClick={() => wrap(f)}>

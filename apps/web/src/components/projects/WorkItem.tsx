@@ -287,7 +287,7 @@ export function WorkItemModal({ projectId, id, onClose, onOpen }: { projectId: s
               )
             ) : (
               <div className="stack">
-                <RichEditor value={editDesc} onChange={setEditDesc} team={team} projectId={projectId} itemId={id} files={files} onUploaded={() => refetchFiles()} rows={10} autoFocus placeholder="Acceptance criteria, steps to reproduce, notes… Markdown works; paste or drop screenshots." />
+                <RichEditor value={editDesc} onChange={setEditDesc} team={team} projectId={projectId} itemId={id} files={files} onUploaded={() => refetchFiles()} rows={10} autoFocus onGenerate={async (draft) => (await post<{ description: string }>(`/api/v1/projects/${projectId}/work/describe`, { itemId: id, summary: it.name, draft, workType: it.workType })).description} placeholder="Acceptance criteria, steps to reproduce, notes… Markdown works; paste or drop screenshots." />
                 <div className="row" style={{ gap: 6 }}>
                   <button className="btn primary small" onClick={async () => (await save({ description: editDesc || null }, 'Saved')) && setEditDesc(null)}>
                     Save
@@ -996,6 +996,7 @@ export function CreateItemModal({ projectId, defaults = {}, onClose, onCreated }
               projectId={projectId}
               rows={6}
               onFiles={(fs) => setPending((pl) => [...pl, ...fs])}
+              onGenerate={async (draft) => (await post<{ description: string }>(`/api/v1/projects/${projectId}/work/describe`, { parentId: parent?.id ?? null, summary: f.name, draft, workType: f.workType })).description}
               placeholder={f.workType === 'bug' ? 'Steps to reproduce, expected and actual result. Paste from Word or a web page — formatting is kept.' : 'Acceptance criteria. Paste from Word or a web page — formatting is kept.'}
             />
             {pending.length > 0 && (
