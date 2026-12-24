@@ -5,6 +5,7 @@
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRealtime } from '../../lib/realtime';
+import { autoRefreshOn } from '../../lib/autorefresh';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { del, get, post, put, upload } from '../../lib/api';
 import { date } from '../../lib/format';
@@ -30,10 +31,11 @@ function useRun() {
 /* ───────────────────────── live updates ───────────────────────── */
 
 /**
- * Boards, backlogs and items refresh by themselves: a tiny "what changed" stamp is checked every few
- * seconds while the page is visible, and the work queries reload when it moves.
+ * Boards, backlogs and items refresh by themselves. Live updates arrive instantly over the realtime
+ * socket; as a backstop a tiny "what changed" stamp is also polled (while the page is visible and
+ * auto-refresh is on) and the work queries reload when it moves.
  */
-export function useLiveWork(projectId: string, everyMs = 5000) {
+export function useLiveWork(projectId: string, everyMs = 30000) {
   const qc = useQueryClient();
   const last = useRef<string | null>(null);
   useRealtime(projectId, (t) => {
@@ -44,7 +46,7 @@ export function useLiveWork(projectId: string, everyMs = 5000) {
     let timer: number | undefined;
     const tick = async () => {
       if (stop) return;
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && autoRefreshOn()) {
         try {
           const r = await get<{ stamp: string }>(`/api/v1/projects/${projectId}/work/stamp`);
           if (last.current !== null && r.stamp !== last.current) for (const k of [['work', projectId], ['project', projectId], ['agile', projectId]]) qc.invalidateQueries({ queryKey: k });
