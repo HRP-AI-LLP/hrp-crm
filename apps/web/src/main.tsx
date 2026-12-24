@@ -25,6 +25,11 @@ const queryClient = new QueryClient({
     queries: {
       retry: (n, e) => !(e instanceof ApiError && e.status >= 400 && e.status < 500) && n < 2,
       refetchOnWindowFocus: false,
+      // Serve cached data for 30s before a background refetch on remount/navigation. Mutations call
+      // invalidateQueries (which refetches active queries at once) and realtime pushes live changes,
+      // so edits still show immediately; this only removes redundant refetches of unchanged data.
+      staleTime: 30_000,
+      gcTime: 5 * 60_000,
     },
   },
 });
