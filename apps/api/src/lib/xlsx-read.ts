@@ -4,10 +4,12 @@
 // No third-party dependency: the ZIP container is parsed by hand and each entry is inflated with the
 // Workers-native DecompressionStream('deflate-raw'), the same primitive used elsewhere in this API.
 
+import { abuf } from './bytes';
+
 const td = new TextDecoder();
 
 async function inflateRaw(data: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  const stream = new Blob([abuf(data)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
   const buf = await new Response(stream).arrayBuffer();
   return new Uint8Array(buf);
 }
