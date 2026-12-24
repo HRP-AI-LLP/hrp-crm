@@ -1489,14 +1489,16 @@ export async function generateDescription(
       const ancestors: Anc[] = startId
     ? await ctx.tx.query<Anc>(
         `with recursive chain as (
-           select t.id, t.parent_id, t.epic_id, t.key, t.name, t.work_type, t.description, 0 as depth
+           select t.id, t.parent_id, t.epic_id, t.task_number, t.name, t.work_type, t.description, 0 as depth
              from project_tasks t where t.tenant_id = $1 and t.project_id = $2 and t.id = $3
            union all
-           select p.id, p.parent_id, p.epic_id, p.key, p.name, p.work_type, p.description, c.depth + 1
-             from project_tasks p
-             join chain c on p.tenant_id = $1 and p.project_id = $2 and p.id = coalesce(c.parent_id, c.epic_id)
+           select t.id, t.parent_id, t.epic_id, t.task_number, t.name, t.work_type, t.description, c.depth + 1
+             from project_tasks t
+             join chain c on t.tenant_id = $1 and t.project_id = $2 and t.id = coalesce(c.parent_id, c.epic_id)
             where c.depth < 12)
-         select key, name, work_type, description from chain order by depth desc`,
+         select coalesce(pr.work_key, 'ITEM') || '-' || chain.task_number as key, chain.name, chain.work_type, chain.description
+           from chain join projects pr on pr.tenant_id = $1 and pr.id = $2
+          order by chain.depth desc`,
         [ctx.tenantId, projectId, startId],
       )
     : [];
